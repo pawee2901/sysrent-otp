@@ -4,7 +4,7 @@ import { simpleParser } from 'mailparser';
 import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { extractOtp } from '@/lib/otp-extract';
-import { graphRecent, msApp } from '@/lib/msgraph';
+import { graphRecent, tenantMsApp } from '@/lib/msgraph';
 import { cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
 export type OtpHit = {
@@ -60,7 +60,7 @@ export async function fetchOtps(opts: {
   const kws = opts.keywords.split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
   const since = new Date(Date.now() - MAX_AGE_MS);
   const hits: OtpHit[] = [];
-  const ms = list.some((b) => b.provider === 'graph') ? msApp() : null;
+  const ms = list.some((b) => b.provider === 'graph') ? await tenantMsApp(opts.tenantId) : null;
 
   const consider = (box: Pick<Box, 'email'>, mail: Mail) => {
     if (mail.date.getTime() < since.getTime()) return;

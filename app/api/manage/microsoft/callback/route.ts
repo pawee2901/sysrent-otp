@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
-import { checkState, exchangeCode, msApp } from '@/lib/msgraph';
+import { checkState, exchangeCode, tenantMsApp } from '@/lib/msgraph';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   const state = url.searchParams.get('state') ?? '';
   if (!code || !checkState(t.id, state)) return fail('bad_state');
 
-  const app = msApp();
+  const app = await tenantMsApp(t.id);
   if (!app) return fail('missing_config');
 
   const host = req.headers.get('host') ?? url.host;

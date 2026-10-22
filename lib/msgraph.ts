@@ -19,11 +19,24 @@ const SCOPE = 'offline_access Mail.Read openid profile email';
 
 export type MsApp = { clientId: string; clientSecret: string };
 
-/** Microsoft App ของ SysRent — null = ยังไม่ได้ตั้งค่า (ปุ่มเชื่อมต่อ Hotmail จะถูกปิด) */
+/** Microsoft App กลางของ SysRent (ตั้งใน .env) — null = ไม่ได้ตั้ง */
 export function msApp(): MsApp | null {
   const clientId = process.env.MS_CLIENT_ID?.trim();
   const clientSecret = process.env.MS_CLIENT_SECRET?.trim();
   return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
+/**
+ * Microsoft App ที่ร้านนี้ใช้: ร้านกรอกเองในหน้า "ตั้งค่า API" (secret เข้ารหัสในฐานข้อมูล)
+ * ถ้าร้านไม่ได้กรอก → ใช้ตัวกลางของ SysRent · ไม่มีทั้งคู่ = null (ปุ่มเชื่อมต่อ Hotmail ถูกปิด)
+ */
+export async function tenantMsApp(tenantId: string): Promise<MsApp | null> {
+  const { data } = await admin().from('otp_tenants').select('ms_client_id, ms_client_secret_enc').eq('id', tenantId).maybeSingle();
+  if (data?.ms_client_id && data.ms_client_secret_enc) {
+    try { return { clientId: data.ms_client_id as string, clientSecret: decryptSecret(data.ms_client_secret_enc as string) }; }
+    catch { /* ถอดรหัสไม่ได้ (OTP_ENC_KEY เปลี่ยน) → ลองตัวกลาง */ }
+  }
+  return msApp();
 }
 
 export const redirectUri = (host: string) =>

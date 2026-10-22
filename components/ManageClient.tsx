@@ -18,7 +18,7 @@ const BOX_ICON = (b: MBox) => isMaily(b) ? { ic: 'fa-solid fa-inbox', cls: 'bg-p
 const randomPin = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
 const MS_MSG: Record<string, string> = {
   ok: 'เชื่อมต่อบัญชี Hotmail/Outlook เรียบร้อยแล้ว — กดปุ่มสีแดงเพื่อตั้งรหัส 4 หลักให้อีเมลนี้',
-  missing_config: 'ระบบยังไม่เปิดการเชื่อมต่อ Hotmail/Outlook กรุณาติดต่อ SysRent',
+  missing_config: 'ยังไม่ได้ตั้งค่า Microsoft App — ไปที่แท็บ "ตั้งค่า API" แล้วกรอก Client ID / Client Secret ก่อน',
   denied: 'ยกเลิกการเชื่อมต่อ Microsoft', bad_state: 'ลิงก์เชื่อมต่อหมดอายุ กรุณากดเชื่อมต่อใหม่',
   token_failed: 'เชื่อมต่อ Microsoft ไม่สำเร็จ กรุณาลองใหม่', no_refresh: 'Microsoft ไม่อนุญาตให้อ่านกล่องเมล กรุณากดยอมรับสิทธิ์ให้ครบ',
   save_failed: 'บันทึกบัญชีไม่สำเร็จ กรุณาลองใหม่', exists: 'อีเมลนี้มีในระบบแล้ว (เพิ่มไว้แบบ IMAP) ลบอันเดิมก่อนแล้วค่อยเชื่อมต่อใหม่',
@@ -31,11 +31,12 @@ const TABS: { id: Tab; icon: string; short: string; long: string }[] = [
 ];
 
 type PinTarget = { email: string; acc: MAcc | null };
+export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 const maskToken = (t: string) => (t.length <= 10 ? '•'.repeat(t.length) : `${t.slice(0, 6)}••••••${t.slice(-4)}`);
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady = false, agent = false }: {
-  tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean;
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms }: {
+  tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs;
   agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
 }) {
   const router = useRouter();
@@ -44,6 +45,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   const [mboxes, setMboxes] = useState<MBox[]>(boxes);
   const [apiList, setApiList] = useState<MApi[]>(apis);
   const [accList, setAccList] = useState<MAcc[]>(accounts);
+  const [msReady, setMsReady] = useState(msReadyInit);
   const [notice, setNotice] = useState('');
   const toast = (text: string) => { setNotice(text); setTimeout(() => setNotice(''), 3500); };
 
@@ -135,7 +137,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         {tab === 'imap' && <MailboxTab agent={agent} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} openGuide={() => setGuide(true)} router={router} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
-        {tab === 'api' && <><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
+        {tab === 'api' && <><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
@@ -256,7 +258,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
             className={`relative bg-white border border-gray-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all ${msReady ? 'hover:bg-sky-50/40 hover:border-sky-200' : 'opacity-60 cursor-not-allowed'}`}>
             <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg"><i className="fa-brands fa-microsoft" /></span>
             <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Hotmail</span>
-            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{msReady ? 'ล็อกอิน Microsoft ได้เลย' : 'ยังไม่เปิดใช้งาน'}</span>
+            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{msReady ? 'ล็อกอิน Microsoft ได้เลย' : 'ตั้งค่าในหน้า API ก่อน'}</span>
             <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-lg ${msReady ? 'text-sky-700 bg-sky-50' : 'text-gray-500 bg-gray-100'}`}>
               <i className={msReady ? 'fa-solid fa-arrow-right-to-bracket' : 'fa-solid fa-lock'} />{msReady ? 'เชื่อมต่อ' : 'ปิดอยู่'}
             </span>
@@ -493,6 +495,86 @@ function AppsTab({ list, setList, toast, openEdit }: { list: MApp[]; setList: Re
 }
 
 /* ---------- TAB 3: API + settings + security ---------- */
+/* ---------- ตั้งค่า Microsoft App ของร้าน (สำหรับเชื่อมต่อ Hotmail / Outlook) ---------- */
+function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string) => void; onReady: (v: boolean) => void }) {
+  const router = useRouter();
+  const [clientId, setClientId] = useState(ms?.client_id ?? '');
+  const [secret, setSecret] = useState('');
+  const [hasSecret, setHasSecret] = useState(!!ms?.has_secret);
+  const [busy, setBusy] = useState(false);
+  const [guide, setGuide] = useState(false);
+  const [savedId, setSavedId] = useState(ms?.client_id ?? '');
+  const own = !!savedId && hasSecret;
+
+  async function save() {
+    if (!clientId.trim()) { toast('กรุณากรอก Application (client) ID'); return; }
+    if (!secret.trim() && !hasSecret) { toast('กรุณากรอก Client Secret'); return; }
+    setBusy(true);
+    const r = await fetch('/api/manage/microsoft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: clientId.trim(), client_secret: secret.trim() || undefined }) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    setSecret(''); setHasSecret(true); setSavedId(clientId.trim()); onReady(true);
+    router.refresh(); // ให้ค่าจาก server อัปเดต — สลับแท็บแล้วกลับมาการ์ดยังเห็นว่าตั้งค่าแล้ว
+    toast('บันทึก Microsoft App แล้ว — ไปที่แท็บบัญชีอีเมล แล้วกด "เชื่อมต่อ" ที่การ์ด Hotmail ได้เลย');
+  }
+  async function remove() {
+    if (!confirm('ลบการตั้งค่า Microsoft App ของร้าน?\nบัญชี Hotmail ที่เชื่อมไว้แล้วจะอ่านเมลไม่ได้ จนกว่าจะตั้งค่าใหม่')) return;
+    setBusy(true);
+    const r = await fetch('/api/manage/microsoft', { method: 'DELETE' });
+    setBusy(false);
+    if (!r.ok) { toast('ลบไม่สำเร็จ'); return; }
+    setClientId(''); setSecret(''); setHasSecret(false); setSavedId(''); onReady(!!ms?.platform);
+    router.refresh();
+    toast('ลบการตั้งค่าแล้ว');
+  }
+
+  return (
+    <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-5">
+      <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2"><span className="text-sky-500 text-lg"><i className="fa-brands fa-microsoft" /></span><h2 className="text-base font-extrabold text-gray-900">เชื่อมต่อ Hotmail / Outlook (Microsoft App)</h2></div>
+          <p className="text-xs text-gray-400">ตั้งครั้งเดียว แล้วกด &quot;เชื่อมต่อ&quot; ที่การ์ด Hotmail ในแท็บบัญชีอีเมล เพื่อเพิ่มบัญชีได้ไม่จำกัด</p>
+        </div>
+        <span className={`flex-shrink-0 text-[10px] font-bold px-2 py-1 rounded-lg ${own ? 'bg-emerald-50 text-emerald-700' : ms?.platform ? 'bg-sky-50 text-sky-700' : 'bg-gray-100 text-gray-500'}`}>
+          {own ? 'ตั้งค่าแล้ว' : ms?.platform ? 'ใช้ตัวกลางของระบบ' : 'ยังไม่ตั้งค่า'}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-600 pl-1">Application (client) ID</label>
+          <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="เช่น 13b065c6-37bc-4922-..." autoComplete="off" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-600 pl-1">Client Secret (Value)</label>
+          <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" placeholder={hasSecret ? '•••••••• บันทึกไว้แล้ว (เว้นว่างถ้าไม่เปลี่ยน)' : 'เช่น WwW8Q~gZ0gGBP...'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+      </div>
+
+      <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 text-[11px] text-gray-600 leading-relaxed">
+        Redirect URI ที่ต้องใส่ใน Azure (App registrations → Authentication → Web) ให้ตรงกันทุกตัวอักษร:<br />
+        <code className="inline-block mt-1 bg-white border border-gray-200 rounded-lg px-2 py-1 font-mono text-[11px] text-purple-700 break-all select-all">{ms?.redirect_uri ?? ''}</code>
+        <button type="button" onClick={() => { navigator.clipboard?.writeText(ms?.redirect_uri ?? ''); toast('คัดลอก Redirect URI แล้ว'); }} className="ml-2 text-[10px] font-bold text-purple-700 hover:underline">คัดลอก</button>
+      </div>
+
+      <button type="button" onClick={() => setGuide((g) => !g)} className="text-[11px] font-extrabold text-sky-700 hover:underline"><i className="fa-solid fa-book-open mr-1" />{guide ? 'ซ่อนวิธีสร้าง Microsoft App' : 'วิธีสร้าง Microsoft App (ประมาณ 10 นาที)'}</button>
+      {guide && (
+        <ol className="text-xs text-gray-600 leading-relaxed pl-5 space-y-1.5" style={{ listStyle: 'decimal' }}>
+          <li>เข้า <strong>entra.microsoft.com</strong> → <strong>App registrations</strong> → <strong>New registration</strong></li>
+          <li>Supported account types เลือก <strong>Personal Microsoft accounts only</strong></li>
+          <li>Redirect URI เลือก <strong>Web</strong> แล้ววางลิงก์ในกล่องด้านบน → Register</li>
+          <li>หน้า Overview คัดลอก <strong>Application (client) ID</strong> มาวางช่องซ้าย</li>
+          <li><strong>Certificates &amp; secrets</strong> → <strong>New client secret</strong> → คัดลอกช่อง <strong>Value</strong> มาวางช่องขวา (ดูได้ครั้งเดียว)</li>
+          <li><strong>API permissions</strong> → Add a permission → Microsoft Graph → Delegated: <strong>Mail.Read</strong>, <strong>offline_access</strong></li>
+          <li>กดบันทึกด้านล่าง แล้วไปแท็บบัญชีอีเมล → กด <strong>เชื่อมต่อ</strong> ที่การ์ด Hotmail</li>
+        </ol>
+      )}
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        <button type="button" disabled={busy} onClick={save} className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5"><i className="fa-solid fa-floppy-disk" /><span>{busy ? 'กำลังบันทึก…' : 'บันทึก Microsoft App'}</span></button>
+        {own && <button type="button" disabled={busy} onClick={remove} className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs px-4 py-2.5 rounded-xl">ลบการตั้งค่า</button>}
+      </div>
+      <p className="text-[10px] text-gray-400"><i className="fa-solid fa-lock mr-1" />Client Secret ถูกเข้ารหัสก่อนเก็บ และจะไม่แสดงกลับบนหน้านี้อีก · Secret มีอายุตามที่ตั้งใน Azure (สูงสุด 24 เดือน) ก่อนหมดอายุให้สร้างใหม่แล้วบันทึกทับ</p>
+    </div>
+  );
+}
+
 function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }: {
   tenant: MTenant; apiList: MApi[]; setApiList: React.Dispatch<React.SetStateAction<MApi[]>>;
   toast: (t: string) => void; upload: (k: 'logo' | 'bg' | 'app', f: File, id?: string) => Promise<string | null>; openApi: (i: MApi | 'new') => void; router: ReturnType<typeof useRouter>;

@@ -3,7 +3,8 @@ import { tenantSlug, planOf } from '@/lib/tenant';
 import { isManager, tenantWithKey } from '@/lib/manage';
 import { KeyGate } from '@/components/KeyGate';
 import { ManageClient, type MApp, type MBox, type MApi, type MAcc } from '@/components/ManageClient';
-import { msApp } from '@/lib/msgraph';
+import { msApp, redirectUri } from '@/lib/msgraph';
+import { headers } from 'next/headers';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'ระบบจัดการหลังบ้าน Admin' };
@@ -28,12 +29,16 @@ export default async function ManagePage() {
   }
 
   const db = admin();
-  const [{ data: apps }, boxRes, { data: apis }, accRes] = await Promise.all([
+  const [{ data: apps }, boxRes, { data: apis }, accRes, msRes] = await Promise.all([
     db.from('otp_apps').select('id, name, code, keywords, logo_path, bg_color, border_color, active').eq('tenant_id', t.id).order('sort'),
     db.from('otp_mailboxes').select('id, email, host, active, provider').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_api_providers').select('id, name, type, token').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_accounts').select('id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
+    db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc').eq('id', t.id).maybeSingle(),
   ]);
+  const host = (await headers()).get('host') ?? '';
+  const ownMs = { client_id: (msRes.data?.ms_client_id as string | null) ?? '', has_secret: !!msRes.data?.ms_client_secret_enc };
+  const platformMs = !!msApp();
   // ถ้ายังไม่ได้รัน 0006 ให้หน้าเดิมยังใช้งานได้
   const boxes = boxRes.error
     ? (await db.from('otp_mailboxes').select('id, email, host, active').eq('tenant_id', t.id).order('created_at')).data
@@ -48,7 +53,8 @@ export default async function ManagePage() {
       apis={(apis ?? []) as MApi[]}
       accounts={(accRes.data ?? []) as MAcc[]}
       needMigration={needMigration}
-      msReady={!!msApp()}
+      msReady={(!!ownMs.client_id && ownMs.has_secret) || platformMs}
+      ms={{ ...ownMs, platform: platformMs, redirect_uri: redirectUri(host) }}
       agent={planOf(t) === 'agent'}
     />
   );
