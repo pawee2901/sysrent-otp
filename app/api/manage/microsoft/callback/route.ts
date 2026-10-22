@@ -1,0 +1,48 @@
+import { NextResponse } from 'next/server';
+import { admin } from '@/lib/supabase';
+import { requireManager } from '@/lib/manage-guard';
+import { encryptSecret } from '@/lib/crypto';
+import { checkState, exchangeCode, msApp } from '@/lib/msgraph';
+
+export const dynamic = 'force-dynamic';
+
+/** Microsoft ส่งกลับมาที่นี่หลังล็อกอิน → เก็บ refresh token เป็นกล่องอีเมลแบบ Graph */
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const back = new URL('/manage', req.url);
+  const fail = (code: string) => { back.searchParams.set('ms', code); return NextResponse.redirect(back); };
+
+  const t = await requireManager();
+  if (!t) return NextResponse.redirect(back);
+  if (url.searchParams.get('error')) return fail('denied');
+  const code = url.searchParams.get('code') ?? '';
+  const state = url.searchParams.get('state') ?? '';
+  if (!code || !checkState(t.id, state)) return fail('bad_state');
+
+  const app = msApp();
+  if (!app) return fail('missing_config');
+
+  const host = req.headers.get('host') ?? url.host;
+  let tok: Awaited<ReturnType<typeof exchangeCode>>;
+  try {
+    tok = await exchangeCode(app.clientId, app.clientSecret, code, host);
+  } catch (e) {
+    console.error('[ms] token exchange failed', (e as Error).message);
+    return fail('token_failed');
+  }
+  if (!tok.refresh || !tok.email) return fail('no_refresh');
+
+  const db = admin();
+  const { data: existing } = await db.from('otp_mailboxes').select('id, provider')
+    .eq('tenant_id', t.id).eq('email', tok.email).maybeSingle();
+  if (existing && existing.provider !== 'graph') return fail('exists');
+  const row = { refresh_enc: encryptSecret(tok.refresh), active: true };
+  const { error } = existing
+    ? await db.from('otp_mailboxes').update(row).eq('id', existing.id)
+    : await db.from('otp_mailboxes').insert({ tenant_id: t.id, email: tok.email, host: 'graph.microsoft.com', port: 443, provider: 'graph', pass_enc: null, ...row });
+  if (error) { console.error('[ms] save failed', error.message); return fail('save_failed'); }
+
+  back.searchParams.set('ms', 'ok');
+  back.searchParams.set('ms_email', tok.email);
+  return NextResponse.redirect(back);
+}

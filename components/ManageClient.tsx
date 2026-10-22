@@ -1,0 +1,799 @@
+'use client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+
+export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
+export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string };
+export type MAcc = { id: string; email: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
+export type MApi = { id: string; name: string; type: string; token: string };
+type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+type Tab = 'imap' | 'apps' | 'api';
+const isGraph = (b: MBox) => b.provider === 'graph';
+const isHotmail = (b: MBox) => isGraph(b) || /office365|outlook|hotmail|live/i.test(b.host);
+const isMaily = (b: MBox) => b.provider === 'maily';
+const BOX_ICON = (b: MBox) => isMaily(b) ? { ic: 'fa-solid fa-inbox', cls: 'bg-purple-50 text-purple-600' }
+  : isHotmail(b) ? { ic: 'fa-brands fa-microsoft', cls: 'bg-sky-50 text-sky-600' } : { ic: 'fa-brands fa-google', cls: 'bg-red-50 text-red-500' };
+const randomPin = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+const MS_MSG: Record<string, string> = {
+  ok: 'เชื่อมต่อบัญชี Hotmail/Outlook เรียบร้อยแล้ว — กดปุ่มสีแดงเพื่อตั้งรหัส 4 หลักให้อีเมลนี้',
+  missing_config: 'ระบบยังไม่เปิดการเชื่อมต่อ Hotmail/Outlook กรุณาติดต่อ SysRent',
+  denied: 'ยกเลิกการเชื่อมต่อ Microsoft', bad_state: 'ลิงก์เชื่อมต่อหมดอายุ กรุณากดเชื่อมต่อใหม่',
+  token_failed: 'เชื่อมต่อ Microsoft ไม่สำเร็จ กรุณาลองใหม่', no_refresh: 'Microsoft ไม่อนุญาตให้อ่านกล่องเมล กรุณากดยอมรับสิทธิ์ให้ครบ',
+  save_failed: 'บันทึกบัญชีไม่สำเร็จ กรุณาลองใหม่', exists: 'อีเมลนี้มีในระบบแล้ว (เพิ่มไว้แบบ IMAP) ลบอันเดิมก่อนแล้วค่อยเชื่อมต่อใหม่',
+};
+
+const TABS: { id: Tab; icon: string; short: string; long: string }[] = [
+  { id: 'imap', icon: 'fa-solid fa-envelope', short: 'อีเมล IMAP', long: 'บัญชีอีเมล IMAP' },
+  { id: 'apps', icon: 'fa-solid fa-mobile-screen-button', short: 'แอปพลิเคชัน', long: 'ตั้งค่าแอปพลิเคชัน (OTP Apps)' },
+  { id: 'api', icon: 'fa-solid fa-key', short: 'ตั้งค่า API', long: 'ตั้งค่า API (OTP Providers)' },
+];
+
+type PinTarget = { email: string; acc: MAcc | null };
+/** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
+const maskToken = (t: string) => (t.length <= 10 ? '•'.repeat(t.length) : `${t.slice(0, 6)}••••••${t.slice(-4)}`);
+
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady = false, agent = false }: {
+  tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean;
+  agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
+}) {
+  const router = useRouter();
+  const [tab, setTab] = useState<Tab>('imap');
+  const [list, setList] = useState<MApp[]>(apps);
+  const [mboxes, setMboxes] = useState<MBox[]>(boxes);
+  const [apiList, setApiList] = useState<MApi[]>(apis);
+  const [accList, setAccList] = useState<MAcc[]>(accounts);
+  const [notice, setNotice] = useState('');
+  const toast = (text: string) => { setNotice(text); setTimeout(() => setNotice(''), 3500); };
+
+  // modals
+  const [emailModal, setEmailModal] = useState<null | 'gmail' | 'maily'>(null);
+  const [appModal, setAppModal] = useState<null | MApp | 'new'>(null);
+  const [apiModal, setApiModal] = useState<null | MApi | 'new'>(null);
+  const [guide, setGuide] = useState(false);
+  const [pinModal, setPinModal] = useState<PinTarget | null>(null);
+
+  // ผลลัพธ์หลังกลับมาจากหน้าล็อกอิน Microsoft (?ms=...)
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const m = q.get('ms');
+    if (!m) return;
+    toast((MS_MSG[m] ?? 'เชื่อมต่อ Microsoft ไม่สำเร็จ') + (m === 'ok' && q.get('ms_email') ? ` (${q.get('ms_email')})` : ''));
+    window.history.replaceState(null, '', window.location.pathname);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function upload(kind: 'logo' | 'bg' | 'app', file: File, appId?: string): Promise<string | null> {
+    const fd = new FormData(); fd.append('file', file); fd.append('kind', kind); if (appId) fd.append('appId', appId);
+    const r = await fetch('/api/manage/upload', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error ?? 'อัปโหลดไม่สำเร็จ'); return null; }
+    return j.url as string;
+  }
+
+  const tabBtn = (t: (typeof TABS)[number], compact: boolean) => (
+    <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
+      className={`tab-btn ${tab === t.id ? 'active' : 'inactive'} border rounded-xl flex items-center justify-center gap-1.5 font-semibold ${compact ? 'flex-col py-2 px-1 text-[11px]' : 'px-3.5 py-2 text-sm'}`}>
+      <i className={`${t.icon} ${compact ? 'text-sm' : ''}`} />
+      {compact
+        ? <span className="font-bold">{t.short}</span>
+        : <><span className="xl:hidden whitespace-nowrap">{t.short}</span><span className="hidden xl:inline whitespace-nowrap">{t.long}</span></>}
+    </button>
+  );
+
+  return (
+    <div className="adm">
+      {/* แถบด้านบน: ร้าน + แท็บเมนู + ออกจากระบบ */}
+      <header className="sticky top-0 z-40 bg-white/95 border-b border-gray-100 shadow-sm" style={{ backdropFilter: 'blur(6px)' }}>
+        <div className="max-w-6xl mx-auto px-3 md:px-6 py-2.5 flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1 md:flex-none">
+            <div className="relative flex-shrink-0">
+              {tenant.logo_path /* eslint-disable-next-line @next/next/no-img-element */
+                ? <img src={tenant.logo_path} alt="" className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-sm" />
+                : <div className="w-10 h-10 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center font-extrabold border-2 border-white shadow-sm">{tenant.shop_name.slice(0, 1)}</div>}
+              <div className="absolute -bottom-0.5 -right-0.5 bg-purple-600 text-white w-4 h-4 rounded-full flex items-center justify-center text-[7px]"><i className="fa-solid fa-gear" /></div>
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-base font-extrabold text-gray-900 leading-tight truncate">{tenant.shop_name}</h1>
+              <p className="text-[11px] text-gray-400 font-medium truncate">
+                {agent && <span className="inline-block align-middle mr-1.5 bg-purple-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">ตัวแทน</span>}
+                ระบบหลังบ้าน (Admin Dashboard)
+              </p>
+            </div>
+          </div>
+
+          <nav className="hidden md:flex flex-1 justify-center gap-1.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, false))}</nav>
+
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Online
+            </span>
+            <button type="button" title="ออกจากระบบ" onClick={async () => { await fetch('/api/manage/logout', { method: 'POST' }); router.refresh(); }}
+              className="text-xs font-bold text-rose-500 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 w-9 h-9 rounded-xl transition-all flex items-center justify-center">
+              <i className="fa-solid fa-right-from-bracket" />
+            </button>
+          </div>
+        </div>
+        <nav className="md:hidden grid grid-cols-3 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
+      </header>
+
+      <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
+        {notice && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between shadow-sm">
+            <div className="flex items-center gap-2"><i className="fa-solid fa-circle-check text-emerald-500 text-base" /><span>{notice}</span></div>
+            <button onClick={() => setNotice('')} className="text-emerald-500 hover:text-emerald-700"><i className="fa-solid fa-xmark" /></button>
+          </div>
+        )}
+
+        {agent && needMigration && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-sm">
+            <i className="fa-solid fa-triangle-exclamation text-amber-500 text-base" />
+            <span>ฐานข้อมูลยังไม่มีตารางรหัส 4 หลัก — รันไฟล์ supabase/migrations/0006_customer_accounts.sql ใน Supabase SQL Editor ก่อนใช้งาน</span>
+          </div>
+        )}
+        {tab === 'imap' && <MailboxTab agent={agent} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
+          openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} openGuide={() => setGuide(true)} router={router} />}
+        {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
+        {tab === 'api' && <><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
+      </main>
+
+      {/* MODALS */}
+      {emailModal && <EmailModal agent={agent} kind={emailModal} apps={list} onClose={() => setEmailModal(null)} onErr={toast}
+        onAdded={(b, a) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]); toast(a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
+      {appModal && <AppModal app={appModal === 'new' ? null : appModal} upload={upload} onClose={() => setAppModal(null)}
+        onSaved={(a, isNew) => { setList((l) => isNew ? [...l, a] : l.map((x) => x.id === a.id ? a : x)); toast('บันทึกแอปเรียบร้อยแล้ว'); }} onErr={toast} />}
+      {apiModal && <ApiKeyModal item={apiModal === 'new' ? null : apiModal} onClose={() => setApiModal(null)}
+        onSaved={(it, isNew) => { setApiList((l) => isNew ? [...l, it] : l.map((x) => x.id === it.id ? it : x)); toast('บันทึก API Key เรียบร้อยแล้ว'); }} onErr={toast} />}
+      {guide && <GuideModal onClose={() => setGuide(false)} />}
+      {pinModal && <PinModal target={pinModal} onClose={() => setPinModal(null)} onErr={toast}
+        onSaved={(a) => { setAccList((l) => l.some((x) => x.id === a.id) ? l.map((x) => x.id === a.id ? a : x) : [...l, a]); toast(a.access_pin ? 'ตั้งรหัสผ่านเรียบร้อยแล้ว' : 'ลบรหัสผ่านแล้ว (อีเมลนี้จะขอรหัสไม่ได้จนกว่าจะตั้งใหม่)'); }} />}
+    </div>
+  );
+}
+
+/* ---------- รหัส 4 หลัก / หมวดแอป / Netflix ของแต่ละอีเมล (ตาราง otp_accounts คีย์ = อีเมล) ---------- */
+async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAcc; error?: string }> {
+  const r = await fetch('/api/manage/account', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...fields }) });
+  const j = await r.json().catch(() => ({}));
+  return r.ok ? { item: j.item as MAcc } : { error: j.error ?? 'บันทึกไม่สำเร็จ' };
+}
+
+type Row = { box: MBox; acc: MAcc | null };
+
+/* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
+function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msReady, hasMaily, openAdd, openPin, openGuide, router }: {
+  agent: boolean; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
+  apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void; openGuide: () => void;
+  router: ReturnType<typeof useRouter>;
+}) {
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
+  const appIds = useMemo(() => new Set(apps.map((a) => a.id)), [apps]);
+  const rows = useMemo<Row[]>(() => {
+    const byEmail = new Map(accs.map((a) => [a.email.toLowerCase(), a]));
+    return boxes.map((box) => ({ box, acc: byEmail.get(box.email.toLowerCase()) ?? null }));
+  }, [boxes, accs]);
+  // รหัส 4 หลักแบบเดิมที่ไม่ได้ผูกกับกล่องเมลร้าน (เช่น นำเข้าจากเว็บเก่า)
+  const legacy = useMemo(() => {
+    if (!agent) return [];
+    const own = new Set(boxes.map((b) => b.email.toLowerCase()));
+    return accs.filter((a) => !own.has(a.email.toLowerCase()));
+  }, [agent, boxes, accs]);
+
+  const match = (r: Row, f: string) => {
+    if (f === '__all') return true;
+    if (f === '__gmail') return !isHotmail(r.box) && !isMaily(r.box);
+    if (f === '__maily') return isMaily(r.box);
+    if (f === '__hotmail') return isHotmail(r.box);
+    if (f === '__nopin') return !r.acc?.access_pin;
+    return (r.acc?.app_id && appIds.has(r.acc.app_id) ? r.acc.app_id : '__none') === f;
+  };
+  const filtered = rows.filter((r) => match(r, filter) && r.box.email.toLowerCase().includes(q.trim().toLowerCase()));
+
+  const updateAcc = async (acc: MAcc, fields: Partial<MAcc>, okMsg?: string) => {
+    const before = accs;
+    setAccs((l) => l.map((x) => x.id === acc.id ? { ...x, ...fields } : x)); // อัปเดตทันที
+    const r = await patchAcc(acc.id, fields);
+    if (r.error) { setAccs(before); toast(r.error); return; }
+    if (okMsg) toast(okMsg);
+  };
+
+  async function setActive(r: Row, v: boolean) {
+    const res = await fetch('/api/manage/mailbox', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.box.id, active: v }) });
+    if (!res.ok) { toast('เปลี่ยนสถานะไม่สำเร็จ'); return; }
+    setBoxes((l) => l.map((x) => x.id === r.box.id ? { ...x, active: v } : x));
+    if (r.acc) await updateAcc(r.acc, { active: v });
+    toast(v ? 'เปิดใช้งานอีเมลแล้ว' : 'ปิดการใช้งานอีเมลแล้ว (ลูกค้าจะขอรหัสของอีเมลนี้ไม่ได้)');
+  }
+
+  async function remove(r: Row) {
+    if (!confirm(`ลบอีเมล "${r.box.email}"?${agent ? '\nรหัส 4 หลักของอีเมลนี้จะถูกลบด้วย' : ''}`)) return;
+    const res = await fetch(`/api/manage/mailbox?id=${r.box.id}`, { method: 'DELETE' });
+    if (!res.ok) { toast('ลบไม่สำเร็จ'); return; }
+    setBoxes((l) => l.filter((x) => x.id !== r.box.id));
+    setAccs((l) => l.filter((x) => x.email.toLowerCase() !== r.box.email.toLowerCase()));
+    toast('ลบอีเมลเรียบร้อยแล้ว');
+  }
+
+  async function bulk6(enabled: boolean) {
+    if (!confirm(`${enabled ? 'เปิด' : 'ปิด'}รหัส Netflix 6 หลัก ทุกอีเมล?`)) return;
+    const r = await fetch('/api/manage/account', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ netflix_6digit_allowed: enabled }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    setAccs((l) => l.map((x) => ({ ...x, netflix_6digit_allowed: enabled })));
+    toast(`รหัส Netflix 6 หลัก: ${enabled ? 'เปิด' : 'ปิด'} ทุกอีเมลแล้ว`);
+  }
+
+  const chip = (id: string, label: string, warn = false) => (
+    <button key={id} type="button" onClick={() => setFilter(id)} className={`app-chip ${warn ? 'warn' : ''} ${filter === id ? 'active' : ''}`}>
+      {label} <span>{rows.filter((r) => match(r, id)).length}</span>
+    </button>
+  );
+
+  return (
+    <>
+      <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-5">
+        <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2"><span className="text-purple-600 text-lg"><i className="fa-regular fa-envelope" /></span><h2 className="text-base font-extrabold text-gray-900">{agent ? 'อีเมลของร้าน + รหัส 4 หลัก' : 'อีเมลของร้าน'}</h2></div>
+            <p className="text-xs text-gray-400">{agent ? 'เพิ่มอีเมลของร้านพร้อมตั้งรหัส 4 หลัก แล้วส่งอีเมล + รหัสให้ลูกค้าไปกดขอ OTP ได้เลย' : 'เพิ่มอีเมลของร้าน แล้วลูกค้ากรอกอีเมลในหน้า OTP เพื่อขอรหัสได้เลย'}</p>
+          </div>
+          <button type="button" onClick={() => router.refresh()} title="รีเฟรช" className="w-9 h-9 flex-shrink-0 bg-white hover:bg-gray-50 text-gray-500 border border-gray-200 rounded-xl flex items-center justify-center transition-all"><i className="fa-solid fa-rotate-right text-xs" /></button>
+        </div>
+
+        {/* ปุ่มเพิ่มอีเมลของแต่ละแบบ — 3 กล่องแถวเดียวกันทุกขนาดจอ */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <button type="button" onClick={() => openAdd('gmail')}
+            className="relative bg-white hover:bg-red-50/40 border border-gray-200 hover:border-red-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
+            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-red-50 text-red-500 flex items-center justify-center text-lg"><i className="fa-brands fa-google" /></span>
+            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Gmail</span>
+            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">อีเมล + App Password</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+          </button>
+          <a href="/api/manage/microsoft/connect" aria-disabled={!msReady}
+            onClick={(e) => { if (!msReady) { e.preventDefault(); toast(MS_MSG.missing_config); } }}
+            className={`relative bg-white border border-gray-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all ${msReady ? 'hover:bg-sky-50/40 hover:border-sky-200' : 'opacity-60 cursor-not-allowed'}`}>
+            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg"><i className="fa-brands fa-microsoft" /></span>
+            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Hotmail</span>
+            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{msReady ? 'ล็อกอิน Microsoft ได้เลย' : 'ยังไม่เปิดใช้งาน'}</span>
+            <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-lg ${msReady ? 'text-sky-700 bg-sky-50' : 'text-gray-500 bg-gray-100'}`}>
+              <i className={msReady ? 'fa-solid fa-arrow-right-to-bracket' : 'fa-solid fa-lock'} />{msReady ? 'เชื่อมต่อ' : 'ปิดอยู่'}
+            </span>
+          </a>
+          <button type="button" onClick={() => openAdd('maily')}
+            className="relative bg-white hover:bg-purple-50/40 border border-gray-200 hover:border-purple-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
+            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center text-lg"><i className="fa-solid fa-inbox" /></span>
+            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Maily</span>
+            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{hasMaily ? 'ใช้ Token ในหน้า API' : 'ใส่ Token ในหน้า API ก่อน'}</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+          </button>
+        </div>
+
+        <div className="bg-blue-50/80 border border-blue-200/70 rounded-2xl p-4 text-xs text-blue-900">
+          <div className="flex items-start gap-2.5">
+            <div className="w-5 h-5 rounded-full bg-blue-500 text-white flex items-center justify-center text-[10px] flex-shrink-0 mt-0.5"><i className="fa-solid fa-info" /></div>
+            <div className="space-y-1.5 leading-relaxed">
+              {agent ? <>
+                <p><b>วิธีใช้:</b> เพิ่มอีเมล → ตั้งรหัส 4 หลัก → ส่งอีเมล + รหัสให้ลูกค้า → ลูกค้ากรอกในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
+                <p className="text-[11px] text-blue-800/80"><i className="fa-solid fa-key mr-1" />อีเมลที่ยังไม่ตั้งรหัส (ปุ่มสีแดง) ลูกค้าจะขอรหัสไม่ได้ · กดที่ปุ่มเพื่อตั้งหรือเปลี่ยนรหัส</p>
+              </> : (
+                <p><b>วิธีใช้:</b> เพิ่มอีเมลของร้าน → ลูกค้ากรอกอีเมลในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
+              )}
+              <button type="button" onClick={openGuide} className="inline-flex items-center gap-1.5 bg-white hover:bg-blue-100/70 text-purple-700 border border-purple-200 text-[11px] font-extrabold px-3 py-1.5 rounded-xl transition-all"><i className="fa-brands fa-google text-red-500" /><span>วิธีหา App Password (Gmail)</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {chip('__all', 'ทั้งหมด')}
+          {chip('__gmail', 'Gmail')}
+          {chip('__hotmail', 'Hotmail')}
+          {chip('__maily', 'Maily')}
+          {agent && apps.map((a) => chip(a.id, a.name))}
+          {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
+        </div>
+
+        {agent && <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-rose-50/50 border border-rose-100 rounded-2xl px-4 py-2.5">
+          <p className="text-xs font-bold text-gray-700 flex items-center gap-2"><span className="bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">NETFLIX</span> รหัส 6 หลัก (ทุกอีเมล)</p>
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => bulk6(true)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white">เปิดทั้งหมด</button>
+            <button type="button" onClick={() => bulk6(false)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white">ปิดทั้งหมด</button>
+          </div>
+        </div>}
+
+        <div className="flex items-center justify-between gap-3 bg-gray-50/70 border border-gray-200/80 rounded-2xl p-2.5 sm:px-4">
+          <div className="flex items-center gap-2.5 flex-1">
+            <i className="fa-solid fa-magnifying-glass text-gray-400 text-sm" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="พิมพ์ค้นหาอีเมล เช่น @gmail.com หรือชื่อบัญชี..." className="w-full bg-transparent text-xs sm:text-sm text-gray-800 focus:outline-none placeholder-gray-400 font-medium" />
+            {q && <button type="button" onClick={() => setQ('')} className="text-gray-400 hover:text-gray-600"><i className="fa-solid fa-xmark text-xs" /></button>}
+          </div>
+          <span className="text-[11px] font-bold text-gray-400 whitespace-nowrap bg-white px-2.5 py-1 rounded-xl border border-gray-100">{filtered.length} รายการ</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {filtered.length === 0 && <div className="col-span-full text-center py-10 text-gray-400 text-xs font-medium">{rows.length === 0 ? 'ยังไม่มีอีเมลของร้าน กดปุ่มเพิ่มอีเมลด้านบน (Gmail / Hotmail / Maily)' : 'ไม่พบอีเมลที่ตรงกับเงื่อนไข'}</div>}
+          {filtered.map((r) => {
+            const icon = BOX_ICON(r.box);
+            const { acc } = r;
+            return (
+              <div key={r.box.id} className={`rounded-2xl p-3 space-y-2.5 border transition-all ${r.box.active ? 'bg-white border-gray-200/80' : 'bg-rose-50/50 border-rose-200/70'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs flex-shrink-0 ${icon.cls}`}><i className={icon.ic} /></span>
+                    <span className="text-xs font-bold text-gray-800 truncate" title={r.box.email}>{r.box.email}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <Switch on={r.box.active} onChange={(v) => setActive(r, v)} />
+                    <button type="button" onClick={() => remove(r)} title="ลบอีเมลนี้" className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center transition-all"><i className="fa-regular fa-trash-can text-xs" /></button>
+                  </div>
+                </div>
+                {agent && <div className="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="รหัส 4 หลักที่ลูกค้าต้องกรอกก่อนกดขอรหัส"
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
+                    <i className="fa-solid fa-key" /><span>{acc?.access_pin ? `รหัส ${acc.access_pin}` : 'ตั้งรหัส 4 หลัก'}</span>
+                  </button>
+                  {acc && <>
+                    <select value={acc.app_id && appIds.has(acc.app_id) ? acc.app_id : ''} onChange={(e) => updateAcc(acc, { app_id: e.target.value || null }, 'ย้ายหมวดอีเมลเรียบร้อยแล้ว')}
+                      title="หมวดของอีเมลนี้ (ใช้แยกดูอีเมลตามแอป)" className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 outline-none max-w-[140px]">
+                      <option value="">ทุกแอป</option>
+                      {apps.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg border border-gray-200 bg-gray-50"
+                      title="Netflix: 4 = ลองหารหัส 4 หลักก่อน · 6 = อนุญาตให้ลูกค้าเห็นรหัส 6 หลัก (เขียว=เปิด แดง=ปิด)">
+                      <span className="text-red-600 font-black text-[9px]">NETFLIX</span>
+                      {([['4', 'netflix_4digit'], ['6', 'netflix_6digit_allowed']] as const).map(([d, f]) => (
+                        <button key={d} type="button" onClick={() => updateAcc(acc, { [f]: !acc[f] }, `รหัส Netflix ${d} หลัก: ${!acc[f] ? 'เปิด' : 'ปิด'} เรียบร้อยแล้ว`)}
+                          className={`w-6 h-5 rounded-md text-[10px] font-black text-white ${acc[f] ? 'bg-emerald-500' : 'bg-rose-500'}`}>{d}</button>
+                      ))}
+                    </span>
+                  </>}
+                </div>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {legacy.length > 0 && (
+        <details className="main-card rounded-3xl border border-amber-200 p-5 md:p-6">
+          <summary className="cursor-pointer text-xs font-bold text-amber-800 flex items-center gap-2">
+            <i className="fa-solid fa-clock-rotate-left text-amber-500" />
+            <span>อีเมลลูกค้าแบบเดิม {legacy.length} รายการ (ไม่ได้ผูกกับกล่องเมลร้าน — ยังใช้รหัส 4 หลักขอ OTP ได้)</span>
+          </summary>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4">
+            {legacy.map((a) => (
+              <div key={a.id} className="border border-gray-200/80 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-gray-700 truncate" title={a.email}>{a.email}</span>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button type="button" onClick={() => openPin({ email: a.email, acc: a })} className={`text-[10px] font-bold px-2 py-1 rounded-lg border ${a.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'}`}><i className="fa-solid fa-key mr-1" />{a.access_pin || 'ไม่มีรหัส'}</button>
+                  <button type="button" title="ลบ" onClick={async () => { if (!confirm(`ลบอีเมล "${a.email}"?`)) return; const res = await fetch(`/api/manage/account?id=${a.id}`, { method: 'DELETE' }); if (res.ok) { setAccs((l) => l.filter((x) => x.id !== a.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
+                    className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center"><i className="fa-regular fa-trash-can text-xs" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
+
+function PinModal({ target, onClose, onSaved, onErr }: { target: PinTarget; onClose: () => void; onSaved: (a: MAcc) => void; onErr: (t: string) => void }) {
+  const { email, acc } = target;
+  const [pin, setPin] = useState(acc?.access_pin ?? '');
+  const [busy, setBusy] = useState(false);
+  async function save(clear = false) {
+    const v = clear ? '' : pin;
+    if (!clear && !/^\d{4}$/.test(v)) { onErr('รหัสผ่านต้องเป็นตัวเลข 4 หลักค่ะ'); return; }
+    if (clear && !confirm('ลบรหัสผ่านของอีเมลนี้? ลูกค้าจะขอรหัสไม่ได้จนกว่าจะตั้งใหม่')) return;
+    setBusy(true);
+    let item: MAcc | undefined; let error: string | undefined;
+    if (acc) ({ item, error } = await patchAcc(acc.id, { access_pin: v }));
+    else {
+      const r = await fetch('/api/manage/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, access_pin: v }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) item = j.item as MAcc; else error = j.error ?? 'บันทึกไม่สำเร็จ';
+    }
+    setBusy(false);
+    if (error || !item) { onErr(error ?? 'บันทึกไม่สำเร็จ'); return; }
+    onSaved(item); onClose();
+  }
+  return (
+    <Modal title="รหัสผ่านลูกค้า 4 หลัก" icon="fa-solid fa-key" onClose={onClose}>
+      <p className="text-xs text-gray-500 text-center -mt-2 break-all">{email}</p>
+      <input value={pin} autoFocus inputMode="numeric" maxLength={4} placeholder="••••"
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } }}
+        className="w-full px-4 py-3 rounded-2xl border border-gray-200 text-2xl font-mono tracking-[0.5em] text-center focus:ring-2 focus:ring-purple-600 outline-none" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setPin(randomPin())} className="px-3 py-2 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-xl">สุ่มรหัส</button>
+          {acc?.access_pin && <button type="button" disabled={busy} onClick={() => save(true)} className="px-3 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl">ลบรหัส</button>}
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
+          <button type="button" disabled={busy} onClick={() => save()} className="px-5 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm">{busy ? 'กำลังบันทึก…' : 'บันทึก'}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- นำเข้าข้อมูลจากเว็บเก่า ---------- */
+function ImportCard({ toast, router }: { toast: (t: string) => void; router: ReturnType<typeof useRouter> }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  async function run() {
+    if (!file) { toast('กรุณาเลือกไฟล์ .sql หรือ .json'); return; }
+    if (!confirm('นำเข้าข้อมูลจากไฟล์นี้? (อีเมลลูกค้าที่ซ้ำจะถูกอัปเดตตามไฟล์)')) return;
+    setBusy(true);
+    const fd = new FormData(); fd.append('file', file);
+    const r = await fetch('/api/manage/import', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    if (!r.ok) { toast(j.error ?? 'นำเข้าไม่สำเร็จ'); return; }
+    toast(j.message ?? 'นำเข้าเรียบร้อย'); setFile(null); if (ref.current) ref.current.value = '';
+    router.refresh();
+  }
+  return (
+    <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-4">
+      <div className="border-b border-gray-100 pb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900"><i className="fa-solid fa-file-import text-purple-600" /><span>นำเข้าข้อมูลจากเว็บเก่า (Hostinger)</span></div>
+      <p className="text-[11px] text-gray-500 leading-relaxed">
+        phpMyAdmin บน Hostinger → เลือกฐานข้อมูล → แท็บ <b>Export</b> → Format <b>SQL</b> → กด Export จะได้ไฟล์ <code>.sql</code> แล้วอัปโหลดที่นี่ (หรือใช้ไฟล์ <code>config.json</code> แบบเก่าก็ได้)<br />
+        <span className="text-rose-500 font-semibold">ชื่อร้าน/โลโก้/รหัสแอดมินปัจจุบันจะไม่ถูกเปลี่ยน · อีเมลที่นำเข้าแล้วยังไม่มีรหัส 4 หลัก ต้องไปตั้งรหัสในแท็บอีเมลก่อน ลูกค้าถึงจะขอรหัสได้</span>
+      </p>
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <input ref={ref} type="file" accept=".sql,.json,.txt" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="flex-1 text-xs text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-purple-50 file:text-purple-700 hover:file:bg-purple-100 cursor-pointer" />
+        <button type="button" disabled={busy} onClick={run} className="bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5"><i className="fa-solid fa-upload" /><span>{busy ? 'กำลังนำเข้า…' : 'นำเข้าข้อมูล'}</span></button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- TAB 2: Apps ---------- */
+function AppsTab({ list, setList, toast, openEdit }: { list: MApp[]; setList: React.Dispatch<React.SetStateAction<MApp[]>>; toast: (t: string) => void; openEdit: (a: MApp | 'new') => void }) {
+  return (
+    <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2"><span className="text-purple-600 text-lg"><i className="fa-solid fa-mobile-screen-button" /></span><h2 className="text-base font-extrabold text-gray-900">จัดการแอปพลิเคชัน (OTP Apps)</h2></div>
+          <p className="text-xs text-gray-400">เพิ่ม/แก้ไข/ลบแอปที่จะปรากฏให้ผู้ใช้เลือกในหน้าหลัก</p>
+        </div>
+        <button onClick={() => openEdit('new')} className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm transition-all flex items-center gap-1.5 active:scale-[0.98] self-start sm:self-auto"><i className="fa-solid fa-plus" /><span>เพิ่มแอปพลิเคชัน</span></button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+        {list.length === 0 && <div className="col-span-full text-center py-10 text-gray-400 text-xs font-medium">ยังไม่มีแอปพลิเคชัน กดปุ่ม "+ เพิ่มแอปพลิเคชัน" เพื่อเพิ่ม</div>}
+        {list.map((a) => (
+          <div key={a.id} className="border rounded-2xl p-4 flex flex-col justify-between gap-4 transition-all hover:shadow-md" style={{ backgroundColor: HEX.test(a.bg_color) ? a.bg_color : '#FFFFFF', borderColor: HEX.test(a.border_color) ? a.border_color : '#E5E7EB' }}>
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 bg-white rounded-xl shadow-sm border border-gray-100 flex items-center justify-center overflow-hidden p-1 flex-shrink-0">
+                {a.logo_path /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={a.logo_path} alt="" className="w-full h-full object-contain" /> : <i className="fa-solid fa-cube text-gray-400 text-xl" />}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-gray-900 truncate">{a.name}</h3>
+                <p className="text-[10px] text-gray-500 font-mono">Code: {a.code || '-'}</p>
+                <p className="text-[9px] text-gray-400 truncate">Keywords: {a.keywords || '-'}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-black/5">
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${a.active ? 'text-emerald-600 bg-emerald-100/60' : 'text-rose-600 bg-rose-100/60'}`}>{a.active ? 'เปิดใช้งาน' : 'ปิดอยู่'}</span>
+              <div className="flex items-center gap-1">
+                <button onClick={() => openEdit(a)} className="text-xs text-gray-600 hover:text-purple-700 bg-white hover:bg-gray-50 px-2.5 py-1 rounded-lg border border-gray-200 font-semibold"><i className="fa-solid fa-pen-to-square mr-1" />แก้ไข</button>
+                <button onClick={async () => { if (!confirm(`ลบแอป "${a.name}"?`)) return; const r = await fetch(`/api/manage/app?id=${a.id}`, { method: 'DELETE' }); if (r.ok) { setList((l) => l.filter((x) => x.id !== a.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
+                  className="text-xs text-rose-500 hover:text-rose-700 bg-white hover:bg-rose-50 px-2 py-1 rounded-lg border border-gray-200"><i className="fa-regular fa-trash-can" /></button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- TAB 3: API + settings + security ---------- */
+function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }: {
+  tenant: MTenant; apiList: MApi[]; setApiList: React.Dispatch<React.SetStateAction<MApi[]>>;
+  toast: (t: string) => void; upload: (k: 'logo' | 'bg' | 'app', f: File, id?: string) => Promise<string | null>; openApi: (i: MApi | 'new') => void; router: ReturnType<typeof useRouter>;
+}) {
+  const [shopName, setShopName] = useState(tenant.shop_name);
+  const [color, setColor] = useState(HEX.test(tenant.theme_color) ? tenant.theme_color : '#7E22CE');
+  const [bgType, setBgType] = useState<'color' | 'image'>(tenant.bg_type === 'image' ? 'image' : 'color');
+  const [bgColor, setBgColor] = useState(tenant.bg_type === 'color' && HEX.test(tenant.bg_value) ? tenant.bg_value : '#ffffff');
+  const [bgImage, setBgImage] = useState(tenant.bg_type === 'image' ? tenant.bg_value : '');
+  const [logo, setLogo] = useState(tenant.logo_path);
+  const [newU, setNewU] = useState('');
+  const [newP, setNewP] = useState('');
+  const [busy, setBusy] = useState(false);
+  const logoRef = useRef<HTMLInputElement>(null);
+  const bgRef = useRef<HTMLInputElement>(null);
+
+  async function saveAll(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true);
+    const r = await fetch('/api/manage/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shop_name: shopName, theme_color: color, bg_type: bgType, bg_value: bgType === 'image' ? bgImage : bgColor, new_username: newU || undefined, new_password: newP || undefined }) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    setNewU(''); setNewP(''); toast('บันทึกการตั้งค่าเรียบร้อยแล้ว'); router.refresh();
+  }
+
+  return (
+    <form onSubmit={saveAll} className="space-y-5">
+      {/* API Keys */}
+      <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2"><span className="text-purple-600 text-lg"><i className="fa-solid fa-key" /></span><h2 className="text-base font-extrabold text-gray-900">ตั้งค่า API Keys (OTP Providers)</h2></div>
+            <p className="text-xs text-gray-400">มี API ของ Maily.space หรือผู้ให้บริการอื่นอยู่แล้ว? ใส่ Token ของร้านไว้ที่นี่</p>
+          </div>
+          <button type="button" onClick={() => openApi('new')} className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm transition-all flex items-center gap-1.5 active:scale-[0.98] self-start sm:self-auto"><i className="fa-solid fa-plus" /><span>เพิ่ม API</span></button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {apiList.length === 0 && <div className="col-span-full text-center py-8 text-gray-400 text-xs font-medium">ยังไม่มีรายการ API Key กดปุ่ม "+ เพิ่ม API"</div>}
+          {apiList.map((it) => (
+            <div key={it.id} className="bg-purple-50/40 border border-purple-200/60 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3 hover:border-purple-300 transition-all">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 bg-purple-100 border border-purple-200 text-purple-700 rounded-xl flex items-center justify-center text-base sm:text-lg flex-shrink-0"><i className="fa-solid fa-key" /></div>
+                <div className="min-w-0 space-y-0.5">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-gray-900 truncate" title={it.name}>{it.name}</h3>
+                  <p className="text-[10px] text-gray-500 font-mono truncate" title="ซ่อนไว้เพื่อความปลอดภัย กดแก้ไขเพื่อดูหรือเปลี่ยน">{maskToken(it.token)}</p>
+                  <span className="inline-flex items-center gap-1 bg-purple-100 text-purple-700 text-[9px] font-bold px-2 py-0.5 rounded-md">{(it.type || 'maily').toUpperCase()}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button type="button" onClick={() => openApi(it)} className="px-2.5 py-1 text-xs font-semibold text-purple-700 bg-purple-100/60 hover:bg-purple-200/60 rounded-lg flex items-center gap-1"><i className="fa-solid fa-pen-to-square text-xs" /><span>แก้ไข</span></button>
+                <button type="button" onClick={async () => { if (!confirm(`ลบ API Key "${it.name}"?`)) return; const r = await fetch(`/api/manage/apikey?id=${it.id}`, { method: 'DELETE' }); if (r.ok) { setApiList((l) => l.filter((x) => x.id !== it.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
+                  className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center"><i className="fa-regular fa-trash-can text-sm" /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Shop logo / name / background */}
+      <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
+        <div className="border-b border-gray-100 pb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900"><i className="fa-solid fa-sliders text-purple-600" /><span>ตั้งค่าโลโก้ร้านและชื่อร้านค้า</span></div>
+        <div className="flex items-center gap-4 bg-gray-50/60 p-4 rounded-2xl border border-gray-100">
+          {logo /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={logo} alt="" className="w-16 h-16 rounded-full object-cover border-2 border-white shadow-sm flex-shrink-0" /> : <div className="w-16 h-16 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center font-extrabold border-2 border-white shadow-sm flex-shrink-0">{shopName.slice(0, 1)}</div>}
+          <div className="flex-1 space-y-1.5">
+            <p className="text-xs font-bold text-gray-800">เปลี่ยนรูปโลโก้ร้านค้า</p>
+            <button type="button" onClick={() => logoRef.current?.click()} className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 font-bold text-xs px-3 py-1.5 rounded-xl border border-gray-200 cursor-pointer"><i className="fa-solid fa-cloud-arrow-up" /><span>เลือกไฟล์รูปภาพ</span></button>
+            <input ref={logoRef} type="file" accept="image/*" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const u = await upload('logo', f); if (u) { setLogo(u); toast('เปลี่ยนโลโก้แล้ว'); } e.target.value = ''; }} />
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-600 pl-1">ชื่อร้านค้า (Shop Name)</label>
+          <input value={shopName} onChange={(e) => setShopName(e.target.value)} required placeholder="ชื่อร้านค้า" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold focus:ring-2 focus:ring-purple-600 outline-none" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-gray-600 pl-1">สีปุ่ม / ไฮไลต์</label>
+            <div className="flex items-center gap-2"><input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="w-11 h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /><input value={color} onChange={(e) => setColor(e.target.value)} className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono outline-none" /></div>
+          </div>
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-600 pl-1">พื้นหลังเว็บ</label>
+            <div className="inline-flex rounded-xl border border-gray-200 overflow-hidden">
+              <button type="button" onClick={() => setBgType('color')} className={`px-4 py-2 text-xs font-bold ${bgType === 'color' ? 'bg-purple-600 text-white' : 'bg-white text-gray-600'}`}>สีพื้น</button>
+              <button type="button" onClick={() => setBgType('image')} className={`px-4 py-2 text-xs font-bold ${bgType === 'image' ? 'bg-purple-600 text-white' : 'bg-white text-gray-600'}`}>รูปภาพ</button>
+            </div>
+          </div>
+        </div>
+        {bgType === 'color' ? (
+          <div className="flex items-center gap-2"><input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="w-11 h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /><input value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono outline-none" /></div>
+        ) : (
+          <div className="flex items-center gap-4 bg-gray-50/60 p-4 rounded-2xl border border-gray-100">
+            {bgImage /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={bgImage} alt="" className="w-16 h-16 rounded-xl object-cover border border-gray-200" /> : <div className="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center text-gray-400 text-xs">รูป</div>}
+            <button type="button" onClick={() => bgRef.current?.click()} className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 font-bold text-xs px-3 py-1.5 rounded-xl border border-gray-200 cursor-pointer"><i className="fa-solid fa-cloud-arrow-up" /><span>อัปโหลดรูปพื้นหลัง</span></button>
+            <input ref={bgRef} type="file" accept="image/*" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const u = await upload('bg', f); if (u) { setBgImage(u); toast('เปลี่ยนพื้นหลังแล้ว'); } e.target.value = ''; }} />
+          </div>
+        )}
+      </div>
+
+      {/* Security */}
+      <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
+        <div className="border-b border-gray-100 pb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900"><i className="fa-solid fa-shield-halved text-purple-600" /><span>เปลี่ยนบัญชีความปลอดภัยผู้ดูแลระบบ</span></div>
+        <p className="text-[11px] text-gray-400 -mt-3">ผู้ดูแลปัจจุบัน: <span className="font-bold text-gray-600">{tenant.admin_username || 'admin'}</span></p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-600 pl-1">Username ใหม่ (เว้นว่างถ้าไม่เปลี่ยน)</label><input value={newU} onChange={(e) => setNewU(e.target.value)} placeholder="Username ใหม่" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-600 pl-1">Password ใหม่ (เว้นว่างถ้าไม่เปลี่ยน)</label><input type="password" value={newP} onChange={(e) => setNewP(e.target.value)} placeholder="Password ใหม่" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+        </div>
+      </div>
+
+      <button type="submit" disabled={busy} className="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold py-3.5 px-6 rounded-2xl transition-all shadow-md active:scale-[0.98] text-sm flex items-center justify-center gap-2"><i className="fa-solid fa-floppy-disk" /><span>{busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่าทั้งหมด'}</span></button>
+    </form>
+  );
+}
+
+/* ---------- Switch (peer-style) ---------- */
+function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" onClick={() => onChange(!on)} className="relative inline-flex items-center" aria-label="toggle">
+      <span className={`toggle-track w-9 h-5 rounded-full block ${on ? 'bg-emerald-500' : 'bg-gray-200'}`} />
+      <span className={`absolute top-[2px] bg-white border border-gray-300 rounded-full h-4 w-4 transition-all ${on ? 'left-[2px] translate-x-full' : 'left-[2px]'}`} />
+    </button>
+  );
+}
+
+/* ---------- Modal shell ---------- */
+function Modal({ title, icon, onClose, children }: { title: string; icon: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" style={{ backdropFilter: 'blur(2px)' }}>
+      <div className="bg-white w-full max-w-md rounded-3xl shadow-xl border border-gray-100 p-6 space-y-5">
+        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2"><i className={`${icon} text-purple-600`} /><span>{title}</span></h3>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 w-8 h-8 rounded-full flex items-center justify-center"><i className="fa-solid fa-xmark" /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boolean; kind: 'gmail' | 'maily'; apps: MApp[]; onClose: () => void; onAdded: (b: MBox, a: MAcc | null) => void; onErr: (t: string) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [pin, setPin] = useState(randomPin);
+  const [appId, setAppId] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const maily = kind === 'maily';
+    if (!email.trim() || (!maily && password.trim().length < 4)) { onErr(maily ? 'กรอกอีเมล' : 'กรอกอีเมลและ App Password'); return; }
+    if (agent && !/^\d{4}$/.test(pin)) { onErr('รหัสผ่านลูกค้าต้องเป็นตัวเลข 4 หลักค่ะ'); return; }
+    setBusy(true);
+    const r = await fetch('/api/manage/mailbox', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(agent ? { access_pin: pin, app_id: appId || null } : {}) }) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    onAdded(j.box as MBox, (j.account as MAcc | null) ?? null); onClose();
+  }
+  return (
+    <Modal title={kind === 'maily' ? 'เพิ่มอีเมล Maily.space' : 'เพิ่มอีเมล Gmail'} icon={kind === 'maily' ? 'fa-solid fa-inbox' : 'fa-brands fa-google'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-700">ที่อยู่อีเมล (Email Address)</label>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder={kind === 'maily' ? 'เช่น shop01@lico.moe' : 'เช่น example@gmail.com'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" />
+          {kind === 'maily' && <p className="text-[10px] text-gray-400">* ใช้ได้กับ @lico.moe, @rdcw.plus, @gooddaymail.com · ระบบอ่านด้วย Token ของ Maily ที่ใส่ในหน้า ตั้งค่า API</p>}
+        </div>
+        {kind === 'gmail' && <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-700">App Password (รหัสผ่านแอป 16 หลัก)</label>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" autoComplete="new-password" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
+          <p className="text-[10px] text-gray-400">* ไม่ใช่รหัสผ่าน Gmail ปกติ — สร้างจากบัญชี Google (ดูวิธีได้ที่ปุ่ม &quot;วิธีหา App Password&quot;)</p>
+        </div>}
+        {agent && <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-gray-700">รหัส 4 หลักให้ลูกค้า <span className="text-rose-500">*</span></label>
+            <input value={pin} inputMode="numeric" maxLength={4} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="เช่น 1234" className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm font-mono tracking-[0.3em] text-center focus:ring-2 focus:ring-purple-600 outline-none" />
+            <button type="button" onClick={() => setPin(randomPin())} className="text-[10px] font-bold text-purple-700 hover:underline">สุ่มรหัสใหม่</button>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-gray-700">หมวดแอป</label>
+            <select value={appId} onChange={(e) => setAppId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs bg-white focus:ring-2 focus:ring-purple-600 outline-none">
+              <option value="">ทุกแอป</option>
+              {apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </div>
+        </div>}
+        <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ' + รหัส 4 หลัก' : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : ''}</p>
+        <div className="pt-2 flex items-center justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
+          <button type="submit" disabled={busy} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm">{busy ? 'กำลังบันทึก…' : 'บันทึกอีเมล'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function AppModal({ app, upload, onClose, onSaved, onErr }: { app: MApp | null; upload: (k: 'logo' | 'bg' | 'app', f: File, id?: string) => Promise<string | null>; onClose: () => void; onSaved: (a: MApp, isNew: boolean) => void; onErr: (t: string) => void }) {
+  const [name, setName] = useState(app?.name ?? '');
+  const [code, setCode] = useState(app?.code ?? '');
+  const [keywords, setKeywords] = useState(app?.keywords ?? '');
+  const [bg, setBg] = useState(app && HEX.test(app.bg_color) ? app.bg_color : '#F0F7FF');
+  const [bd, setBd] = useState(app && HEX.test(app.border_color) ? app.border_color : '#D6E9FF');
+  const [logoPath, setLogoPath] = useState<string | null>(app?.logo_path ?? null);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) { onErr('กรอกชื่อแอป'); return; }
+    setBusy(true);
+    try {
+      if (app) {
+        const r = await fetch('/api/manage/app', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: app.id, name, code: code || null, keywords, bg_color: bg, border_color: bd }) });
+        const j = await r.json().catch(() => ({})); if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); setBusy(false); return; }
+        let saved = j.app as MApp;
+        if (file) { const u = await upload('app', file, app.id); if (u) saved = { ...saved, logo_path: u }; }
+        onSaved(saved, false);
+      } else {
+        const r = await fetch('/api/manage/app', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, code: code || undefined, keywords, bg_color: bg, border_color: bd }) });
+        const j = await r.json().catch(() => ({})); if (!r.ok) { onErr(j.error ?? 'เพิ่มไม่สำเร็จ'); setBusy(false); return; }
+        let saved = j.app as MApp;
+        if (file) { const u = await upload('app', file, saved.id); if (u) saved = { ...saved, logo_path: u }; }
+        onSaved(saved, true);
+      }
+      onClose();
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal title={app ? 'แก้ไขแอปพลิเคชัน' : 'เพิ่มแอปพลิเคชันใหม่'} icon="fa-solid fa-mobile-screen-button" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">ชื่อแอปพลิเคชัน (App Name)</label><input value={name} onChange={(e) => setName(e.target.value)} required placeholder="เช่น Disney+, Netflix, ChatGPT" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">App Code (ย่อ)</label><input value={code} maxLength={6} onChange={(e) => setCode(e.target.value)} placeholder="เช่น NF, GPT" className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono uppercase focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">Keyword ค้นหาในเมล</label><input value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="เช่น netflix" className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-700">รูปภาพโลโก้แอปพลิเคชัน</label>
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-gray-50 border border-gray-200 rounded-xl flex items-center justify-center overflow-hidden">
+              {logoPath /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={logoPath} alt="" className="w-full h-full object-contain" /> : <i className="fa-solid fa-cube text-gray-400" />}
+            </div>
+            <input ref={fileRef} type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f) setLogoPath(URL.createObjectURL(f)); }} className="text-xs text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-purple-50 file:text-purple-700 hover:file:bg-purple-100 cursor-pointer" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">สีพื้นหลังการ์ด</label><input type="color" value={bg} onChange={(e) => setBg(e.target.value)} className="w-full h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /></div>
+          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">สีเส้นขอบการ์ด</label><input type="color" value={bd} onChange={(e) => setBd(e.target.value)} className="w-full h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /></div>
+        </div>
+        <div className="pt-2 flex items-center justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
+          <button type="submit" disabled={busy} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm">{busy ? 'กำลังบันทึก…' : 'บันทึกแอป'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ApiKeyModal({ item, onClose, onSaved, onErr }: { item: MApi | null; onClose: () => void; onSaved: (it: MApi, isNew: boolean) => void; onErr: (t: string) => void }) {
+  const [name, setName] = useState(item?.name ?? '');
+  const [type, setType] = useState(item?.type ?? 'maily');
+  const [token, setToken] = useState(item?.token ?? '');
+  const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim() || !token.trim()) { onErr('กรอกชื่อและ token'); return; }
+    setBusy(true);
+    const body = item ? { id: item.id, name, type, token } : { name, type, token };
+    const r = await fetch('/api/manage/apikey', { method: item ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    onSaved(j.item as MApi, !item); onClose();
+  }
+  return (
+    <Modal title={item ? 'แก้ไข API Key' : 'เพิ่ม API Key ใหม่'} icon="fa-solid fa-key" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">ชื่ออ้างอิง API Key (Name / Label)</label><input value={name} onChange={(e) => setName(e.target.value)} required placeholder="เช่น Maily Space Main Token" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" /></div>
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">ประเภท API (Provider Type)</label>
+          <select value={type} onChange={(e) => setType(e.target.value)} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none bg-white">
+            <option value="maily">Maily Space API (Bearer Token)</option>
+            <option value="cloud_run">Cloud Run API (RDCW) — ใส่ URL</option>
+          </select>
+        </div>
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">{type === 'cloud_run' ? 'URL ของ Cloud Run' : 'API Key / Token'}</label><input value={token} onChange={(e) => setToken(e.target.value)} required placeholder={type === 'cloud_run' ? 'เช่น https://getemails-xxxx-uc.a.run.app/getEmails' : 'Bearer token จาก Maily.space'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
+          <p className="text-[10px] text-gray-400">{type === 'cloud_run' ? 'ระบบจะถามด้วยอีเมลลูกค้า + รหัสแอป (App Code ในแท็บแอป เช่น NF, DN) — รับเฉพาะ https://...run.app' : 'ใช้อ่านกล่องเมล Maily ที่เพิ่มไว้ในแท็บอีเมล (ใส่ได้หลาย Token ระบบจะลองทีละตัว)'}</p></div>
+        <div className="pt-2 flex items-center justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
+          <button type="submit" disabled={busy} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm">{busy ? 'กำลังบันทึก…' : 'บันทึก API Key'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function GuideModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="วิธีหา App Password (Gmail)" icon="fa-brands fa-google" onClose={onClose}>
+      <ol className="text-xs text-gray-600 leading-relaxed list-decimal pl-5 space-y-1.5" style={{ listStyle: 'decimal' }}>
+        <li>เปิดบัญชี Google → <strong>ความปลอดภัย</strong> แล้วเปิด <strong>การยืนยันแบบ 2 ขั้นตอน</strong></li>
+        <li>ค้นหา <strong>App passwords</strong> ในบัญชี Google</li>
+        <li>ตั้งชื่อแอป เช่น SysRent OTP แล้วกดสร้าง</li>
+        <li>คัดลอกรหัส 16 ตัว มาวางในช่อง App Password</li>
+      </ol>
+      <div className="pt-2 flex justify-end"><button onClick={onClose} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-sm">เข้าใจแล้ว</button></div>
+    </Modal>
+  );
+}

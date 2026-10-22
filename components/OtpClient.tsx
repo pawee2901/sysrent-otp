@@ -1,0 +1,207 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+
+export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
+type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
+
+const fmtTime = (d: string) =>
+  new Date(d).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
+
+function tagClass(name: string) {
+  const n = name.toLowerCase();
+  if (n.includes('netflix')) return 'tag-red';
+  if (n.includes('disney')) return 'tag-blue';
+  if (n.includes('true')) return 'tag-redlt';
+  if (n.includes('chatgpt') || n.includes('gpt')) return 'tag-green';
+  return 'tag-violet';
+}
+const Env = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>;
+
+export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean }) {
+  const [screen, setScreen] = useState<'apps' | 'search' | 'result'>('apps');
+  const [app, setApp] = useState<AppItem | null>(null);
+  const [email, setEmail] = useState('');
+  const [pin, setPin] = useState(['', '', '', '']);
+  const [pinVisible, setPinVisible] = useState(false);
+  const pinRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const [status, setStatus] = useState<'' | 'loading' | 'error'>('');
+  const [errMsg, setErrMsg] = useState('');
+  const [emails, setEmails] = useState<Hit[]>([]);
+  const [detail, setDetail] = useState<Hit | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [toast, setToast] = useState('');
+  const poll = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stop = () => { if (poll.current) { clearInterval(poll.current); poll.current = null; } };
+  useEffect(() => () => stop(), []);
+
+  function selectApp(a: AppItem) { setApp(a); setScreen('search'); setEmails([]); setErrMsg(''); setStatus(''); }
+  function goBack() { stop(); setApp(null); setEmail(''); setPin(['', '', '', '']); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('apps'); }
+
+  const pinStr = pin.join('');
+  function setPinAt(i: number, raw: string) {
+    const digits = raw.replace(/\D/g, '');
+    const next = [...pin];
+    if (digits.length > 1) {
+      digits.slice(0, 4 - i).split('').forEach((d, k) => { next[i + k] = d; });
+      setPin(next); pinRefs.current[Math.min(i + digits.length, 3)]?.focus(); return;
+    }
+    next[i] = digits; setPin(next); setStatus('');
+    if (digits && i < 3) pinRefs.current[i + 1]?.focus();
+  }
+
+  async function query(appId: string, acc: string): Promise<Hit[] | null> {
+    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, pin: needPin ? pinStr : undefined }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
+      if (j.pin_error) { stop(); setPin(['', '', '', '']); setScreen('search'); setStatus('error'); }
+      return r.status === 404 ? [] : null;
+    }
+    return (j.items ?? []) as Hit[];
+  }
+
+  async function fetchOTP(e?: React.FormEvent) {
+    e?.preventDefault();
+    const acc = email.trim();
+    if (!app) return;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acc)) { setStatus('error'); setErrMsg('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
+    if (needPin && pinStr.length !== 4) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
+    setStatus('loading'); setErrMsg('');
+    const first = await query(app.id, acc);
+    if (first === null) { setStatus('error'); return; }
+    setStatus(''); setEmails(first); setDetail(null); setScreen('result');
+    stop();
+    poll.current = setInterval(async () => { const items = await query(app.id, acc); if (items && items.length) setEmails(items); }, 5000);
+  }
+
+  function copy(code: string) {
+    navigator.clipboard?.writeText(code).then(() => { setToast('คัดลอกรหัส OTP สำเร็จแล้วค่ะ!'); setTimeout(() => setToast(''), 2000); }).catch(() => {});
+  }
+
+  return (
+    <div className="otp-wrap">
+      {toast && <div className="toast">{toast}</div>}
+      <div className="otp-inner">
+        <div className="otp-head">
+          <div className="otp-logo">
+            {logo /* eslint-disable-next-line @next/next/no-img-element */
+              ? <img src={logo} alt="" /> : <div className="ph">{shopName.slice(0, 1)}</div>}
+            <span className="chk">✓</span>
+          </div>
+          <div>
+            <div className="otp-shopname">{shopName}</div>
+            <div className="otp-tag">กดรับ otp เองได้ ตลอด 24 ชั่วโมง</div>
+          </div>
+        </div>
+
+        {screen === 'apps' && (
+          <>
+            <h2 className="otp-h2">เลือกแอปที่ต้องการรับรหัสยืนยัน</h2>
+            <div className="appgrid">
+              {apps.map((a) => (
+                <div key={a.id} className="appcard" style={{ background: a.bg_color, borderColor: a.border_color }} onClick={() => selectApp(a)}>
+                  <div className="ic">{a.logo_path /* eslint-disable-next-line @next/next/no-img-element */
+                    ? <img src={a.logo_path} alt="" /> : <span>{(a.code || a.name).slice(0, 6)}</span>}</div>
+                  <div className="nm">{a.name}</div>
+                </div>
+              ))}
+              {apps.length === 0 && <p style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#9ca3af' }}>ร้านนี้ยังไม่ได้เปิดบริการ</p>}
+            </div>
+          </>
+        )}
+
+        {screen === 'search' && app && (
+          <div className="card">
+            <div className="topbar">
+              <button className="backbtn" onClick={goBack}>← ย้อนกลับ</button>
+              <span className={`aptag ${tagClass(app.name)}`}>{app.name}</span>
+            </div>
+            <div className="center-sm"><h3>ค้นหารหัสผ่านทางอีเมล</h3><p>{needPin ? 'กรอกอีเมล และรหัสผ่าน 4 หลักที่ได้รับจากแอดมินค่ะ' : 'ใส่ที่อยู่อีเมลของคุณเพื่อดึงรหัสยืนยันตัวล่าสุดได้ทันที'}</p></div>
+            <form onSubmit={fetchOTP}>
+              <div className="inp-wrap">
+                <span className="ico"><Env /></span>
+                <input className="otp-input" type="email" value={email} placeholder="กรอกอีเมลของคุณ เช่น example@gmail.com"
+                  onChange={(e) => { setEmail(e.target.value); setStatus(''); }} />
+              </div>
+              {needPin && (
+                <div className="pin-wrap">
+                  <div className="pin-lb">🔑 รหัสผ่าน 4 หลัก</div>
+                  <div className="pin-row">
+                    {pin.map((d, i) => (
+                      <input key={i} ref={(el) => { pinRefs.current[i] = el; }} className={`pin-box${d ? ' filled' : ''}`}
+                        type={pinVisible ? 'text' : 'password'} inputMode="numeric" autoComplete="off" maxLength={4} value={d}
+                        aria-label={`รหัสหลักที่ ${i + 1}`}
+                        onChange={(e) => setPinAt(i, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Backspace' && !pin[i] && i > 0) { e.preventDefault(); const n = [...pin]; n[i - 1] = ''; setPin(n); pinRefs.current[i - 1]?.focus(); }
+                          if (e.key === 'ArrowLeft' && i > 0) pinRefs.current[i - 1]?.focus();
+                          if (e.key === 'ArrowRight' && i < 3) pinRefs.current[i + 1]?.focus();
+                        }} />
+                    ))}
+                  </div>
+                  <button type="button" className="pin-eye" onClick={() => setPinVisible((v) => !v)}>{pinVisible ? '🙈 ซ่อนรหัส' : '👁 แสดงรหัส'}</button>
+                </div>
+              )}
+              <button type="submit" className="otp-btn" disabled={status === 'loading'}>ค้นหารหัสยืนยัน (OTP)</button>
+            </form>
+            {status === 'loading' && <div className="loadbox"><span className="spin" style={{ width: 32, height: 32 }} /><p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
+            {status === 'error' && <div className="errbox"><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</div>}
+          </div>
+        )}
+
+        {screen === 'result' && app && (
+          <div className="result">
+            <div className="result-top">
+              <button className="backbtn" onClick={detail ? () => setDetail(null) : goBack}>← ย้อนกลับ</button>
+              <span className="who">{email}</span>
+            </div>
+            {!detail ? (
+              <div className="result-body">
+                <div className="inbox-hd">
+                  <span>📨 กล่องจดหมายเข้าล่าสุด</span>
+                  <span className="live"><span className="dot pulse" />สืบค้นสดอัตโนมัติ (5s)</span>
+                </div>
+                <div className="maillist">
+                  {emails.length === 0 ? (
+                    <div className="waitbox">
+                      <span className="spin" style={{ width: 44, height: 44 }} />
+                      <div><p className="t1">⏳ กำลังรอรับข้อความ OTP ล่าสุด...</p><p className="t2">ระบบจะดึงอีเมลอัตโนมัติทุก 5 วินาที<br />กรุณากดส่งรหัสยืนยันจากหน้าแอปปลายทางค่ะ</p></div>
+                    </div>
+                  ) : emails.map((m, i) => (
+                    <button key={i} className="mailcard" onClick={() => { setDetail(m); setShowPreview(false); }}>
+                      <span className="env"><Env /></span>
+                      <span className="mid">
+                        <span className="row1"><span className="snd">{m.from.split('<')[0].replace(/"/g, '').trim() || app.name}</span><span className="tm">{fmtTime(m.date)}</span></span>
+                        <span className="sub">{m.subject || '(ไม่มีหัวข้อ)'}</span>
+                        <span className="go">เปิดดู OTP →</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="result-body">
+                <div className="otpcard">
+                  <span className="bar" />
+                  <div className="lb">รหัสยืนยันตัวตน (OTP)</div>
+                  <span className="num">{detail.blocked ? '🔒' : detail.code ?? 'ไม่พบรหัส OTP'}</span>
+                  {detail.blocked && <div style={{ fontSize: 12, fontWeight: 700, color: '#be185d' }}>รหัส Netflix 6 หลักถูกปิดไว้โดยแอดมิน</div>}
+                  {detail.code && <button className="copybtn" onClick={() => copy(detail.code!)}>📋 คัดลอกรหัส OTP</button>}
+                  {detail.link && <div style={{ marginTop: 10 }}><a href={detail.link} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 700, color: '#2563eb' }}>เปิดลิงก์ยืนยัน →</a></div>}
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <button className="toggle" onClick={() => setShowPreview((v) => !v)}>
+                    {showPreview ? '🙈 ซ่อนจดหมายฉบับจริง' : '👁 แสดงจดหมายฉบับจริง (Show Email Preview)'}
+                  </button>
+                </div>
+                {showPreview && <div className="previewbox"><iframe title="email" sandbox="" srcDoc={detail.html} /></div>}
+              </div>
+            )}
+            <div className="accent" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

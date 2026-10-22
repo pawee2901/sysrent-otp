@@ -1,0 +1,66 @@
+import 'server-only';
+import { headers } from 'next/headers';
+import { admin } from '@/lib/supabase';
+
+export type Tenant = {
+  id: string; slug: string; shop_name: string; logo_path: string | null;
+  theme_color: string; bg_type: string; bg_value: string;
+  expires_at: string | null; active: boolean; plan?: string | null;
+};
+
+/**
+ * แพ็กเกจร้าน: 'standard' = เว็บ OTP ปกติ (กรอกอีเมลอย่างเดียว) · 'agent' = เว็บ OTP สำหรับตัวแทน (ใส่รหัส 4 หลักเฉพาะเมล)
+ * ฐานข้อมูลที่ยังไม่มีคอลัมน์ plan (ยังไม่รัน 0013 ของ SysRent) = standard
+ * ตอนพัฒนาในเครื่อง ตั้ง DEV_TENANT_PLAN=agent เพื่อทดสอบหน้าตัวแทนได้ (ใช้เฉพาะเมื่อร้านยังไม่มีค่า plan)
+ */
+export type Plan = 'standard' | 'agent';
+export function planOf(t: { plan?: string | null }): Plan {
+  const p = t.plan ?? (process.env.NODE_ENV !== 'production' ? process.env.DEV_TENANT_PLAN : undefined);
+  return p === 'agent' ? 'agent' : 'standard';
+}
+
+/** select ร้าน โดยลองดึงคอลัมน์ plan ก่อน ถ้าฐานข้อมูลยังไม่มีคอลัมน์นี้ให้ดึงแบบเดิม */
+export async function selectTenant<T>(cols: string, slug: string): Promise<T | null> {
+  const q = (c: string) => admin().from('otp_tenants').select(c).eq('slug', slug).maybeSingle();
+  const withPlan = await q(`${cols}, plan`);
+  if (!withPlan.error) return (withPlan.data as T | null) ?? null;
+  return ((await q(cols)).data as T | null) ?? null;
+}
+
+/** หา slug ร้านจาก subdomain เช่น muotp.sysrent.shop → 'muotp' (ตอนรันในเครื่องใช้ DEV_TENANT_SLUG) */
+export async function tenantSlug(): Promise<string | null> {
+  const h = await headers();
+  const host = (h.get('host') ?? '').split(':')[0].toLowerCase();
+  const root = (process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? '').toLowerCase();
+
+  if (host && root && host.endsWith('.' + root)) {
+    const sub = host.slice(0, -(root.length + 1));
+    if (sub && sub !== 'www') return sub;
+  }
+  // ใช้เฉพาะตอนรันในเครื่อง — บนเซิร์ฟเวอร์จริง โดเมนอื่น (เช่น ลิงก์ preview ของโฮสต์) ต้องไม่เปิดร้านใดเลย
+  return process.env.NODE_ENV !== 'production' ? process.env.DEV_TENANT_SLUG || null : null;
+}
+
+const COLS = 'id, slug, shop_name, logo_path, theme_color, bg_type, bg_value, expires_at, active';
+
+/** โหลดข้อมูลร้านจาก subdomain — คืน null ถ้าไม่พบหรือถูกปิด */
+export async function getTenant(): Promise<Tenant | null> {
+  const slug = await tenantSlug();
+  if (!slug) return null;
+  const db = admin();
+  const data = await selectTenant<Tenant>(COLS, slug);
+  if (data) return data;
+
+  // ตอนพัฒนา (localhost): ถ้ายังไม่มีร้าน DEV_TENANT_SLUG ให้สร้างร้านทดสอบให้อัตโนมัติ
+  if (process.env.NODE_ENV !== 'production' && slug === process.env.DEV_TENANT_SLUG) {
+    const { data: made } = await db.from('otp_tenants')
+      .insert({ slug, shop_name: 'ร้านทดสอบ' }).select(COLS).maybeSingle();
+    return (made as Tenant | null) ?? null;
+  }
+  return null;
+}
+
+/** ร้านหมดอายุหรือยัง */
+export function isExpired(t: Tenant): boolean {
+  return !t.active || (!!t.expires_at && new Date(t.expires_at).getTime() < Date.now());
+}

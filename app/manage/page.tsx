@@ -1,0 +1,55 @@
+import { admin } from '@/lib/supabase';
+import { tenantSlug, planOf } from '@/lib/tenant';
+import { isManager, tenantWithKey } from '@/lib/manage';
+import { KeyGate } from '@/components/KeyGate';
+import { ManageClient, type MApp, type MBox, type MApi, type MAcc } from '@/components/ManageClient';
+import { msApp } from '@/lib/msgraph';
+
+export const dynamic = 'force-dynamic';
+export const metadata = { title: 'ระบบจัดการหลังบ้าน Admin' };
+
+export default async function ManagePage() {
+  const slug = await tenantSlug();
+  const t = slug ? await tenantWithKey(slug) : null;
+
+  if (!t) {
+    return (
+      <div className="adm" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+        <div className="main-card rounded-3xl border border-gray-100 p-8 text-center">
+          <h1 className="text-lg font-extrabold text-gray-900">ไม่พบร้าน</h1>
+          <p className="text-xs text-gray-400 mt-1">ที่อยู่เว็บไม่ถูกต้อง</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!(await isManager(t))) {
+    return <KeyGate firstTime={!t.manage_key_hash} shopName={t.shop_name} logo={t.logo_path} />;
+  }
+
+  const db = admin();
+  const [{ data: apps }, boxRes, { data: apis }, accRes] = await Promise.all([
+    db.from('otp_apps').select('id, name, code, keywords, logo_path, bg_color, border_color, active').eq('tenant_id', t.id).order('sort'),
+    db.from('otp_mailboxes').select('id, email, host, active, provider').eq('tenant_id', t.id).order('created_at'),
+    db.from('otp_api_providers').select('id, name, type, token').eq('tenant_id', t.id).order('created_at'),
+    db.from('otp_accounts').select('id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
+  ]);
+  // ถ้ายังไม่ได้รัน 0006 ให้หน้าเดิมยังใช้งานได้
+  const boxes = boxRes.error
+    ? (await db.from('otp_mailboxes').select('id, email, host, active').eq('tenant_id', t.id).order('created_at')).data
+    : boxRes.data;
+  const needMigration = !!accRes.error;
+
+  return (
+    <ManageClient
+      tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username }}
+      apps={(apps ?? []) as MApp[]}
+      boxes={(boxes ?? []) as MBox[]}
+      apis={(apis ?? []) as MApi[]}
+      accounts={(accRes.data ?? []) as MAcc[]}
+      needMigration={needMigration}
+      msReady={!!msApp()}
+      agent={planOf(t) === 'agent'}
+    />
+  );
+}

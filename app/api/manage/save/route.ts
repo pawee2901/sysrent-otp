@@ -1,0 +1,52 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { admin } from '@/lib/supabase';
+import { requireManager } from '@/lib/manage-guard';
+import { hashKey, signSession, cookieName } from '@/lib/manage';
+
+export const dynamic = 'force-dynamic';
+
+const schema = z.object({
+  shop_name: z.string().trim().min(1).max(60),
+  theme_color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  bg_type: z.enum(['color', 'image']),
+  bg_value: z.string().trim().max(400),
+  new_username: z.string().trim().max(40).optional(),
+  new_password: z.string().trim().max(64).optional(),
+});
+
+/** บันทึกชื่อร้าน สีหลัก พื้นหลัง และ (ถ้ากรอก) เปลี่ยนชื่อผู้ดูแล/รหัสผ่าน — แบบ action update เดิม */
+export async function POST(req: Request) {
+  const t = await requireManager();
+  if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
+
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+
+  const d = parsed.data;
+  if (d.bg_type === 'color' && !/^#[0-9a-fA-F]{6}$/.test(d.bg_value)) d.bg_value = '#ffffff';
+
+  const update: Record<string, unknown> = {
+    shop_name: d.shop_name, theme_color: d.theme_color, bg_type: d.bg_type, bg_value: d.bg_value,
+  };
+  if (d.new_username && d.new_username.length > 0) update.admin_username = d.new_username;
+
+  let newHash: string | null = null;
+  if (d.new_password && d.new_password.length > 0) {
+    if (d.new_password.length < 6) return NextResponse.json({ error: 'รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัว' }, { status: 400 });
+    newHash = hashKey(d.new_password);
+    update.manage_key_hash = newHash;
+  }
+
+  const { error } = await admin().from('otp_tenants').update(update).eq('id', t.id);
+  if (error) return NextResponse.json({ error: 'บันทึกไม่สำเร็จ' }, { status: 500 });
+
+  const res = NextResponse.json({ ok: true });
+  // ถ้าเปลี่ยนรหัสผ่าน ต้องออกคุกกี้ session ใหม่ ไม่งั้นจะหลุดล็อกอิน
+  if (newHash) {
+    res.cookies.set(cookieName(t.id), signSession(t.id, newHash), {
+      httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 14,
+    });
+  }
+  return res;
+}

@@ -1,0 +1,112 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { admin } from '@/lib/supabase';
+import { getTenant, isExpired, planOf } from '@/lib/tenant';
+import { fetchOtps, plain, type OtpHit } from '@/lib/imap';
+import { cloudRunAppCode } from '@/lib/otp-sources';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
+
+const schema = z.object({
+  appId: z.string().uuid(),
+  account: z.string().trim().email().max(120),
+  pin: z.string().trim().max(8).optional(),
+});
+
+const RATE_PER_MIN = 6;        // ขอรหัสได้ไม่เกิน 6 ครั้ง/นาที ต่อร้าน-ต่ออีเมล
+const PIN_MAX_FAILS = 5;       // กรอกรหัส 4 หลักผิดได้กี่ครั้ง
+const PIN_LOCK_MS = 15 * 60_000;
+
+type Account = { id: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
+
+export async function POST(req: Request) {
+  const tenant = await getTenant();
+  if (!tenant) return NextResponse.json({ error: 'ไม่พบร้าน' }, { status: 404 });
+  if (isExpired(tenant)) return NextResponse.json({ error: 'เว็บนี้หมดอายุการใช้งาน' }, { status: 403 });
+
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  const { appId } = parsed.data;
+  const account = parsed.data.account.toLowerCase();
+  const pin = (parsed.data.pin ?? '').replace(/\D/g, '');
+
+  const db = admin();
+  const { data: app } = await db.from('otp_apps')
+    .select('id, name, code, keywords, active').eq('id', appId).eq('tenant_id', tenant.id).maybeSingle();
+  if (!app || !app.active) return NextResponse.json({ error: 'ไม่พบบริการนี้' }, { status: 404 });
+
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+
+  // ---- เว็บ OTP สำหรับตัวแทน: ใส่รหัส 4 หลักเฉพาะเมล (บังคับทุกอีเมล) · เว็บปกติ: กรอกอีเมลอย่างเดียว ----
+  let acc: Account | null = null;
+  if (planOf(tenant) === 'agent') {
+    const { data } = await db.from('otp_accounts')
+      .select('id, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active')
+      .eq('tenant_id', tenant.id).eq('email', account).maybeSingle();
+    acc = (data as Account | null) ?? null;
+    const pinFail = (error: string, extra: Record<string, unknown> = {}) =>
+      NextResponse.json({ error, pin_error: true, ...extra }, { status: 401 });
+
+    if (!acc || !acc.access_pin) return pinFail('อีเมลนี้ยังไม่ได้รับรหัสผ่านจากแอดมิน จึงยังกดขอรหัสไม่ได้ (กรุณาติดต่อแอดมินร้านค่ะ)');
+    if (!acc.active) return NextResponse.json({ error: 'อีเมลนี้ถูกปิดล็อกการใช้งานชั่วคราวจากผู้ดูแลระบบ (กรุณาติดต่อแอดมิน)' }, { status: 403 });
+    if (pin.length !== 4) return pinFail('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนกดขอรหัสค่ะ');
+
+    const key = createHash('sha256').update(`${tenant.id}|${account}|${ip ?? ''}`).digest('hex');
+    const { data: att } = await db.from('otp_pin_attempts').select('fails, locked_until').eq('attempt_key', key).maybeSingle();
+    if (att?.locked_until && new Date(att.locked_until).getTime() > Date.now()) {
+      const wait = Math.ceil((new Date(att.locked_until).getTime() - Date.now()) / 60_000);
+      return pinFail(`กรอกรหัสผ่านผิดหลายครั้งเกินไป กรุณารอประมาณ ${wait} นาทีแล้วลองใหม่ค่ะ`, { locked: true });
+    }
+    const a = Buffer.from(acc.access_pin), b = Buffer.from(pin);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      let fails = (att?.fails ?? 0) + 1;
+      let locked: string | null = null;
+      if (fails >= PIN_MAX_FAILS) { locked = new Date(Date.now() + PIN_LOCK_MS).toISOString(); fails = 0; }
+      await db.from('otp_pin_attempts').upsert({ attempt_key: key, fails, locked_until: locked });
+      if (locked) return pinFail(`กรอกรหัสผ่านผิดครบ ${PIN_MAX_FAILS} ครั้ง ระบบล็อกไว้ 15 นาทีค่ะ`, { locked: true });
+      return pinFail(`รหัสผ่านไม่ถูกต้อง (ลองได้อีก ${PIN_MAX_FAILS - fails} ครั้ง)`);
+    }
+    if (att) await db.from('otp_pin_attempts').delete().eq('attempt_key', key);
+  }
+
+  // กันเรียกถี่
+  const minAgo = new Date(Date.now() - 60_000).toISOString();
+  const { count } = await db.from('otp_requests').select('id', { count: 'exact', head: true })
+    .eq('tenant_id', tenant.id).eq('account', account).gte('created_at', minAgo);
+  if ((count ?? 0) >= RATE_PER_MIN) {
+    return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
+  }
+
+  // Netflix: ปุ่ม "4" = หารหัส 4 หลักก่อน · ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
+  const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
+  const digits = isNetflix && acc?.netflix_4digit ? [4] : [];
+
+  let hits: OtpHit[] = [];
+  try {
+    hits = await fetchOtps({ tenantId: tenant.id, account, keywords: app.keywords, digits, appCode: cloudRunAppCode(app.code, app.name) });
+  } catch (e) {
+    console.error('[otp] fetch failed', (e as Error).message);
+    return NextResponse.json({ error: 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่' }, { status: 503 });
+  }
+  if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
+
+  await db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip });
+
+  if (hits.length === 0) {
+    return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });
+  }
+  return NextResponse.json({ items: hits });
+}
+
+const SIX = /(?:รหัสยืนยัน|รหัสผ่านชั่วคราว|OTP|code|รหัส|โค้ด)[^0-9]{0,40}\b\d(?: ?\d){5}\b/i;
+
+function block6(h: OtpHit): OtpHit {
+  const six = (h.code ?? '').replace(/\D/g, '').length === 6 || SIX.test(plain(h.html).replace(/\s+/g, ' '));
+  if (!six) return h;
+  return {
+    ...h, code: null, link: null, preview: '', blocked: true,
+    html: '<div style="font-family:sans-serif;padding:40px 20px;text-align:center;color:#be185d"><h3>รหัส Netflix 6 หลักถูกปิดไว้</h3><p>หากต้องการใช้รหัสนี้ กรุณาติดต่อแอดมินร้านค่ะ</p></div>',
+  };
+}
