@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
 
 /** ปุ่ม "เชื่อมต่อ Hotmail/Outlook" → พาไปหน้าล็อกอิน Microsoft (ใช้ Microsoft App กลางของ SysRent) */
 export async function GET(req: Request) {
-  const back = new URL('/manage', req.url);
+  // หลัง Nginx req.url เป็น 127.0.0.1:3001 → สร้าง URL กลับจากโดเมนของร้านที่ผู้ใช้เปิดอยู่
+  const back = new URL('/manage', `https://${req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? new URL(req.url).host}`);
   const t = await requireManager();
   if (!t) return NextResponse.redirect(back);
   const app = msApp();

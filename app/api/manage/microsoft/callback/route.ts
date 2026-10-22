@@ -9,7 +9,8 @@ export const dynamic = 'force-dynamic';
 /** Microsoft ส่งกลับมาที่นี่หลังล็อกอิน → เก็บ refresh token เป็นกล่องอีเมลแบบ Graph */
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const back = new URL('/manage', req.url);
+  // หลัง Nginx req.url เป็น 127.0.0.1:3001 → สร้าง URL กลับจากโดเมนของร้านที่ผู้ใช้เปิดอยู่
+  const back = new URL('/manage', `https://${req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? new URL(req.url).host}`);
   const fail = (code: string) => { back.searchParams.set('ms', code); return NextResponse.redirect(back); };
 
   const t = await requireManager();
