@@ -30,10 +30,10 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 .appcard { border-radius:32px; padding:20px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:12px; border:1px solid; box-shadow:0 1px 2px rgba(0,0,0,.04); transition:transform .3s cubic-bezier(.4,0,.2,1), box-shadow .3s; }
 .appcard:hover { transform:translateY(-4px); box-shadow:0 10px 20px -5px rgba(0,0,0,.08); }
 .appcard:active { transform:scale(.98); }
-.appcard .ic { width:56px; height:56px; background:#fff; border-radius:16px; border:1px solid #f0f0f2; box-shadow:0 1px 3px rgba(0,0,0,.06); display:grid; place-items:center; overflow:hidden; transition:transform .3s; }
-.appcard:hover .ic { transform:scale(1.1); }
+.appcard .ic { width:92px; height:92px; background:#fff; border-radius:22px; border:1px solid #f0f0f2; box-shadow:0 1px 3px rgba(0,0,0,.06); display:grid; place-items:center; overflow:hidden; transition:transform .3s; }
+.appcard:hover .ic { transform:scale(1.06); }
 .appcard .ic img { width:100%; height:100%; object-fit:contain; padding:2px; }
-.appcard .ic span { font-size:12px; font-weight:900; color:#7e22ce; text-transform:uppercase; letter-spacing:-.02em; }
+.appcard .ic span { font-size:16px; font-weight:900; color:#7e22ce; text-transform:uppercase; letter-spacing:-.02em; }
 .appcard .nm { font-size:18px; font-weight:800; color:#1f2937; }
 
 .topbar { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #f4f4f5; padding-bottom:12px; margin-bottom:18px; }
@@ -262,3 +262,4 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 .adm .app-chip.warn.active { background:#E11D48; color:#fff; }
 
 @media (max-width: 480px) { .otp-logo img, .otp-logo .ph { width:120px; height:120px; } }
+@media (max-width: 480px) { .appcard .ic { width:76px; height:76px; border-radius:20px; } }
