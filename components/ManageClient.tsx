@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { DiscordGuide } from '@/components/DiscordGuide';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string };
@@ -533,14 +534,8 @@ function DiscordNotifyCard({ initial, toast }: { initial: string; toast: (t: str
         <label className="text-xs font-bold text-gray-600 pl-1">ลิงก์ Webhook {saved && '(วางลิงก์ใหม่เพื่อเปลี่ยนห้อง)'}</label>
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://discord.com/api/webhooks/..." autoComplete="off" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
       </div>
-      <button type="button" onClick={() => setGuide((g) => !g)} className="text-[11px] font-extrabold text-indigo-600 hover:underline"><i className="fa-solid fa-book-open mr-1" />{guide ? 'ซ่อนวิธีสร้าง Webhook' : 'วิธีสร้าง Webhook (1 นาที)'}</button>
-      {guide && (
-        <ol className="text-xs text-gray-600 leading-relaxed pl-5 space-y-1.5" style={{ listStyle: 'decimal' }}>
-          <li>เปิดเซิร์ฟเวอร์ Discord ของคุณ → คลิกขวาห้องที่ต้องการรับแจ้งเตือน → <strong>แก้ไขช่อง</strong></li>
-          <li><strong>การเชื่อมต่อ (Integrations)</strong> → <strong>Webhooks</strong> → <strong>Webhook ใหม่</strong></li>
-          <li>กด <strong>คัดลอก URL ของ Webhook</strong> แล้ววางในช่องด้านบน → กดบันทึก</li>
-        </ol>
-      )}
+      <button type="button" onClick={() => setGuide((g) => !g)} className="text-[11px] font-extrabold text-indigo-600 hover:underline"><i className="fa-solid fa-book-open mr-1" />{guide ? 'ซ่อนวิธีสร้างห้อง + Webhook' : 'ดูวิธีสร้างห้อง + Webhook แบบละเอียด (มีรูป)'}</button>
+      {guide && <DiscordGuide />}
       <div className="flex flex-col sm:flex-row gap-2">
         <button type="button" disabled={busy} onClick={save} className="flex-1 bg-indigo-500 hover:bg-indigo-600 disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5"><i className="fa-brands fa-discord" /><span>{busy ? 'กำลังเชื่อมต่อ…' : 'บันทึก + ส่งข้อความทดสอบ'}</span></button>
         {saved && <button type="button" disabled={busy} onClick={remove} className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs px-4 py-2.5 rounded-xl">ยกเลิกแจ้งเตือน</button>}
