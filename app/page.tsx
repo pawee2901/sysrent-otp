@@ -22,7 +22,7 @@ export default async function Home() {
     return <Center title="ไม่พบร้านนี้" body="ที่อยู่เว็บไม่ถูกต้อง หรือร้านนี้ยังไม่เปิดใช้งาน" />;
   }
   if (isExpired(tenant)) {
-    return <Center title="เว็บนี้หมดอายุการใช้งาน" body="กรุณาต่ออายุเพื่อกลับมาใช้งาน" />;
+    return <Center title="เว็บนี้ถูกระงับชั่วคราว" body="ร้านยังไม่ได้ต่ออายุการใช้งาน กรุณาติดต่อร้านค้าที่คุณใช้บริการ" />;
   }
 
   const { data: apps } = await admin().from('otp_apps')

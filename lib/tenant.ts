@@ -63,6 +63,9 @@ async function loadTenant(): Promise<Tenant | null> {
 }
 
 /** ร้านหมดอายุหรือยัง */
+/** หมดอายุแล้วเว็บยังใช้ได้อีก 2 วัน (ให้เวลาเจ้าของต่ออายุ) จากนั้นระงับ — เก็บข้อมูลไว้ 30 วันแล้วระบบเว็บหลักลบทิ้ง */
+export const GRACE_MS = 2 * 86_400_000;
+
 export function isExpired(t: Tenant): boolean {
-  return !t.active || (!!t.expires_at && new Date(t.expires_at).getTime() < Date.now());
+  return !t.active || (!!t.expires_at && new Date(t.expires_at).getTime() + GRACE_MS < Date.now());
 }

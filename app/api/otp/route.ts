@@ -25,7 +25,7 @@ type Account = { id: string; access_pin: string; app_id: string | null; netflix_
 export async function POST(req: Request) {
   const tenant = await getTenant();
   if (!tenant) return NextResponse.json({ error: 'ไม่พบร้าน' }, { status: 404 });
-  if (isExpired(tenant)) return NextResponse.json({ error: 'เว็บนี้หมดอายุการใช้งาน' }, { status: 403 });
+  if (isExpired(tenant)) return NextResponse.json({ error: 'เว็บนี้ถูกระงับชั่วคราว กรุณาติดต่อร้านค้า' }, { status: 403 });
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
