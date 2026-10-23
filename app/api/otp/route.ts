@@ -5,6 +5,7 @@ import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { fetchOtps, plain, type OtpHit } from '@/lib/imap';
 import { cloudRunAppCode } from '@/lib/otp-sources';
+import { notifyShopOtp } from '@/lib/notify';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -93,6 +94,7 @@ export async function POST(req: Request) {
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
 
   await db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip });
+  await notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length }).catch(() => {});
 
   if (hits.length === 0) {
     return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });

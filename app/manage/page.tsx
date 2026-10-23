@@ -34,7 +34,7 @@ export default async function ManagePage() {
     db.from('otp_mailboxes').select('id, email, host, active, provider').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_api_providers').select('id, name, type, token').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_accounts').select('id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
-    db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc').eq('id', t.id).maybeSingle(),
+    db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc, notify_discord').eq('id', t.id).maybeSingle(),
   ]);
   const host = (await headers()).get('host') ?? '';
   const ownMs = { client_id: (msRes.data?.ms_client_id as string | null) ?? '', has_secret: !!msRes.data?.ms_client_secret_enc };
@@ -55,6 +55,7 @@ export default async function ManagePage() {
       needMigration={needMigration}
       msReady={(!!ownMs.client_id && ownMs.has_secret) || platformMs}
       ms={{ ...ownMs, platform: platformMs, redirect_uri: redirectUri(host) }}
+      discordWebhook={(msRes.data?.notify_discord as string | null) ?? ''}
       agent={planOf(t) === 'agent'}
     />
   );

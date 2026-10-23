@@ -35,8 +35,8 @@ export type MMs = { client_id: string; has_secret: boolean; platform: boolean; r
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 const maskToken = (t: string) => (t.length <= 10 ? '•'.repeat(t.length) : `${t.slice(0, 6)}••••••${t.slice(-4)}`);
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms }: {
-  tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs;
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms, discordWebhook = '' }: {
+  tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
   agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
 }) {
   const router = useRouter();
@@ -137,7 +137,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         {tab === 'imap' && <MailboxTab agent={agent} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} openGuide={() => setGuide(true)} router={router} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
-        {tab === 'api' && <><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
+        {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
@@ -495,6 +495,61 @@ function AppsTab({ list, setList, toast, openEdit }: { list: MApp[]; setList: Re
 }
 
 /* ---------- TAB 3: API + settings + security ---------- */
+/* ---------- แจ้งเตือน Discord ของร้าน (Webhook ในเซิร์ฟเวอร์ของร้านเอง) ---------- */
+function DiscordNotifyCard({ initial, toast }: { initial: string; toast: (t: string) => void }) {
+  const router = useRouter();
+  const [url, setUrl] = useState('');
+  const [saved, setSaved] = useState(!!initial);
+  const [busy, setBusy] = useState(false);
+  const [guide, setGuide] = useState(false);
+
+  async function save() {
+    if (!url.trim()) { toast('วางลิงก์ Webhook ก่อน'); return; }
+    setBusy(true);
+    const r = await fetch('/api/manage/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ discord: url.trim() }) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    setUrl(''); setSaved(true); router.refresh();
+    toast('เชื่อมต่อแล้ว — ส่งข้อความทดสอบเข้าห้อง Discord ของคุณแล้ว');
+  }
+  async function remove() {
+    if (!confirm('ยกเลิกแจ้งเตือน Discord?')) return;
+    setBusy(true);
+    const r = await fetch('/api/manage/notify', { method: 'DELETE' }); setBusy(false);
+    if (!r.ok) { toast('ลบไม่สำเร็จ'); return; }
+    setSaved(false); router.refresh(); toast('ยกเลิกแจ้งเตือน Discord แล้ว');
+  }
+
+  return (
+    <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-5">
+      <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2"><span className="text-indigo-500 text-lg"><i className="fa-brands fa-discord" /></span><h2 className="text-base font-extrabold text-gray-900">แจ้งเตือน Discord ของร้าน</h2></div>
+          <p className="text-xs text-gray-400">รับแจ้งเตือนในเซิร์ฟเวอร์ Discord ของคุณเองทุกครั้งที่ลูกค้าขอรหัส OTP</p>
+        </div>
+        <span className={`flex-shrink-0 text-[10px] font-bold px-2 py-1 rounded-lg ${saved ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>{saved ? 'เชื่อมต่อแล้ว' : 'ยังไม่เชื่อมต่อ'}</span>
+      </div>
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-gray-600 pl-1">ลิงก์ Webhook {saved && '(วางลิงก์ใหม่เพื่อเปลี่ยนห้อง)'}</label>
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://discord.com/api/webhooks/..." autoComplete="off" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
+      </div>
+      <button type="button" onClick={() => setGuide((g) => !g)} className="text-[11px] font-extrabold text-indigo-600 hover:underline"><i className="fa-solid fa-book-open mr-1" />{guide ? 'ซ่อนวิธีสร้าง Webhook' : 'วิธีสร้าง Webhook (1 นาที)'}</button>
+      {guide && (
+        <ol className="text-xs text-gray-600 leading-relaxed pl-5 space-y-1.5" style={{ listStyle: 'decimal' }}>
+          <li>เปิดเซิร์ฟเวอร์ Discord ของคุณ → คลิกขวาห้องที่ต้องการรับแจ้งเตือน → <strong>แก้ไขช่อง</strong></li>
+          <li><strong>การเชื่อมต่อ (Integrations)</strong> → <strong>Webhooks</strong> → <strong>Webhook ใหม่</strong></li>
+          <li>กด <strong>คัดลอก URL ของ Webhook</strong> แล้ววางในช่องด้านบน → กดบันทึก</li>
+        </ol>
+      )}
+      <div className="flex flex-col sm:flex-row gap-2">
+        <button type="button" disabled={busy} onClick={save} className="flex-1 bg-indigo-500 hover:bg-indigo-600 disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5"><i className="fa-brands fa-discord" /><span>{busy ? 'กำลังเชื่อมต่อ…' : 'บันทึก + ส่งข้อความทดสอบ'}</span></button>
+        {saved && <button type="button" disabled={busy} onClick={remove} className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs px-4 py-2.5 rounded-xl">ยกเลิกแจ้งเตือน</button>}
+      </div>
+      <p className="text-[10px] text-gray-400"><i className="fa-solid fa-lock mr-1" />แจ้งเฉพาะว่ามีการขอรหัส (แอป / อีเมล / พบหรือไม่) — ไม่ส่งตัวรหัส OTP ออกไป</p>
+    </div>
+  );
+}
+
 /* ---------- ตั้งค่า Microsoft App ของร้าน (สำหรับเชื่อมต่อ Hotmail / Outlook) ---------- */
 function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string) => void; onReady: (v: boolean) => void }) {
   const router = useRouter();
