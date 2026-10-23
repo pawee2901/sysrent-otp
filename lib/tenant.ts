@@ -1,5 +1,6 @@
 import 'server-only';
 import { headers } from 'next/headers';
+import { cache } from 'react';
 import { admin } from '@/lib/supabase';
 
 export type Tenant = {
@@ -43,8 +44,9 @@ export async function tenantSlug(): Promise<string | null> {
 
 const COLS = 'id, slug, shop_name, logo_path, theme_color, bg_type, bg_value, expires_at, active';
 
-/** โหลดข้อมูลร้านจาก subdomain — คืน null ถ้าไม่พบหรือถูกปิด */
-export async function getTenant(): Promise<Tenant | null> {
+/** โหลดข้อมูลร้านจาก subdomain — คืน null ถ้าไม่พบหรือถูกปิด (ถามฐานข้อมูลครั้งเดียวต่อ request แม้เรียกจากหลายที่) */
+export const getTenant = cache(loadTenant);
+async function loadTenant(): Promise<Tenant | null> {
   const slug = await tenantSlug();
   if (!slug) return null;
   const db = admin();

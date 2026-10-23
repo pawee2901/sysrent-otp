@@ -1,8 +1,19 @@
+import type { Metadata } from 'next';
 import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
 
 export const dynamic = 'force-dynamic';
+
+/** ชื่อแท็บ + ไอคอนแท็บเบราว์เซอร์ = ชื่อร้าน + โลโก้ที่ร้านอัปโหลด */
+export async function generateMetadata(): Promise<Metadata> {
+  const tenant = await getTenant();
+  if (!tenant) return {};
+  return {
+    title: `${tenant.shop_name} — รับรหัส OTP`,
+    ...(tenant.logo_path ? { icons: { icon: tenant.logo_path, apple: tenant.logo_path } } : {}),
+  };
+}
 
 export default async function Home() {
   const tenant = await getTenant();

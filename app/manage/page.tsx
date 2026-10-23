@@ -1,5 +1,6 @@
 import { admin } from '@/lib/supabase';
-import { tenantSlug, planOf } from '@/lib/tenant';
+import type { Metadata } from 'next';
+import { tenantSlug, planOf, getTenant } from '@/lib/tenant';
 import { isManager, tenantWithKey } from '@/lib/manage';
 import { KeyGate } from '@/components/KeyGate';
 import { ManageClient, type MApp, type MBox, type MApi, type MAcc } from '@/components/ManageClient';
@@ -7,7 +8,14 @@ import { msApp, redirectUri } from '@/lib/msgraph';
 import { headers } from 'next/headers';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'ระบบจัดการหลังบ้าน Admin' };
+/** ไอคอนแท็บ = โลโก้ร้าน (เหมือนหน้าลูกค้า) */
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTenant();
+  return {
+    title: t ? `หลังบ้าน — ${t.shop_name}` : 'ระบบจัดการหลังบ้าน Admin',
+    ...(t?.logo_path ? { icons: { icon: t.logo_path, apple: t.logo_path } } : {}),
+  };
+}
 
 export default async function ManagePage() {
   const slug = await tenantSlug();
