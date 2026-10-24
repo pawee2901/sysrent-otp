@@ -75,6 +75,12 @@ export async function POST(req: Request) {
       return pinFail(`รหัสผ่านไม่ถูกต้อง (ลองได้อีก ${PIN_MAX_FAILS - fails} ครั้ง)`);
     }
     if (att) await db.from('otp_pin_attempts').delete().eq('attempt_key', key);
+  } else {
+    // เว็บปกติ: ไม่มีรหัส 4 หลัก แต่ร้านตั้งค่า Netflix 4/6 หลักรายอีเมลได้
+    const { data } = await db.from('otp_accounts')
+      .select('id, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active')
+      .eq('tenant_id', tenant.id).eq('email', account).maybeSingle();
+    acc = (data as Account | null) ?? null;
   }
 
   // กันเรียกถี่

@@ -85,18 +85,30 @@ export async function PATCH(req: Request) {
   return NextResponse.json({ ok: true, item: data });
 }
 
-const bulkSchema = z.object({ netflix_6digit_allowed: z.boolean() });
+const bulkSchema = z.object({ netflix_6digit_allowed: z.boolean().optional(), netflix_4digit: z.boolean().optional() })
+  .refine((v) => v.netflix_6digit_allowed !== undefined || v.netflix_4digit !== undefined);
 
-/** เปิด/ปิด รหัส Netflix 6 หลัก ทุกอีเมลพร้อมกัน */
+/** เปิด/ปิด รหัส Netflix 4 / 6 หลัก ทุกอีเมลพร้อมกัน (อีเมลร้านที่ยังไม่มีการตั้งค่า → สร้างให้ · เว็บปกติไม่มีรหัส 4 หลัก) */
 export async function PUT(req: Request) {
   const t = await requireManager();
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
   const parsed = bulkSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
-  const { error } = await admin().from('otp_accounts')
-    .update({ netflix_6digit_allowed: parsed.data.netflix_6digit_allowed }).eq('tenant_id', t.id);
+  const db = admin();
+  const [{ data: boxes }, { data: have }] = await Promise.all([
+    db.from('otp_mailboxes').select('email').eq('tenant_id', t.id),
+    db.from('otp_accounts').select('email').eq('tenant_id', t.id),
+  ]);
+  const got = new Set((have ?? []).map((a) => String(a.email).toLowerCase()));
+  const missing = [...new Set((boxes ?? []).map((b) => String(b.email).toLowerCase()))].filter((e) => !got.has(e));
+  if (missing.length) {
+    const { error: insErr } = await db.from('otp_accounts').insert(missing.map((email) => ({ tenant_id: t.id, email, access_pin: '' })));
+    if (insErr) return dbError(insErr);
+  }
+  const { error } = await db.from('otp_accounts').update(parsed.data).eq('tenant_id', t.id);
   if (error) return dbError(error);
-  return NextResponse.json({ ok: true });
+  const { data: items } = await db.from('otp_accounts').select(COLS).eq('tenant_id', t.id).order('created_at');
+  return NextResponse.json({ ok: true, items });
 }
 
 /** ลบอีเมลลูกค้า */

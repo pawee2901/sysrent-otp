@@ -220,13 +220,33 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
     toast('ลบอีเมลเรียบร้อยแล้ว');
   }
 
-  async function bulk6(enabled: boolean) {
-    if (!confirm(`${enabled ? 'เปิด' : 'ปิด'}รหัส Netflix 6 หลัก ทุกอีเมล?`)) return;
-    const r = await fetch('/api/manage/account', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ netflix_6digit_allowed: enabled }) });
+  // อีเมลที่ยังไม่มีแถวตั้งค่า (เว็บปกติ) → สร้างก่อน แล้วค่อยเปิด/ปิด Netflix
+  async function ensureAcc(email: string): Promise<MAcc | null> {
+    const ex = accs.find((a) => a.email.toLowerCase() === email.toLowerCase());
+    if (ex) return ex;
+    const r = await fetch('/api/manage/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.item) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return null; }
+    setAccs((l) => [...l, j.item as MAcc]);
+    return j.item as MAcc;
+  }
+
+  // ปุ่ม 4 / 6 ของแต่ละอีเมล — ยังไม่เคยตั้ง: 4 ปิด · 6 เปิด (ค่าเริ่มต้นของระบบ)
+  async function toggleNf(email: string, acc: MAcc | null, f: 'netflix_4digit' | 'netflix_6digit_allowed', d: string) {
+    const a = acc ?? (await ensureAcc(email));
+    if (!a) return;
+    const cur = a[f];
+    await updateAcc(a, { [f]: !cur }, `รหัส Netflix ${d} หลัก: ${!cur ? 'เปิด' : 'ปิด'} เรียบร้อยแล้ว`);
+  }
+
+  async function bulkNf(f: 'netflix_4digit' | 'netflix_6digit_allowed', enabled: boolean) {
+    const d = f === 'netflix_4digit' ? '4' : '6';
+    if (!confirm(`${enabled ? 'เปิด' : 'ปิด'}รหัส Netflix ${d} หลัก ทุกอีเมล?`)) return;
+    const r = await fetch('/api/manage/account', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [f]: enabled }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
-    setAccs((l) => l.map((x) => ({ ...x, netflix_6digit_allowed: enabled })));
-    toast(`รหัส Netflix 6 หลัก: ${enabled ? 'เปิด' : 'ปิด'} ทุกอีเมลแล้ว`);
+    if (Array.isArray(j.items)) setAccs(j.items as MAcc[]);
+    toast(`รหัส Netflix ${d} หลัก: ${enabled ? 'เปิด' : 'ปิด'} ทุกอีเมลแล้ว`);
   }
 
   const chip = (id: string, label: string, warn = false) => (
@@ -299,13 +319,20 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
           {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
         </div>
 
-        {agent && <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-rose-50/50 border border-rose-100 rounded-2xl px-4 py-2.5">
-          <p className="text-xs font-bold text-gray-700 flex items-center gap-2"><span className="bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">NETFLIX</span> รหัส 6 หลัก (ทุกอีเมล)</p>
-          <div className="flex items-center gap-1.5">
-            <button type="button" onClick={() => bulk6(true)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white">เปิดทั้งหมด</button>
-            <button type="button" onClick={() => bulk6(false)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white">ปิดทั้งหมด</button>
-          </div>
-        </div>}
+        {/* Netflix 4 / 6 หลัก — ทุกแพ็กเกจ (เปิด/ปิดทุกอีเมลพร้อมกัน · รายอีเมลใช้ปุ่ม 4 / 6 ในแต่ละแถว) */}
+        <div className="flex flex-col gap-2 bg-rose-50/50 border border-rose-100 rounded-2xl px-4 py-2.5">
+          <p className="text-[11px] text-gray-600 leading-relaxed"><span className="bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded mr-1.5">NETFLIX</span>
+            <b>4</b> = หารหัส 4 หลัก (ยืนยันทีวี / ครัวเรือน) ก่อน · <b>6</b> = ให้ลูกค้าเห็นรหัส 6 หลัก (รหัสเข้าสู่ระบบ) ปิดไว้ = ซ่อนรหัส 6 หลัก</p>
+          {([['netflix_4digit', '4'], ['netflix_6digit_allowed', '6']] as const).map(([f, d]) => (
+            <div key={f} className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-gray-700">รหัส {d} หลัก (ทุกอีเมล)</p>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={() => bulkNf(f, true)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white">เปิดทั้งหมด</button>
+                <button type="button" onClick={() => bulkNf(f, false)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white">ปิดทั้งหมด</button>
+              </div>
+            </div>
+          ))}
+        </div>
 
         {rows.some((r) => isGraph(r.box)) && <MsHealthBar toast={toast} broken={rows.filter((r) => r.box.ms_status === 'broken').length} onShowBroken={() => setFilter('__broken')} />}
 
@@ -341,27 +368,31 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                     <button type="button" onClick={() => remove(r)} title="ลบอีเมลนี้" className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center transition-all"><i className="fa-regular fa-trash-can text-xs" /></button>
                   </div>
                 </div>
-                {agent && <div className="flex flex-wrap items-center gap-1.5">
-                  <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="รหัส 4 หลักที่ลูกค้าต้องกรอกก่อนกดขอรหัส"
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {agent && <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="รหัส 4 หลักที่ลูกค้าต้องกรอกก่อนกดขอรหัส"
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
                     <i className="fa-solid fa-key" /><span>{acc?.access_pin ? `รหัส ${acc.access_pin}` : 'ตั้งรหัส 4 หลัก'}</span>
-                  </button>
-                  {acc && <>
+                  </button>}
+                  {agent && acc && (
                     <select value={acc.app_id && appIds.has(acc.app_id) ? acc.app_id : ''} onChange={(e) => updateAcc(acc, { app_id: e.target.value || null }, 'ย้ายหมวดอีเมลเรียบร้อยแล้ว')}
                       title="หมวดของอีเมลนี้ (ใช้แยกดูอีเมลตามแอป)" className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 outline-none max-w-[140px]">
                       <option value="">ทุกแอป</option>
                       {apps.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                     </select>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg border border-gray-200 bg-gray-50"
-                      title="Netflix: 4 = ลองหารหัส 4 หลักก่อน · 6 = อนุญาตให้ลูกค้าเห็นรหัส 6 หลัก (เขียว=เปิด แดง=ปิด)">
-                      <span className="text-red-600 font-black text-[9px]">NETFLIX</span>
-                      {([['4', 'netflix_4digit'], ['6', 'netflix_6digit_allowed']] as const).map(([d, f]) => (
-                        <button key={d} type="button" onClick={() => updateAcc(acc, { [f]: !acc[f] }, `รหัส Netflix ${d} หลัก: ${!acc[f] ? 'เปิด' : 'ปิด'} เรียบร้อยแล้ว`)}
-                          className={`w-6 h-5 rounded-md text-[10px] font-black text-white ${acc[f] ? 'bg-emerald-500' : 'bg-rose-500'}`}>{d}</button>
-                      ))}
-                    </span>
-                  </>}
-                </div>}
+                  )}
+                  {/* Netflix 4 / 6 หลัก — ทุกแพ็กเกจ (เขียว = เปิด แดง = ปิด · ยังไม่เคยตั้ง: 4 ปิด 6 เปิด) */}
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg border border-gray-200 bg-gray-50"
+                    title="Netflix: 4 = หารหัส 4 หลักก่อน · 6 = อนุญาตให้ลูกค้าเห็นรหัส 6 หลัก (เขียว=เปิด แดง=ปิด)">
+                    <span className="text-red-600 font-black text-[9px]">NETFLIX</span>
+                    {([['4', 'netflix_4digit'], ['6', 'netflix_6digit_allowed']] as const).map(([d, f]) => {
+                      const on = acc ? acc[f] : f === 'netflix_6digit_allowed';
+                      return (
+                        <button key={d} type="button" onClick={() => toggleNf(r.box.email, acc, f, d)}
+                          className={`w-6 h-5 rounded-md text-[10px] font-black text-white ${on ? 'bg-emerald-500' : 'bg-rose-500'}`}>{d}</button>
+                      );
+                    })}
+                  </span>
+                </div>
               </div>
             );
           })}
