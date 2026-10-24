@@ -4,7 +4,7 @@ import { simpleParser } from 'mailparser';
 import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { extractOtp } from '@/lib/otp-extract';
-import { graphRecent, tenantMsApp } from '@/lib/msgraph';
+import { graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
 import { cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
 /** อ่านกล่องอีเมลไม่ได้ (รหัสผ่าน/การเชื่อมต่อ Microsoft หมดอายุ ฯลฯ) */
@@ -88,7 +88,14 @@ export async function fetchOtps(opts: {
     try {
       if (box.provider === 'graph') {
         if (!ms || !box.refresh_enc) return;
-        const msgs = await graphRecent({ id: box.id, email: box.email, refresh_enc: box.refresh_enc }, ms, SCAN_RECENT);
+        let msgs;
+        try {
+          msgs = await graphRecent({ id: box.id, email: box.email, refresh_enc: box.refresh_enc }, ms, SCAN_RECENT);
+        } catch (e) {
+          void markGraphBox(box.id, false, (e as Error).message);
+          throw e;
+        }
+        void markGraphBox(box.id, true);
         for (const m of msgs) consider(box, { ...m, text: '' });
         return;
       }

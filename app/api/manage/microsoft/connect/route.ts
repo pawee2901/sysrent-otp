@@ -13,5 +13,6 @@ export async function GET(req: Request) {
   const app = await tenantMsApp(t.id);
   if (!app) { back.searchParams.set('ms', 'missing_config'); return NextResponse.redirect(back); }
   const host = req.headers.get('host') ?? new URL(req.url).host;
-  return NextResponse.redirect(authorizeUrl(app.clientId, host, makeState(t.id, t.slug)));
+  const hint = new URL(req.url).searchParams.get('hint') ?? '';
+  return NextResponse.redirect(authorizeUrl(app.clientId, host, makeState(t.id, t.slug), /^[^@\s]+@[^@\s]+$/.test(hint) ? hint : undefined));
 }

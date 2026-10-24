@@ -52,12 +52,15 @@ export default async function ManagePage() {
     ? (await db.from('otp_mailboxes').select('id, email, host, active').eq('tenant_id', t.id).order('created_at')).data
     : boxRes.data;
   const needMigration = !!accRes.error;
+  // สถานะกล่อง Hotmail (ต้องเชื่อมใหม่หรือไม่) — ยังไม่รัน 0022 = ไม่มีข้อมูล ไม่แสดงป้าย
+  const { data: health } = await db.from('otp_mailboxes').select('id, ms_status').eq('tenant_id', t.id).eq('provider', 'graph');
+  const msStatus = new Map((health ?? []).map((h) => [h.id as string, h.ms_status as string | null]));
 
   return (
     <ManageClient
       tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username }}
       apps={(apps ?? []) as MApp[]}
-      boxes={(boxes ?? []) as MBox[]}
+      boxes={((boxes ?? []) as MBox[]).map((b) => ({ ...b, ms_status: msStatus.get(b.id) ?? null }))}
       apis={(apis ?? []) as MApi[]}
       accounts={(accRes.data ?? []) as MAcc[]}
       needMigration={needMigration}

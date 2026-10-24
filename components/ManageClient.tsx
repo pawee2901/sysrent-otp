@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
-export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string };
+export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null };
 export type MAcc = { id: string; email: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null };
@@ -189,6 +189,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
     if (f === '__gmail') return !isHotmail(r.box) && !isMaily(r.box);
     if (f === '__maily') return isMaily(r.box);
     if (f === '__hotmail') return isHotmail(r.box);
+    if (f === '__broken') return r.box.ms_status === 'broken';
     if (f === '__nopin') return !r.acc?.access_pin;
     return (r.acc?.app_id && appIds.has(r.acc.app_id) ? r.acc.app_id : '__none') === f;
   };
@@ -293,6 +294,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
           {chip('__gmail', 'Gmail')}
           {chip('__hotmail', 'Hotmail')}
           {chip('__maily', 'Maily')}
+          {rows.some((r) => r.box.ms_status === 'broken') && chip('__broken', 'ต้องเชื่อมใหม่', true)}
           {agent && apps.map((a) => chip(a.id, a.name))}
           {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
         </div>
@@ -304,6 +306,8 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
             <button type="button" onClick={() => bulk6(false)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white">ปิดทั้งหมด</button>
           </div>
         </div>}
+
+        {rows.some((r) => isGraph(r.box)) && <MsHealthBar toast={toast} broken={rows.filter((r) => r.box.ms_status === 'broken').length} onShowBroken={() => setFilter('__broken')} />}
 
         <div className="flex items-center justify-between gap-3 bg-gray-50/70 border border-gray-200/80 rounded-2xl p-2.5 sm:px-4">
           <div className="flex items-center gap-2.5 flex-1">
@@ -325,6 +329,12 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs flex-shrink-0 ${icon.cls}`}><i className={icon.ic} /></span>
                     <span className="text-xs font-bold text-gray-800 truncate" title={r.box.email}>{r.box.email}</span>
+                    {r.box.ms_status === 'broken' && (
+                      <a href={`/api/manage/microsoft/connect?hint=${encodeURIComponent(r.box.email)}`} title="สิทธิ์ Microsoft หมดอายุ — กดเพื่อล็อกอินอีเมลนี้ใหม่"
+                        className="flex-shrink-0 inline-flex items-center gap-1 text-[10px] font-extrabold text-white bg-rose-500 hover:bg-rose-600 px-2 py-0.5 rounded-lg">
+                        <i className="fa-solid fa-plug-circle-exclamation" />เชื่อมใหม่
+                      </a>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
                     <Switch on={r.box.active} onChange={(v) => setActive(r, v)} />
@@ -927,5 +937,34 @@ function GuideModal({ onClose }: { onClose: () => void }) {
       </ol>
       <div className="pt-2 flex justify-end"><button onClick={onClose} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-sm">เข้าใจแล้ว</button></div>
     </Modal>
+  );
+}
+
+/** แถบตรวจกล่อง Hotmail ทั้งหมด — ต่ออายุสิทธิ์ทุกกล่อง แล้วบอกว่ากล่องไหนต้องเชื่อมใหม่ */
+function MsHealthBar({ toast, broken, onShowBroken }: { toast: (m: string) => void; broken: number; onShowBroken: () => void }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    setBusy(true);
+    const r = await fetch('/api/manage/microsoft/check', { method: 'POST' });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) { toast(j.error ?? 'ตรวจไม่สำเร็จ'); return; }
+    toast(j.broken.length ? `ใช้ได้ ${j.good} กล่อง · ต้องเชื่อมใหม่ ${j.broken.length} กล่อง` : `ใช้ได้ครบทั้ง ${j.good} กล่อง ✓`);
+    router.refresh();
+    if (j.broken.length) onShowBroken();
+  }
+  return (
+    <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl px-4 py-2.5 border ${broken ? 'bg-rose-50/60 border-rose-200' : 'bg-sky-50/60 border-sky-100'}`}>
+      <p className="text-xs text-gray-700 leading-relaxed">
+        <i className="fa-brands fa-microsoft text-sky-600 mr-1.5" />
+        {broken
+          ? <><b className="text-rose-600">Hotmail ต้องเชื่อมใหม่ {broken} กล่อง</b> — กดปุ่ม &quot;เชื่อมใหม่&quot; สีแดงที่อีเมลนั้น (ระบบกรอกอีเมลให้ ใส่แค่รหัสผ่าน)</>
+          : <>ระบบต่ออายุสิทธิ์ Hotmail ทุกกล่องให้อัตโนมัติวันละครั้ง · กดตรวจเองได้ทุกเมื่อ</>}
+      </p>
+      <button type="button" onClick={run} disabled={busy} className="flex-shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-60">
+        {busy ? <><i className="fa-solid fa-spinner fa-spin mr-1" />กำลังตรวจ…</> : <><i className="fa-solid fa-stethoscope mr-1" />ตรวจ Hotmail ทั้งหมด</>}
+      </button>
+    </div>
   );
 }

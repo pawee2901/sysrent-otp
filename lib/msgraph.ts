@@ -63,10 +63,12 @@ export function checkState(tenantId: string, state: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function authorizeUrl(clientId: string, host: string, state: string): string {
+export function authorizeUrl(clientId: string, host: string, state: string, loginHint?: string): string {
   const q = new URLSearchParams({
     client_id: clientId, response_type: 'code', redirect_uri: redirectUri(host), response_mode: 'query',
     scope: SCOPE, state, prompt: 'select_account',
+    // เชื่อมใหม่ทีละกล่อง: กรอกอีเมลให้ในหน้าล็อกอิน Microsoft (ใส่แค่รหัสผ่าน)
+    ...(loginHint ? { login_hint: loginHint } : {}),
   });
   return `${AUTH_URL}?${q}`;
 }
@@ -100,18 +102,36 @@ export type GraphMsg = { subject: string; from: string; date: Date; html: string
 /** อ่านอีเมลล่าสุดของกล่องที่เชื่อมผ่าน Graph (หมุน refresh token ใหม่เก็บกลับทุกครั้ง) */
 /** access token ที่ขอแล้ว เก็บไว้ใช้ซ้ำจนใกล้หมดอายุ (~1 ชม.) — เดิมขอใหม่ + เขียนฐานข้อมูลทุกครั้งที่ค้นหา */
 const tokens = new Map<string, { access: string; exp: number }>();
+const knownOk = new Set<string>();
+
+/** บันทึกสถานะกล่อง (ใช้ได้ / ต้องเชื่อมใหม่) — ฐานข้อมูลยังไม่รัน 0022 ก็ไม่ล้ม */
+export async function markGraphBox(id: string, ok: boolean, error = '') {
+  if (ok && knownOk.has(id)) return;
+  if (ok) knownOk.add(id); else knownOk.delete(id);
+  await admin().from('otp_mailboxes').update({ ms_status: ok ? 'ok' : 'broken', ms_error: ok ? null : error.slice(0, 300), ms_checked_at: new Date().toISOString() })
+    .eq('id', id).then(() => {}, () => {});
+}
+
+/**
+ * ขอ access token ของกล่อง (ต่ออายุ refresh token ไปในตัว — Microsoft ให้ใหม่ทุกครั้ง เก็บกลับเข้ารหัส)
+ * force = ขอใหม่แม้มีตัวที่ยังไม่หมดอายุ (ใช้ตอนตรวจ/ต่ออายุรายวัน)
+ */
+export async function graphAccess(box: { id: string; refresh_enc: string }, app: { clientId: string; clientSecret: string }, force = false): Promise<string | null> {
+  const cached = tokens.get(box.id);
+  if (!force && cached && cached.exp > Date.now()) return cached.access;
+  const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, refresh_token: decryptSecret(box.refresh_enc), grant_type: 'refresh_token' });
+  if (!t.access_token) return null;
+  if (t.refresh_token) {
+    await admin().from('otp_mailboxes').update({ refresh_enc: encryptSecret(t.refresh_token) }).eq('id', box.id);
+  }
+  tokens.set(box.id, { access: t.access_token, exp: Date.now() + 50 * 60_000 });
+  return t.access_token;
+}
 
 export async function graphRecent(box: { id: string; email: string; refresh_enc: string }, app: { clientId: string; clientSecret: string }, top = 10): Promise<GraphMsg[]> {
-  let access = tokens.get(box.id);
-  if (!access || access.exp < Date.now()) {
-    const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, refresh_token: decryptSecret(box.refresh_enc), grant_type: 'refresh_token' });
-    if (!t.access_token) return [];
-    if (t.refresh_token) {
-      await admin().from('otp_mailboxes').update({ refresh_enc: encryptSecret(t.refresh_token) }).eq('id', box.id);
-    }
-    access = { access: t.access_token, exp: Date.now() + 50 * 60_000 };
-    tokens.set(box.id, access);
-  }
+  const tok = await graphAccess(box, app);
+  if (!tok) return [];
+  const access = { access: tok };
   const q = new URLSearchParams({ $top: String(top), $orderby: 'receivedDateTime desc', $select: 'subject,from,receivedDateTime,body,toRecipients,ccRecipients' });
   const r = await fetch(`https://graph.microsoft.com/v1.0/me/messages?${q}`, {
     headers: { Authorization: `Bearer ${access.access}` }, signal: AbortSignal.timeout(10_000),

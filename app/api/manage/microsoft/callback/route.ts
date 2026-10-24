@@ -38,10 +38,13 @@ export async function GET(req: Request) {
     .eq('tenant_id', t.id).eq('email', tok.email).maybeSingle();
   if (existing && existing.provider !== 'graph') return fail('exists');
   const row = { refresh_enc: encryptSecret(tok.refresh), active: true };
+  // เชื่อมใหม่สำเร็จ → ล้างสถานะ "ต้องเชื่อมใหม่" (ยังไม่รัน 0022 ก็ไม่เป็นไร)
+  const fresh = { ms_status: 'ok', ms_error: null, ms_checked_at: new Date().toISOString() };
   const { error } = existing
     ? await db.from('otp_mailboxes').update(row).eq('id', existing.id)
     : await db.from('otp_mailboxes').insert({ tenant_id: t.id, email: tok.email, host: 'graph.microsoft.com', port: 443, provider: 'graph', pass_enc: null, ...row });
   if (error) { console.error('[ms] save failed', error.message); return fail('save_failed'); }
+  await db.from('otp_mailboxes').update(fresh).eq('tenant_id', t.id).eq('email', tok.email).then(() => {}, () => {});
 
   back.searchParams.set('ms', 'ok');
   back.searchParams.set('ms_email', tok.email);
