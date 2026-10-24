@@ -9,7 +9,7 @@ import { encryptSecret } from '@/lib/crypto';
  */
 type Row = Record<string, unknown>;
 export type Legacy = {
-  apps: Row[]; imap_emails: Row[]; api_providers: Row[]; gmail_central_accounts: Row[];
+  apps: Row[]; imap_emails: Row[]; api_providers: Row[]; gmail_central_accounts: Row[]; maily_central_accounts: Row[];
   api_keys: string[]; ms_client_id?: string; ms_client_secret?: string;
 };
 
@@ -22,6 +22,7 @@ export function parseLegacy(raw: string): Legacy {
       return {
         apps: arr(j.apps), imap_emails: arr(j.imap_emails), api_providers: arr(j.api_providers),
         gmail_central_accounts: arr(j.gmail_central_accounts).map((g) => ({ email: g.user ?? g.email, password: g.pass ?? g.password })),
+        maily_central_accounts: arr(j.maily_central_accounts),
         api_keys: [j.api_key_1, j.api_key_2].filter((x): x is string => typeof x === 'string' && x.trim() !== ''),
         ms_client_id: str(ms.client_id) || undefined, ms_client_secret: str(ms.client_secret) || undefined,
       };
@@ -34,6 +35,7 @@ export function parseLegacy(raw: string): Legacy {
   return {
     apps: t.apps ?? [], imap_emails: t.imap_emails ?? [], api_providers: t.api_providers ?? [],
     gmail_central_accounts: t.gmail_central_accounts ?? [],
+    maily_central_accounts: t.maily_central_accounts ?? [],
     api_keys: [s.api_key_1, s.api_key_2].filter((x): x is string => typeof x === 'string' && x.trim() !== ''),
     ms_client_id: str(s.ms_client_id) || undefined, ms_client_secret: str(s.ms_client_secret) || undefined,
   };
@@ -143,9 +145,9 @@ export async function importLegacy(tenantId: string, data: Legacy) {
   // ---- กล่องอีเมล (ของร้าน) ----
   const { data: curBox } = await db.from('otp_mailboxes').select('email, provider').eq('tenant_id', tenantId);
   const boxKey = new Set((curBox ?? []).map((b) => `${b.provider}|${String(b.email).toLowerCase()}`));
-  async function addBox(email: string, provider: 'imap' | 'graph', host: string, port: number, secret: string) {
+  async function addBox(email: string, provider: 'imap' | 'graph' | 'maily', host: string, port: number, secret: string) {
     const k = `${provider}|${email}`;
-    if (!email || !secret || boxKey.has(k)) return;
+    if (!email || (!secret && provider !== 'maily') || boxKey.has(k)) return;
     const { error } = await db.from('otp_mailboxes').insert({
       tenant_id: tenantId, email, host, port, provider,
       pass_enc: provider === 'imap' ? encryptSecret(secret) : null,
@@ -154,6 +156,18 @@ export async function importLegacy(tenantId: string, data: Legacy) {
     if (!error) { boxKey.add(k); count['กล่องอีเมล']++; }
   }
   for (const g of data.gmail_central_accounts) await addBox(str(g.email).toLowerCase(), 'imap', 'imap.gmail.com', 993, str(g.password));
+
+  // ---- กล่องอีเมล Maily.space (ตาราง maily_central_accounts) — ไม่มีรหัสผ่าน อ่านผ่าน API Key ของร้าน ----
+  for (const m of data.maily_central_accounts) {
+    const email = str(m.email ?? m.user ?? m.mail ?? m.address).toLowerCase();
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) await addBox(email, 'maily', 'api.maily.space', 443, '');
+    // ถ้าแถวนี้มี API Key ติดมา → เพิ่มเป็น API ของร้าน (ซ้ำจะข้าม)
+    const key = str(m.api_key ?? m.token ?? m.key);
+    if (key && !tokens.has(key)) {
+      const { error } = await db.from('otp_api_providers').insert({ tenant_id: tenantId, name: `Maily ${email || 'Key'} (นำเข้า)`.slice(0, 80), type: 'maily', token: key.slice(0, 400) });
+      if (!error) { tokens.add(key); count['API']++; }
+    }
+  }
 
   // ---- อีเมลลูกค้า ----
   for (const e of data.imap_emails) {
