@@ -93,7 +93,12 @@ export async function POST(req: Request) {
     console.error('[otp] fetch failed', (e as Error).message);
     if (e instanceof MailboxError) {
       // แจ้งร้านทาง Discord ด้วย จะได้รีบแก้ (ลูกค้าแก้เองไม่ได้)
-      void notifyShopOtp(tenant.id, { app: app.name, account, found: 0, error: e.kind === 'graph' ? 'เชื่อมต่อ Hotmail หมดอายุ — กด "เชื่อมต่อ" ที่การ์ด Hotmail ในหลังบ้านใหม่' : 'อ่านกล่อง Gmail ไม่ได้ — ตรวจ App Password ในหลังบ้าน' }).catch(() => {});
+      // ข้อความจริงจาก Microsoft/Gmail (เช่น AADSTS70008 = token หมดอายุ, AADSTS7000215 = Client Secret ผิด/หมดอายุ) ให้ร้านแก้ถูกจุด
+      const why = e.message.replace(/\s+/g, ' ').slice(0, 220);
+      void notifyShopOtp(tenant.id, { app: app.name, account, found: 0, error: (e.kind === 'graph'
+        ? `เชื่อมต่อ Hotmail ไม่ได้ (${e.mailbox}) — ถ้าเป็น invalid_grant: กด "เชื่อมต่อ" ที่การ์ด Hotmail ใหม่ · ถ้าเป็น AADSTS7000215/invalid_client: สร้าง Client Secret ใหม่ใน Azure แล้วกรอกใหม่`
+        : `อ่านกล่อง Gmail ไม่ได้ (${e.mailbox}) — ตรวจ App Password ในหลังบ้าน`) + `
+สาเหตุจากระบบ: ${why}` }).catch(() => {});
       return NextResponse.json({
         error: e.kind === 'graph'
           ? 'ร้านต้องเชื่อมต่อกล่อง Hotmail ใหม่ (การเชื่อมต่อหมดอายุ) — กรุณาแจ้งแอดมินร้านค่ะ'
