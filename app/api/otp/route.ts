@@ -23,6 +23,7 @@ const PIN_LOCK_MS = 15 * 60_000;
 type Account = { id: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 
 export async function POST(req: Request) {
+  const started = Date.now();
   const tenant = await getTenant();
   if (!tenant) return NextResponse.json({ error: 'ไม่พบร้าน' }, { status: 404 });
   if (isExpired(tenant)) return NextResponse.json({ error: 'เว็บนี้ถูกระงับชั่วคราว กรุณาติดต่อร้านค้า' }, { status: 403 });
@@ -34,8 +35,12 @@ export async function POST(req: Request) {
   const pin = (parsed.data.pin ?? '').replace(/\D/g, '');
 
   const db = admin();
-  const { data: app } = await db.from('otp_apps')
-    .select('id, name, code, keywords, active').eq('id', appId).eq('tenant_id', tenant.id).maybeSingle();
+  // ถามฐานข้อมูลพร้อมกัน (แอป + จำนวนครั้งที่ขอใน 1 นาที)
+  const minAgo = new Date(Date.now() - 60_000).toISOString();
+  const [{ data: app }, { count }] = await Promise.all([
+    db.from('otp_apps').select('id, name, code, keywords, active').eq('id', appId).eq('tenant_id', tenant.id).maybeSingle(),
+    db.from('otp_requests').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('account', account).gte('created_at', minAgo),
+  ]);
   if (!app || !app.active) return NextResponse.json({ error: 'ไม่พบบริการนี้' }, { status: 404 });
 
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
@@ -73,9 +78,6 @@ export async function POST(req: Request) {
   }
 
   // กันเรียกถี่
-  const minAgo = new Date(Date.now() - 60_000).toISOString();
-  const { count } = await db.from('otp_requests').select('id', { count: 'exact', head: true })
-    .eq('tenant_id', tenant.id).eq('account', account).gte('created_at', minAgo);
   if ((count ?? 0) >= RATE_PER_MIN) {
     return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
   }
@@ -93,8 +95,10 @@ export async function POST(req: Request) {
   }
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
 
-  await db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip });
-  await notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length }).catch(() => {});
+  // บันทึก + แจ้ง Discord ร้าน ทำเบื้องหลัง ไม่ให้ลูกค้ารอ
+  void db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip }).then(() => {}, () => {});
+  void notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length }).catch(() => {});
+  console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {
     return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });

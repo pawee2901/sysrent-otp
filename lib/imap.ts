@@ -91,7 +91,14 @@ export async function fetchOtps(opts: {
         return;
       }
       if (!box.pass_enc) return;
-      await scanImap(box, since, (m) => consider(box, m));
+      await scanImap(box, since, (h) => {
+        // กรองแบบเดียวกับ consider() แต่จากหัวจดหมาย — ไม่ต้องโหลดเนื้อหาฉบับที่ไม่เกี่ยว
+        if (h.date.getTime() < since.getTime() - 60_000) return false;
+        const isOwn = box.email.toLowerCase() === account;
+        if (account && !isOwn && !h.to.some((t) => t.includes(account))) return false;
+        const f = h.from.toLowerCase(), sub = h.subject.toLowerCase();
+        return !kws.length || kws.some((k) => f.includes(k) || sub.includes(k));
+      }, (m) => consider(box, m));
     } catch (e) {
       console.error('[mail] box failed', box.email, (e as Error).message);
     }
@@ -111,34 +118,89 @@ export async function fetchOtps(opts: {
   return hits.slice(0, RETURN_MAX);
 }
 
-async function scanImap(box: Box, since: Date, onMail: (m: Mail) => void) {
-  let client: ImapFlow | null = null;
-  try {
-    client = new ImapFlow({
-      host: box.host, port: box.port ?? 993, secure: true,
-      auth: { user: box.email, pass: decryptSecret(box.pass_enc!) },
-      logger: false, socketTimeout: 15_000,
-    });
-    await client.connect();
-    const lock = await client.getMailboxLock('INBOX');
+/**
+ * การเชื่อมต่อ IMAP ที่เปิดค้างไว้ใช้ซ้ำ (ต่อกล่อง) — เดิมเปิด/ล็อกอินใหม่ทุกครั้งที่ลูกค้ากดค้นหา (ช้า 2–5 วินาที)
+ * ปิดเองเมื่อไม่ได้ใช้ 5 นาที · หลุด/error → ทิ้งแล้วต่อใหม่รอบหน้า
+ */
+type Pooled = { client: ImapFlow; secret: string; last: number };
+const pool = new Map<string, Pooled>();
+const IDLE_MS = 5 * 60_000;
+const sweeper = setInterval(() => {
+  for (const [k, p] of pool) {
+    if (Date.now() - p.last > IDLE_MS) { pool.delete(k); p.client.logout().catch(() => p.client.close()); }
+  }
+}, 60_000);
+sweeper.unref?.();
+
+async function imapClient(box: Box): Promise<ImapFlow> {
+  const key = box.id || box.email;
+  const p = pool.get(key);
+  if (p && p.secret === box.pass_enc && p.client.usable) { p.last = Date.now(); return p.client; }
+  if (p) { pool.delete(key); p.client.close(); }
+  const client = new ImapFlow({
+    host: box.host, port: box.port ?? 993, secure: true,
+    auth: { user: box.email, pass: decryptSecret(box.pass_enc!) },
+    logger: false, socketTimeout: 60_000,
+  });
+  client.on('error', () => { pool.delete(key); });
+  client.on('close', () => { if (pool.get(key)?.client === client) pool.delete(key); });
+  await client.connect();
+  pool.set(key, { client, secret: box.pass_enc!, last: Date.now() });
+  return client;
+}
+
+type Env = { subject?: string; from?: { name?: string; address?: string }[]; to?: { address?: string }[]; cc?: { address?: string }[]; date?: Date };
+
+/**
+ * อ่านกล่อง IMAP: ดูแค่หัวจดหมาย (ผู้ส่ง/หัวข้อ/ผู้รับ) ก่อน แล้วโหลดเนื้อหาเต็มเฉพาะฉบับที่น่าจะเป็นรหัส
+ * keep = กรองจากหัวจดหมาย (คืน false = ไม่ต้องโหลดฉบับนี้)
+ */
+async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject: string; to: string[]; date: Date }) => boolean, onMail: (m: Mail) => void) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let client: ImapFlow;
     try {
-      const uids = await client.search({ since }, { uid: true });
-      const pick = ((uids || []) as number[]).slice(-SCAN_RECENT).reverse();
-      for (const uid of pick) {
-        const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
-        if (!msg || !msg.source) continue;
-        const mail = await simpleParser(msg.source as Buffer);
-        onMail({
-          subject: mail.subject ?? '', from: mail.from?.text ?? '', date: mail.date ?? new Date(0),
-          text: mail.text ?? '', html: (mail.html || '') as string,
-          to: toList(mail).map((s) => s.toLowerCase()),
-        });
-      }
-    } finally {
-      lock.release();
+      client = await imapClient(box);
+    } catch (e) {
+      if (attempt === 0) continue;
+      throw e;
     }
-  } finally {
-    try { await client?.logout(); } catch { /* ignore */ }
+    try {
+      const lock = await client.getMailboxLock('INBOX');
+      try {
+        const uids = ((await client.search({ since }, { uid: true })) || []) as number[];
+        const pick = uids.slice(-SCAN_RECENT);
+        if (!pick.length) return;
+        // 1) หัวจดหมายของทุกฉบับในคำสั่งเดียว (เบา)
+        const want: number[] = [];
+        for await (const m of client.fetch(pick.join(','), { envelope: true, internalDate: true }, { uid: true })) {
+          const e = (m.envelope ?? {}) as Env;
+          const from = (e.from ?? []).map((a) => `${a.name ?? ''} <${a.address ?? ''}>`).join(', ');
+          const to = [...(e.to ?? []), ...(e.cc ?? [])].map((a) => (a.address ?? '').toLowerCase()).filter(Boolean);
+          const date = (m.internalDate as Date | undefined) ?? e.date ?? new Date(0);
+          if (keep({ from, subject: e.subject ?? '', to, date })) want.push(m.uid);
+        }
+        if (!want.length) return;
+        // 2) เนื้อหาเต็มเฉพาะฉบับที่ผ่าน (ส่วนใหญ่ 1–2 ฉบับ)
+        for await (const m of client.fetch(want.join(','), { source: true }, { uid: true })) {
+          if (!m.source) continue;
+          const mail = await simpleParser(m.source as Buffer);
+          onMail({
+            subject: mail.subject ?? '', from: mail.from?.text ?? '', date: mail.date ?? new Date(0),
+            text: mail.text ?? '', html: (mail.html || '') as string,
+            to: toList(mail).map((x) => x.toLowerCase()),
+          });
+        }
+        return;
+      } finally {
+        lock.release();
+      }
+    } catch (e) {
+      // การเชื่อมต่อเก่าหลุด → ทิ้งแล้วลองใหม่ 1 ครั้งด้วยการเชื่อมต่อใหม่
+      const key = box.id || box.email;
+      pool.get(key)?.client.close();
+      pool.delete(key);
+      if (attempt === 1) throw e;
+    }
   }
 }
 

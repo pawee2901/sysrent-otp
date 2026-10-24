@@ -98,16 +98,25 @@ export async function exchangeCode(clientId: string, clientSecret: string, code:
 export type GraphMsg = { subject: string; from: string; date: Date; html: string; to: string[] };
 
 /** อ่านอีเมลล่าสุดของกล่องที่เชื่อมผ่าน Graph (หมุน refresh token ใหม่เก็บกลับทุกครั้ง) */
+/** access token ที่ขอแล้ว เก็บไว้ใช้ซ้ำจนใกล้หมดอายุ (~1 ชม.) — เดิมขอใหม่ + เขียนฐานข้อมูลทุกครั้งที่ค้นหา */
+const tokens = new Map<string, { access: string; exp: number }>();
+
 export async function graphRecent(box: { id: string; email: string; refresh_enc: string }, app: { clientId: string; clientSecret: string }, top = 10): Promise<GraphMsg[]> {
-  const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, refresh_token: decryptSecret(box.refresh_enc), grant_type: 'refresh_token' });
-  if (!t.access_token) return [];
-  if (t.refresh_token) {
-    await admin().from('otp_mailboxes').update({ refresh_enc: encryptSecret(t.refresh_token) }).eq('id', box.id);
+  let access = tokens.get(box.id);
+  if (!access || access.exp < Date.now()) {
+    const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, refresh_token: decryptSecret(box.refresh_enc), grant_type: 'refresh_token' });
+    if (!t.access_token) return [];
+    if (t.refresh_token) {
+      await admin().from('otp_mailboxes').update({ refresh_enc: encryptSecret(t.refresh_token) }).eq('id', box.id);
+    }
+    access = { access: t.access_token, exp: Date.now() + 50 * 60_000 };
+    tokens.set(box.id, access);
   }
   const q = new URLSearchParams({ $top: String(top), $orderby: 'receivedDateTime desc', $select: 'subject,from,receivedDateTime,body,toRecipients,ccRecipients' });
   const r = await fetch(`https://graph.microsoft.com/v1.0/me/messages?${q}`, {
-    headers: { Authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(10_000),
+    headers: { Authorization: `Bearer ${access.access}` }, signal: AbortSignal.timeout(10_000),
   });
+  if (r.status === 401) tokens.delete(box.id); // token ใช้ไม่ได้แล้ว → รอบหน้าขอใหม่
   if (!r.ok) throw new Error(`Graph HTTP ${r.status}`);
   type Addr = { emailAddress?: { address?: string; name?: string } };
   const j = (await r.json()) as { value?: { subject?: string; from?: Addr; receivedDateTime?: string; body?: { content?: string; contentType?: string }; toRecipients?: Addr[]; ccRecipients?: Addr[] }[] };
