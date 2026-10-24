@@ -8,3 +8,5 @@ _legacy/
 *.tsbuildinfo
 .env
 .env.*.local
+/.next-build/
+/.next-old/
