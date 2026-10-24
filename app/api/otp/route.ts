@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
-import { fetchOtps, plain, type OtpHit } from '@/lib/imap';
+import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
 import { cloudRunAppCode } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
 
@@ -91,6 +91,16 @@ export async function POST(req: Request) {
     hits = await fetchOtps({ tenantId: tenant.id, account, keywords: app.keywords, digits, appCode: cloudRunAppCode(app.code, app.name) });
   } catch (e) {
     console.error('[otp] fetch failed', (e as Error).message);
+    if (e instanceof MailboxError) {
+      // แจ้งร้านทาง Discord ด้วย จะได้รีบแก้ (ลูกค้าแก้เองไม่ได้)
+      void notifyShopOtp(tenant.id, { app: app.name, account, found: 0, error: e.kind === 'graph' ? 'เชื่อมต่อ Hotmail หมดอายุ — กด "เชื่อมต่อ" ที่การ์ด Hotmail ในหลังบ้านใหม่' : 'อ่านกล่อง Gmail ไม่ได้ — ตรวจ App Password ในหลังบ้าน' }).catch(() => {});
+      return NextResponse.json({
+        error: e.kind === 'graph'
+          ? 'ร้านต้องเชื่อมต่อกล่อง Hotmail ใหม่ (การเชื่อมต่อหมดอายุ) — กรุณาแจ้งแอดมินร้านค่ะ'
+          : 'อ่านกล่องอีเมลของร้านไม่ได้ (รหัสผ่านแอปอาจเปลี่ยน) — กรุณาแจ้งแอดมินร้านค่ะ',
+        mailbox_error: true,
+      }, { status: 503 });
+    }
     return NextResponse.json({ error: 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่' }, { status: 503 });
   }
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);

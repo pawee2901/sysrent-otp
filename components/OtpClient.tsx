@@ -56,6 +56,8 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
     if (!r.ok) {
       if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
       if (j.pin_error) { stop(); setPin(['', '', '', '']); setScreen('search'); setStatus('error'); }
+      // กล่องอีเมลของร้านเชื่อมต่อไม่ได้ → หยุดค้นหาซ้ำ แล้วบอกให้ติดต่อร้าน (รอไปก็ไม่เจอ)
+      if (j.mailbox_error) { stop(); setScreen('search'); setStatus('error'); }
       return r.status === 404 ? [] : null;
     }
     return (j.items ?? []) as Hit[];

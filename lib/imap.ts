@@ -7,6 +7,11 @@ import { extractOtp } from '@/lib/otp-extract';
 import { graphRecent, tenantMsApp } from '@/lib/msgraph';
 import { cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
+/** อ่านกล่องอีเมลไม่ได้ (รหัสผ่าน/การเชื่อมต่อ Microsoft หมดอายุ ฯลฯ) */
+export class MailboxError extends Error {
+  constructor(public kind: 'graph' | 'imap', public mailbox: string, detail: string) { super(detail); }
+}
+
 export type OtpHit = {
   code: string | null; link: string | null;
   from: string; subject: string; date: string; mailbox: string; preview: string; html: string;
@@ -61,6 +66,7 @@ export async function fetchOtps(opts: {
   const since = new Date(Date.now() - MAX_AGE_MS);
   const hits: OtpHit[] = [];
   const ms = list.some((b) => b.provider === 'graph') ? await tenantMsApp(opts.tenantId) : null;
+  const failed: { email: string; provider: string; msg: string }[] = [];
 
   const consider = (box: Pick<Box, 'email'>, mail: Mail) => {
     if (mail.date.getTime() < since.getTime()) return;
@@ -101,6 +107,7 @@ export async function fetchOtps(opts: {
       }, (m) => consider(box, m));
     } catch (e) {
       console.error('[mail] box failed', box.email, (e as Error).message);
+      failed.push({ email: box.email, provider: box.provider ?? 'imap', msg: (e as Error).message });
     }
   });
   if (useCloud) {
@@ -114,6 +121,11 @@ export async function fetchOtps(opts: {
   }
   await Promise.all(jobs);
 
+  // อ่านกล่องไม่ได้เลยสักกล่อง (ไม่ใช่แค่ "ยังไม่มีรหัส") → แจ้งสาเหตุจริงให้ลูกค้า/ร้านรู้
+  if (!hits.length && failed.length && failed.length >= list.length && !useCloud) {
+    const f = failed[0];
+    throw new MailboxError(f.provider === 'graph' ? 'graph' : 'imap', f.email, f.msg);
+  }
   hits.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   return hits.slice(0, RETURN_MAX);
 }
