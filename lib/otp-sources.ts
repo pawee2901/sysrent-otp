@@ -18,13 +18,16 @@ const TIMEOUT_MS = 6_000;
 type MailyMail = { id?: string; from?: unknown; to?: unknown; subject?: string; html?: string; text?: string; createdAt?: unknown; timestamp?: unknown };
 
 /** status = HTTP status (0 = ติดต่อไม่ได้/หมดเวลา) — ใช้บอกร้านว่า token ผิดหรือ API ล่ม */
-async function getJson<T>(url: string, headers: Record<string, string> = {}): Promise<{ status: number; data: T | null }> {
+async function getJson<T>(url: string, headers: Record<string, string> = {}): Promise<{ status: number; data: T | null; message: string }> {
   try {
     const r = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS), cache: 'no-store' });
-    if (!r.ok) return { status: r.status, data: null };
-    return { status: r.status, data: (await r.json().catch(() => null)) as T | null };
+    if (!r.ok) {
+      const e = (await r.json().catch(() => null)) as { message?: unknown } | null;
+      return { status: r.status, data: null, message: typeof e?.message === 'string' ? e.message.slice(0, 120) : '' };
+    }
+    return { status: r.status, data: (await r.json().catch(() => null)) as T | null, message: '' };
   } catch {
-    return { status: 0, data: null };
+    return { status: 0, data: null, message: '' };
   }
 }
 
@@ -50,6 +53,9 @@ function parseMailyDate(v: unknown): Date {
   if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) return new Date(s.replace(' ', 'T') + 'Z');
   return new Date(s || 0);
 }
+
+/** PIN 6 หลักของกล่อง Maily (ตั้งในหน้า Mailbox ของ maily.space) — ส่งทาง header เดียวกับหน้าเว็บของ Maily */
+const MAILY_PIN_HEADER = 'X-Mailbox-Pin';
 
 /**
  * Maily API v1 (คีย์ sk_v1_... จาก maily.space/dashboard/api) — POST /v1/mails ส่ง apiKey + email ใน body
@@ -78,25 +84,27 @@ async function mailyV1(email: string, apiKey: string, size: number): Promise<{ s
  * อีเมลล่าสุดของกล่อง Maily (ลองทีละ token จนกว่าจะมีตัวที่ใช้ได้ — รองรับทั้งคีย์ sk_v1_ และ Bearer token แบบเดิม)
  * account = อีเมลที่ลูกค้ากรอก ใช้ตัดสินว่าเมลที่ส่งต่อ (forward) เข้ากล่องกลางเป็นของลูกค้าคนนี้หรือไม่
  */
-export async function mailyRecent(boxEmail: string, tokens: string[], account: string, since: Date, size = 15): Promise<SourceMail[]> {
+export async function mailyRecent(boxEmail: string, tokens: string[], account: string, since: Date, pin = '', size = 15): Promise<SourceMail[]> {
   const [name, domain] = boxEmail.toLowerCase().split('@');
-  if (!name || !domain || tokens.length === 0) return [];
+  if (!name || !domain || (tokens.length === 0 && !pin)) return [];
+  const pinH: Record<string, string> = pin ? { [MAILY_PIN_HEADER]: pin } : {};
   const q = new URLSearchParams({ size: String(size), page: '1', accountName: name, domainId: domain.replace(/\./g, '') });
 
   let mails: MailyMail[] | null = null;
   let token = '';
   let status = 0;
   let why = '';
-  for (const t of tokens) {
+  // กล่องที่ตั้ง PIN ไว้: อ่านด้วย PIN อย่างเดียวได้ (ไม่ต้องมี token) — ลองก่อน แล้วค่อยลอง token ทีละตัว
+  for (const t of pin ? ['', ...tokens] : tokens) {
     if (isMailyV1Key(t)) {
       const j = await mailyV1(boxEmail, t, size);
       status = j.status; why = j.message;
       if (j.mails) { mails = j.mails; break; }
       continue;
     }
-    const j = await getJson<{ data?: { mails?: MailyMail[] } }>(`${MAILY_API}?${q}`, { Authorization: `Bearer ${t}` });
-    status = j.status; why = '';
-    if (Array.isArray(j.data?.data?.mails)) { mails = j.data.data.mails; token = t; break; }
+    const j = await getJson<{ data?: { mails?: MailyMail[] } }>(`${MAILY_API}?${q}`, { ...pinH, ...(t ? { Authorization: `Bearer ${t}` } : {}) });
+    status = j.status; why = j.message;
+    if (Array.isArray(j.data?.data?.mails)) { mails = j.data.data.mails; token = t || '-'; break; }
   }
   // ไม่มี token ไหนอ่านกล่องนี้ได้ → แจ้งเป็น error (เดิมคืนว่างเงียบ ๆ ร้านเลยเห็นแค่ "ยังไม่พบรหัส")
   if (!mails) {
@@ -113,7 +121,7 @@ export async function mailyRecent(boxEmail: string, tokens: string[], account: s
     let text = typeof m.text === 'string' ? m.text : '';
     // รายการบางฉบับไม่มีเนื้อหา → ขอรายละเอียดเพิ่ม (เฉพาะ API เดิม — API v1 ส่งเนื้อหามาครบแล้ว)
     if (!html && !text && m.id && token) {
-      const d = await getJson<{ data?: { html?: string; text?: string } }>(`${MAILY_API}/${encodeURIComponent(m.id)}?${detailQ}`, { Authorization: `Bearer ${token}` });
+      const d = await getJson<{ data?: { html?: string; text?: string } }>(`${MAILY_API}/${encodeURIComponent(m.id)}?${detailQ}`, { ...pinH, ...(token !== '-' ? { Authorization: `Bearer ${token}` } : {}) });
       html = d.data?.data?.html ?? '';
       text = d.data?.data?.text ?? '';
     }

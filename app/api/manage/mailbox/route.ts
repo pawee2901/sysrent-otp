@@ -20,6 +20,7 @@ const schema = z.object({
   port: z.number().int().min(1).max(65535).optional(),
   password: z.string().max(200).optional(),  // App Password ของกล่องร้าน (Maily ไม่ต้องใช้ — อ่านด้วย token ในหน้า API)
   access_pin: z.string().trim().regex(/^(\d{4})?$/, 'รหัสผ่านลูกค้าต้องเป็นตัวเลข 4 หลัก').optional(),
+  maily_pin: z.string().trim().regex(/^(\d{6})?$/, 'PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลัก').optional(),  // PIN ของกล่องฝั่ง Maily (ถ้าตั้งไว้)
   app_id: z.string().regex(/^[0-9a-f-]{36}$/i).nullable().optional(),
 });
 
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    const pinErr = parsed.error.issues.find((i) => i.path[0] === 'access_pin');
+    const pinErr = parsed.error.issues.find((i) => i.path[0] === 'access_pin' || i.path[0] === 'maily_pin');
     return NextResponse.json({ error: pinErr?.message ?? 'กรอกอีเมลและรหัสผ่าน (App Password) ให้ครบ' }, { status: 400 });
   }
   const d = parsed.data;
@@ -54,24 +55,27 @@ export async function POST(req: Request) {
   const port = preset?.port ?? (d.port ?? 993);
   if (!host) return NextResponse.json({ error: 'กรุณาระบุ IMAP host' }, { status: 400 });
 
+  // Maily: ช่อง pass_enc เก็บ PIN 6 หลักของกล่อง (ถ้ามี) — อย่างอื่นเก็บ App Password
   let passEnc: string | null = null;
-  if (!isMaily) {
-    try { passEnc = encryptSecret(d.password!); }
+  const secret = isMaily ? d.maily_pin || '' : d.password!;
+  if (secret) {
+    try { passEnc = encryptSecret(secret); }
     catch { return NextResponse.json({ error: 'ยังไม่ได้ตั้ง OTP_ENC_KEY ในไฟล์ .env (อย่างน้อย 32 ตัว) จึงบันทึก App Password ไม่ได้' }, { status: 500 }); }
   }
 
   const { data: row, error } = await db.from('otp_mailboxes').insert({
     tenant_id: t.id, email: d.email, host, port, pass_enc: passEnc,
     ...(isMaily ? { provider: 'maily' } : {}),
-  }).select('id, email, host, active, provider').single();
+  }).select('id, email, host, active, provider, pass_enc').single();
   if (error) {
     console.error('[mailbox] insert failed', error.message);
     const schemaErr = error.code === '42P01' || /does not exist|schema cache/i.test(error.message);
     return NextResponse.json({ error: schemaErr ? 'ยังไม่ได้สร้างตาราง (รัน 0001_otp.sql)' : 'เพิ่มไม่สำเร็จ' }, { status: 500 });
   }
 
+  const box = row && toClient(row);
   // เว็บปกติไม่มีรหัส 4 หลัก → จบแค่เพิ่มกล่อง
-  if (!agent) return NextResponse.json({ ok: true, box: row, account: null });
+  if (!agent) return NextResponse.json({ ok: true, box, account: null });
 
   // ดัชนี unique เป็น lower(email) จึง upsert ตรง ๆ ไม่ได้ → หาก่อนแล้วค่อยอัปเดต/เพิ่ม
   const COLS = 'id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active';
@@ -81,17 +85,34 @@ export async function POST(req: Request) {
     ? await db.from('otp_accounts').update(fields).eq('id', old.id).select(COLS).single()
     : await db.from('otp_accounts').insert({ tenant_id: t.id, email: d.email, ...fields }).select(COLS).single();
   if (accErr) console.error('[mailbox] set pin failed', accErr.message);
-  return NextResponse.json({ ok: true, box: row, account: acc ?? null });
+  return NextResponse.json({ ok: true, box, account: acc ?? null });
+}
+
+/** ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — บอกแค่ว่ากล่อง Maily ตั้ง PIN ไว้หรือยัง */
+function toClient({ pass_enc, ...b }: { pass_enc: string | null; provider?: string | null } & Record<string, unknown>) {
+  return { ...b, ...(b.provider === 'maily' ? { has_pin: !!pass_enc } : {}) };
 }
 
 const toggleSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), active: z.boolean() });
+const mailyPinSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), maily_pin: z.string().trim().regex(/^(\d{6})?$/) });
 
-/** เปิด-ปิดการใช้งานกล่องอีเมล */
+/** เปิด-ปิดการใช้งานกล่องอีเมล · หรือตั้ง/ลบ PIN 6 หลักของกล่อง Maily ('' = ลบ) */
 export async function PATCH(req: Request) {
   const t = await requireManager();
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
-  const parsed = toggleSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  const body = await req.json().catch(() => null);
+  const pin = mailyPinSchema.safeParse(body);
+  if (pin.success) {
+    let passEnc: string | null = null;
+    try { passEnc = pin.data.maily_pin ? encryptSecret(pin.data.maily_pin) : null; }
+    catch { return NextResponse.json({ error: 'ยังไม่ได้ตั้ง OTP_ENC_KEY จึงบันทึก PIN ไม่ได้' }, { status: 500 }); }
+    const { data, error } = await admin().from('otp_mailboxes').update({ pass_enc: passEnc })
+      .eq('id', pin.data.id).eq('tenant_id', t.id).eq('provider', 'maily').select('id').maybeSingle();
+    if (error || !data) return NextResponse.json({ error: 'บันทึก PIN ไม่สำเร็จ' }, { status: 500 });
+    return NextResponse.json({ ok: true, has_pin: !!passEnc });
+  }
+  const parsed = toggleSchema.safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: body && typeof body === 'object' && 'maily_pin' in body ? 'PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลัก' : 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const { error } = await admin().from('otp_mailboxes').update({ active: parsed.data.active })
     .eq('id', parsed.data.id).eq('tenant_id', t.id);
   if (error) return NextResponse.json({ error: 'บันทึกไม่สำเร็จ' }, { status: 500 });

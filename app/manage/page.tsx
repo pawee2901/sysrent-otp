@@ -39,7 +39,7 @@ export default async function ManagePage() {
   const db = admin();
   const [{ data: apps }, boxRes, { data: apis }, accRes, msRes] = await Promise.all([
     db.from('otp_apps').select('id, name, code, keywords, logo_path, bg_color, border_color, active').eq('tenant_id', t.id).order('sort'),
-    db.from('otp_mailboxes').select('id, email, host, active, provider').eq('tenant_id', t.id).order('created_at'),
+    db.from('otp_mailboxes').select('id, email, host, active, provider, pass_enc').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_api_providers').select('id, name, type, token').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_accounts').select('id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc, notify_discord').eq('id', t.id).maybeSingle(),
@@ -60,7 +60,10 @@ export default async function ManagePage() {
     <ManageClient
       tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username }}
       apps={(apps ?? []) as MApp[]}
-      boxes={((boxes ?? []) as MBox[]).map((b) => ({ ...b, ms_status: msStatus.get(b.id) ?? null }))}
+      // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง
+      boxes={((boxes ?? []) as (MBox & { pass_enc?: string | null })[]).map(({ pass_enc, ...b }) => ({
+        ...b, ms_status: msStatus.get(b.id) ?? null, ...(b.provider === 'maily' ? { has_pin: !!pass_enc } : {}),
+      }))}
       apis={(apis ?? []) as MApi[]}
       accounts={(accRes.data ?? []) as MAcc[]}
       needMigration={needMigration}

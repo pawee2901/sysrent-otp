@@ -108,7 +108,8 @@ export async function fetchOtps(opts: {
         return;
       }
       if (box.provider === 'maily') {
-        const mails = await mailyRecent(box.email, mailyTokens, account, since);
+        // กล่อง Maily เก็บ PIN 6 หลักของกล่อง (เข้ารหัส) ไว้ในช่อง pass_enc
+        const mails = await mailyRecent(box.email, mailyTokens, account, since, box.pass_enc ? decryptSecret(box.pass_enc) : '');
         const before = hits.length;
         for (const m of mails) consider(box, m, 'maily');
         // ไว้ดูใน log ว่า "ไม่พบ" เพราะไม่มีเมลใน 15 นาที หรือมีแต่ไม่ผ่านตัวกรอง (keywords / ผู้รับ)

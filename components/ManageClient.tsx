@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
-export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null };
+export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
 export type MAcc = { id: string; email: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null };
@@ -211,6 +211,19 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
     toast(v ? 'เปิดใช้งานอีเมลแล้ว' : 'ปิดการใช้งานอีเมลแล้ว (ลูกค้าจะขอรหัสของอีเมลนี้ไม่ได้)');
   }
 
+  /** PIN 6 หลักของกล่องฝั่ง Maily (กล่องที่ตั้ง PIN ไว้ใน maily.space ต้องมี ไม่งั้น Maily ตอบ "กรุณาใส่ PIN") */
+  async function setMailyPin(r: Row) {
+    const v = window.prompt(`PIN 6 หลักของกล่อง Maily ${r.box.email}\n(ปล่อยว่าง = ลบ PIN)`, '');
+    if (v === null) return;
+    const pin = v.replace(/\D/g, '');
+    if (pin && pin.length !== 6) { toast('PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลัก'); return; }
+    const res = await fetch('/api/manage/mailbox', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.box.id, maily_pin: pin }) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { toast(j.error ?? 'บันทึก PIN ไม่สำเร็จ'); return; }
+    setBoxes((l) => l.map((x) => x.id === r.box.id ? { ...x, has_pin: !!pin } : x));
+    toast(pin ? 'บันทึก PIN กล่อง Maily แล้ว' : 'ลบ PIN กล่อง Maily แล้ว');
+  }
+
   async function remove(r: Row) {
     if (!confirm(`ลบอีเมล "${r.box.email}"?${agent ? '\nรหัส 4 หลักของอีเมลนี้จะถูกลบด้วย' : ''}`)) return;
     const res = await fetch(`/api/manage/mailbox?id=${r.box.id}`, { method: 'DELETE' });
@@ -369,6 +382,10 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {isMaily(r.box) && <button type="button" onClick={() => setMailyPin(r)} title="PIN 6 หลักของกล่องนี้ใน maily.space (ถ้ากล่องตั้ง PIN ไว้)"
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${r.box.has_pin ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
+                    <i className="fa-solid fa-lock" /><span>{r.box.has_pin ? 'PIN Maily ✓' : 'ตั้ง PIN Maily'}</span>
+                  </button>}
                   {agent && <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="รหัส 4 หลักที่ลูกค้าต้องกรอกก่อนกดขอรหัส"
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
                     <i className="fa-solid fa-key" /><span>{acc?.access_pin ? `รหัส ${acc.access_pin}` : 'ตั้งรหัส 4 หลัก'}</span>
@@ -808,15 +825,17 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState(randomPin);
   const [appId, setAppId] = useState('');
+  const [mailyPin, setMailyPin] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const maily = kind === 'maily';
+    if (maily && mailyPin && mailyPin.length !== 6) { onErr('PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลักค่ะ'); return; }
     if (!email.trim() || (!maily && password.trim().length < 4)) { onErr(maily ? 'กรอกอีเมล' : 'กรอกอีเมลและ App Password'); return; }
     if (agent && !/^\d{4}$/.test(pin)) { onErr('รหัสผ่านลูกค้าต้องเป็นตัวเลข 4 หลักค่ะ'); return; }
     setBusy(true);
     const r = await fetch('/api/manage/mailbox', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(agent ? { access_pin: pin, app_id: appId || null } : {}) }) });
+      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: pin, app_id: appId || null } : {}) }) });
     const j = await r.json().catch(() => ({})); setBusy(false);
     if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
     onAdded(j.box as MBox, (j.account as MAcc | null) ?? null); onClose();
@@ -829,6 +848,11 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder={kind === 'maily' ? 'เช่น shop01@lico.moe' : 'เช่น example@gmail.com'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" />
           {kind === 'maily' && <p className="text-[10px] text-gray-400">* ใช้ได้กับ @lico.moe, @rdcw.plus, @gooddaymail.com · ระบบอ่านด้วย Token ของ Maily ที่ใส่ในหน้า ตั้งค่า API</p>}
         </div>
+        {kind === 'maily' && <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-700">PIN กล่อง Maily (6 หลัก) <span className="text-gray-400 font-medium">— ถ้าตั้งไว้ใน maily.space</span></label>
+          <input type="password" value={mailyPin} inputMode="numeric" maxLength={6} autoComplete="new-password" onChange={(e) => setMailyPin(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="เช่น 123456" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-mono tracking-[0.3em] focus:ring-2 focus:ring-purple-600 outline-none" />
+          <p className="text-[10px] text-gray-400">* กล่องที่ตั้ง PIN ไว้ต้องใส่ ไม่งั้น Maily จะไม่ให้อ่านเมล · ใส่ PIN แล้วไม่ต้องมี Token ก็อ่านได้ · เก็บแบบเข้ารหัส</p>
+        </div>}
         {kind === 'gmail' && <div className="space-y-1.5">
           <label className="text-xs font-bold text-gray-700">App Password (รหัสผ่านแอป 16 หลัก)</label>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" autoComplete="new-password" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
