@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
+import { cleanTexts } from '@/lib/shop-texts';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,9 +26,13 @@ export default async function Home() {
     return <Center title="เว็บนี้ถูกระงับชั่วคราว" body="ร้านยังไม่ได้ต่ออายุการใช้งาน กรุณาติดต่อร้านค้าที่คุณใช้บริการ" />;
   }
 
-  const { data: apps } = await admin().from('otp_apps')
-    .select('id, name, code, logo_path, bg_color, border_color')
-    .eq('tenant_id', tenant.id).eq('active', true).order('sort');
+  const [{ data: apps }, textRes] = await Promise.all([
+    admin().from('otp_apps')
+      .select('id, name, code, logo_path, bg_color, border_color')
+      .eq('tenant_id', tenant.id).eq('active', true).order('sort'),
+    // ยังไม่รัน 0007 = ไม่มีคอลัมน์ texts → ใช้ข้อความเดิม
+    admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle(),
+  ]);
 
   return (
     <OtpClient
@@ -35,6 +40,9 @@ export default async function Home() {
       logo={tenant.logo_path}
       apps={(apps ?? []) as AppItem[]}
       needPin={planOf(tenant) === 'agent'} // เว็บ OTP สำหรับตัวแทน: ใส่รหัส 4 หลักเฉพาะเมล
+      texts={textRes.error ? {} : cleanTexts(textRes.data?.texts)}
+      bgType={tenant.bg_type}
+      bgValue={tenant.bg_value}
     />
   );
 }

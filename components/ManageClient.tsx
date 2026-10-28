@@ -1,4 +1,5 @@
 'use client';
+import { SHOP_TEXTS, TEXT_MAX, type ShopTexts } from '@/lib/shop-texts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
@@ -7,7 +8,7 @@ export type MApp = { id: string; name: string; code: string | null; keywords: st
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
 export type MAcc = { id: string; email: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
-type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null };
+type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
 
 const HEX = /^#[0-9a-f]{6}$/i;
 type Tab = 'imap' | 'apps' | 'api';
@@ -695,6 +696,7 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
   const [logo, setLogo] = useState(tenant.logo_path);
   const [newU, setNewU] = useState('');
   const [newP, setNewP] = useState('');
+  const [texts, setTexts] = useState<ShopTexts>(tenant.texts ?? {});
   const [busy, setBusy] = useState(false);
   const logoRef = useRef<HTMLInputElement>(null);
   const bgRef = useRef<HTMLInputElement>(null);
@@ -702,7 +704,7 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
   async function saveAll(e: React.FormEvent) {
     e.preventDefault(); setBusy(true);
     const r = await fetch('/api/manage/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ shop_name: shopName, theme_color: color, bg_type: bgType, bg_value: bgType === 'image' ? bgImage : bgColor, new_username: newU || undefined, new_password: newP || undefined }) });
+      body: JSON.stringify({ shop_name: shopName, theme_color: color, bg_type: bgType, bg_value: bgType === 'image' ? bgImage : bgColor, texts, new_username: newU || undefined, new_password: newP || undefined }) });
     const j = await r.json().catch(() => ({})); setBusy(false);
     if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
     setNewU(''); setNewP(''); toast('บันทึกการตั้งค่าเรียบร้อยแล้ว'); router.refresh();
@@ -778,6 +780,23 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
             <input ref={bgRef} type="file" accept="image/*" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const u = await upload('bg', f); if (u) { setBgImage(u); toast('เปลี่ยนพื้นหลังแล้ว'); } e.target.value = ''; }} />
           </div>
         )}
+      </div>
+
+      {/* Shop page texts */}
+      <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-5">
+        <div className="border-b border-gray-100 pb-3 space-y-1">
+          <div className="flex items-center gap-2 text-sm font-extrabold text-gray-900"><i className="fa-solid fa-font text-purple-600" /><span>ข้อความบนหน้าร้าน</span></div>
+          <p className="text-[11px] text-gray-400">แก้คำที่ลูกค้าเห็นได้เอง · เว้นว่าง = ใช้ข้อความเดิม (ตัวอย่างสีเทาในช่อง)</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {SHOP_TEXTS.map((f) => (
+            <div key={f.key} className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-600 pl-1">{f.label}</label>
+              <input value={texts[f.key] ?? ''} maxLength={TEXT_MAX} onChange={(e) => setTexts((x) => ({ ...x, [f.key]: e.target.value }))}
+                placeholder={f.def || 'ข้อความตามแพ็กเกจ (ค่าเดิม)'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" />
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Security */}

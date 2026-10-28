@@ -6,6 +6,7 @@ import { KeyGate } from '@/components/KeyGate';
 import { ManageClient, type MApp, type MBox, type MApi, type MAcc } from '@/components/ManageClient';
 import { msApp, redirectUri } from '@/lib/msgraph';
 import { headers } from 'next/headers';
+import { cleanTexts } from '@/lib/shop-texts';
 
 export const dynamic = 'force-dynamic';
 /** ไอคอนแท็บ = โลโก้ร้าน (เหมือนหน้าลูกค้า) */
@@ -45,6 +46,7 @@ export default async function ManagePage() {
     db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc, notify_discord').eq('id', t.id).maybeSingle(),
   ]);
   const host = (await headers()).get('host') ?? '';
+  const textRes = await db.from('otp_tenants').select('texts').eq('id', t.id).maybeSingle();
   const ownMs = { client_id: (msRes.data?.ms_client_id as string | null) ?? '', has_secret: !!msRes.data?.ms_client_secret_enc };
   const platformMs = !!msApp();
   // ถ้ายังไม่ได้รัน 0006 ให้หน้าเดิมยังใช้งานได้
@@ -58,7 +60,7 @@ export default async function ManagePage() {
 
   return (
     <ManageClient
-      tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username }}
+      tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username, texts: textRes.error ? {} : cleanTexts(textRes.data?.texts) }}
       apps={(apps ?? []) as MApp[]}
       // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง
       boxes={((boxes ?? []) as (MBox & { pass_enc?: string | null })[]).map(({ pass_enc, ...b }) => ({

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { hashKey, signSession, cookieName } from '@/lib/manage';
+import { cleanTexts } from '@/lib/shop-texts';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,7 @@ const schema = z.object({
   bg_value: z.string().trim().max(400),
   new_username: z.string().trim().max(40).optional(),
   new_password: z.string().trim().max(64).optional(),
+  texts: z.record(z.string().max(400)).optional(),  // ข้อความหน้าร้าน (ดู lib/shop-texts.ts)
 });
 
 /** บันทึกชื่อร้าน สีหลัก พื้นหลัง และ (ถ้ากรอก) เปลี่ยนชื่อผู้ดูแล/รหัสผ่าน — แบบ action update เดิม */
@@ -40,6 +42,13 @@ export async function POST(req: Request) {
 
   const { error } = await admin().from('otp_tenants').update(update).eq('id', t.id);
   if (error) return NextResponse.json({ error: 'บันทึกไม่สำเร็จ' }, { status: 500 });
+  if (d.texts) {
+    const { error: txErr } = await admin().from('otp_tenants').update({ texts: cleanTexts(d.texts) }).eq('id', t.id);
+    if (txErr) {
+      const schemaErr = /texts|does not exist|schema cache/i.test(txErr.message);
+      return NextResponse.json({ error: schemaErr ? 'บันทึกอย่างอื่นแล้ว แต่ข้อความหน้าร้านยังบันทึกไม่ได้ — รัน supabase/migrations/0007_shop_texts.sql ก่อน' : 'บันทึกข้อความหน้าร้านไม่สำเร็จ' }, { status: 500 });
+    }
+  }
 
   const res = NextResponse.json({ ok: true });
   // ถ้าเปลี่ยนรหัสผ่าน ต้องออกคุกกี้ session ใหม่ ไม่งั้นจะหลุดล็อกอิน

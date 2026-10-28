@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { SHOP_TEXTS, shopBackground, type ShopTexts, type TextKey } from '@/lib/shop-texts';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
 type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
@@ -17,7 +18,11 @@ function tagClass(name: string) {
 }
 const Env = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>;
 
-export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean }) {
+export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, bgType = 'color', bgValue = '' }: {
+  shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean; texts?: ShopTexts; bgType?: string; bgValue?: string;
+}) {
+  // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความเดิมของระบบ)
+  const tx = (k: TextKey) => texts[k] || SHOP_TEXTS.find((t) => t.key === k)!.def;
   const [screen, setScreen] = useState<'apps' | 'search' | 'result'>('apps');
   const [app, setApp] = useState<AppItem | null>(null);
   const [email, setEmail] = useState('');
@@ -90,7 +95,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
   }
 
   return (
-    <div className="otp-wrap">
+    <div className="otp-wrap" style={shopBackground(bgType, bgValue)}>
       {toast && <div className="toast">{toast}</div>}
       <div className="otp-inner">
         <div className="otp-head">
@@ -101,13 +106,13 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
           </div>
           <div>
             <div className="otp-shopname">{shopName}</div>
-            <div className="otp-tag">กดรับ otp เองได้ ตลอด 24 ชั่วโมง</div>
+            <div className="otp-tag">{tx('tagline')}</div>
           </div>
         </div>
 
         {screen === 'apps' && (
           <>
-            <h2 className="otp-h2">เลือกแอปที่ต้องการรับรหัสยืนยัน</h2>
+            <h2 className="otp-h2">{tx('apps_title')}</h2>
             <div className="appgrid">
               {apps.map((a) => (
                 <div key={a.id} className="appcard" style={{ background: a.bg_color, borderColor: a.border_color }} onClick={() => selectApp(a)}>
@@ -127,7 +132,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
               <button className="backbtn" onClick={goBack}>← ย้อนกลับ</button>
               <span className={`aptag ${tagClass(app.name)}`}>{app.name}</span>
             </div>
-            <div className="center-sm"><h3>ค้นหารหัสผ่านทางอีเมล</h3><p>{needPin ? 'กรอกอีเมล และรหัสผ่าน 4 หลักที่ได้รับจากแอดมินค่ะ' : 'ใส่ที่อยู่อีเมลของคุณเพื่อดึงรหัสยืนยันตัวล่าสุดได้ทันที'}</p></div>
+            <div className="center-sm"><h3>{tx('search_title')}</h3><p>{texts.search_sub || (needPin ? 'กรอกอีเมล และรหัสผ่าน 4 หลักที่ได้รับจากแอดมินค่ะ' : 'ใส่ที่อยู่อีเมลของคุณเพื่อดึงรหัสยืนยันตัวล่าสุดได้ทันที')}</p></div>
             <form onSubmit={fetchOTP}>
               <div className="inp-wrap">
                 <span className="ico"><Env /></span>
@@ -153,7 +158,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
                   <button type="button" className="pin-eye" onClick={() => setPinVisible((v) => !v)}>{pinVisible ? '🙈 ซ่อนรหัส' : '👁 แสดงรหัส'}</button>
                 </div>
               )}
-              <button type="submit" className="otp-btn" disabled={status === 'loading'}>ค้นหารหัสยืนยัน (OTP)</button>
+              <button type="submit" className="otp-btn" disabled={status === 'loading'}>{tx('button')}</button>
             </form>
             {status === 'loading' && <div className="loadbox"><span className="spin" style={{ width: 32, height: 32 }} /><p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
             {status === 'error' && <div className="errbox"><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</div>}
