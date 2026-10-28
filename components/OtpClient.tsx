@@ -72,10 +72,17 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
     setStatus('loading'); setErrMsg('');
     const first = await query(app.id, acc);
     if (first === null) { setStatus('error'); return; }
-    setStatus(''); setEmails(first); setDetail(null); setScreen('result');
+    setStatus(''); setScreen('result');
     stop();
-    poll.current = setInterval(async () => { const items = await query(app.id, acc); if (items && items.length) setEmails(items); }, 5000);
+    // เจอรหัสแล้ว → เปิดหน้ารหัสของฉบับล่าสุดเลย (ไม่ต้องให้ลูกค้ากดเลือกจากกล่องจดหมาย) แล้วหยุดค้นหาซ้ำ
+    const open = (items: Hit[]) => { stop(); setEmails(items); setDetail(items[0]); setShowPreview(false); };
+    if (first.length) { open(first); return; }
+    setEmails([]); setDetail(null);
+    poll.current = setInterval(async () => { const items = await query(app.id, acc); if (items && items.length) open(items); }, 5000);
   }
+
+  /** ย้อนกลับจากหน้าผลลัพธ์ → หน้ากรอกอีเมล (อีเมล/รหัส 4 หลักยังอยู่ กดค้นหาใหม่ได้ทันที) */
+  function backToSearch() { stop(); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('search'); }
 
   function copy(code: string) {
     navigator.clipboard?.writeText(code).then(() => { setToast('คัดลอกรหัส OTP สำเร็จแล้วค่ะ!'); setTimeout(() => setToast(''), 2000); }).catch(() => {});
@@ -155,7 +162,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false }: { shopName:
         {screen === 'result' && app && (
           <div className="result">
             <div className="result-top">
-              <button className="backbtn" onClick={detail ? () => setDetail(null) : goBack}>← ย้อนกลับ</button>
+              <button className="backbtn" onClick={backToSearch}>← ย้อนกลับ</button>
               <span className="who">{email}</span>
             </div>
             {!detail ? (
