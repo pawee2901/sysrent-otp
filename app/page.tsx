@@ -6,13 +6,23 @@ import { cleanTexts } from '@/lib/shop-texts';
 
 export const dynamic = 'force-dynamic';
 
-/** ชื่อแท็บ + ไอคอนแท็บเบราว์เซอร์ = ชื่อร้าน + โลโก้ที่ร้านอัปโหลด */
+/**
+ * ชื่อแท็บ + ไอคอนแท็บเบราว์เซอร์ = ชื่อร้าน + โลโก้ที่ร้านอัปโหลด
+ * og/twitter = รูป + ชื่อตอนแชร์ลิงก์ (LINE / Facebook / Discord) — ไม่ใส่ไว้ แอปแชทจะเดารูปเองและจำรูปเก่าค้าง
+ */
 export async function generateMetadata(): Promise<Metadata> {
   const tenant = await getTenant();
   if (!tenant) return {};
+  const title = `${tenant.shop_name} — รับรหัส OTP`;
+  const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle();
+  const description = cleanTexts(data?.texts).tagline || 'กดรับ OTP เองได้ ตลอด 24 ชั่วโมง';
+  const images = tenant.logo_path ? [{ url: tenant.logo_path, alt: tenant.shop_name }] : undefined;
   return {
-    title: `${tenant.shop_name} — รับรหัส OTP`,
+    title,
+    description,
     ...(tenant.logo_path ? { icons: { icon: tenant.logo_path, apple: tenant.logo_path } } : {}),
+    openGraph: { type: 'website', title, description, siteName: tenant.shop_name, ...(images ? { images } : {}) },
+    twitter: { card: 'summary', title, description, ...(images ? { images: images.map((i) => i.url) } : {}) },
   };
 }
 
