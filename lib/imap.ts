@@ -108,7 +108,11 @@ export async function fetchOtps(opts: {
         return;
       }
       if (box.provider === 'maily') {
-        for (const m of await mailyRecent(box.email, mailyTokens, account, since)) consider(box, m, 'maily');
+        const mails = await mailyRecent(box.email, mailyTokens, account, since);
+        const before = hits.length;
+        for (const m of mails) consider(box, m, 'maily');
+        // ไว้ดูใน log ว่า "ไม่พบ" เพราะไม่มีเมลใน 15 นาที หรือมีแต่ไม่ผ่านตัวกรอง (keywords / ผู้รับ)
+        console.log(`[mail] maily ${box.email}: ${mails.length} recent, ${hits.length - before} matched (keywords: ${kws.join(',') || '-'})`);
         return;
       }
       if (!box.pass_enc) return;
