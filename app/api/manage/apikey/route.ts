@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
-import { cloudRunUrlOk } from '@/lib/otp-sources';
+import { cleanToken, cloudRunUrlOk } from '@/lib/otp-sources';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +16,8 @@ const cloudOk = (d: z.infer<typeof base>) => d.type !== 'cloud_run' || cloudRunU
 const CLOUD_MSG = { message: 'Cloud Run ต้องใส่ URL แบบ https://....run.app', path: ['token'] };
 const addSchema = base.refine(cloudOk, CLOUD_MSG);
 const editSchema = base.extend({ id: z.string().regex(/^[0-9a-f-]{36}$/i) }).refine(cloudOk, CLOUD_MSG);
+// Maily: ร้านมักวางมาพร้อมคำว่า "Bearer " → เก็บเฉพาะตัว token
+const norm = <T extends z.infer<typeof base>>(d: T): T => d.type === 'maily' ? { ...d, token: cleanToken(d.token) } : d;
 const tokenErr = (e: z.ZodError) => e.issues.find((i) => i.path[0] === 'token')?.message;
 
 /** เพิ่ม API Key (เก็บ token ของผู้ให้บริการ OTP ภายนอก) */
@@ -25,7 +27,7 @@ export async function POST(req: Request) {
   const parsed = addSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: tokenErr(parsed.error) ?? 'กรอกชื่อและ token ให้ครบ' }, { status: 400 });
   const { data, error } = await admin().from('otp_api_providers')
-    .insert({ tenant_id: t.id, name: parsed.data.name, type: parsed.data.type, token: parsed.data.token })
+    .insert({ tenant_id: t.id, ...norm(parsed.data) })
     .select('id, name, type, token').single();
   if (error) {
     const schemaErr = error.code === '42P01' || /does not exist|schema cache/i.test(error.message);
@@ -40,7 +42,7 @@ export async function PATCH(req: Request) {
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
   const parsed = editSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: tokenErr(parsed.error) ?? 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
-  const { id, ...fields } = parsed.data;
+  const { id, ...fields } = norm(parsed.data);
   const { data, error } = await admin().from('otp_api_providers').update(fields)
     .eq('id', id).eq('tenant_id', t.id).select('id, name, type, token').single();
   if (error) return NextResponse.json({ error: 'บันทึกไม่สำเร็จ' }, { status: 500 });

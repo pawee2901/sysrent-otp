@@ -103,12 +103,16 @@ export async function POST(req: Request) {
       const why = e.message.replace(/\s+/g, ' ').slice(0, 220);
       void notifyShopOtp(tenant.id, { app: app.name, account, found: 0, error: (e.kind === 'graph'
         ? `เชื่อมต่อ Hotmail ไม่ได้ (${e.mailbox}) — ถ้าเป็น invalid_grant: กด "เชื่อมต่อ" ที่การ์ด Hotmail ใหม่ · ถ้าเป็น AADSTS7000215/invalid_client: สร้าง Client Secret ใหม่ใน Azure แล้วกรอกใหม่`
-        : `อ่านกล่อง Gmail ไม่ได้ (${e.mailbox}) — ตรวจ App Password ในหลังบ้าน`) + `
+        : e.kind === 'maily'
+          ? `อ่านกล่อง Maily ไม่ได้ (${e.mailbox}) — ตรวจ Token ในแท็บ "ตั้งค่า API" (วางเฉพาะตัว Token ไม่ต้องมีคำว่า Bearer)`
+          : `อ่านกล่อง Gmail ไม่ได้ (${e.mailbox}) — ตรวจ App Password ในหลังบ้าน`) + `
 สาเหตุจากระบบ: ${why}` }).catch(() => {});
       return NextResponse.json({
         error: e.kind === 'graph'
           ? 'ร้านต้องเชื่อมต่อกล่อง Hotmail ใหม่ (การเชื่อมต่อหมดอายุ) — กรุณาแจ้งแอดมินร้านค่ะ'
-          : 'อ่านกล่องอีเมลของร้านไม่ได้ (รหัสผ่านแอปอาจเปลี่ยน) — กรุณาแจ้งแอดมินร้านค่ะ',
+          : e.kind === 'maily'
+            ? 'ระบบดึงอีเมลของร้านไม่ได้ (API Key ของร้านมีปัญหา) — กรุณาแจ้งแอดมินร้านค่ะ'
+            : 'อ่านกล่องอีเมลของร้านไม่ได้ (รหัสผ่านแอปอาจเปลี่ยน) — กรุณาแจ้งแอดมินร้านค่ะ',
         mailbox_error: true,
       }, { status: 503 });
     }

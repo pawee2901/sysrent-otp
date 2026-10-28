@@ -5,11 +5,11 @@ import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { extractOtp } from '@/lib/otp-extract';
 import { graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
-import { cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
+import { cleanToken, cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
 /** อ่านกล่องอีเมลไม่ได้ (รหัสผ่าน/การเชื่อมต่อ Microsoft หมดอายุ ฯลฯ) */
 export class MailboxError extends Error {
-  constructor(public kind: 'graph' | 'imap', public mailbox: string, detail: string) { super(detail); }
+  constructor(public kind: 'graph' | 'imap' | 'maily', public mailbox: string, detail: string) { super(detail); }
 }
 
 export type OtpHit = {
@@ -46,7 +46,7 @@ export async function fetchOtps(opts: {
       .eq('tenant_id', opts.tenantId).eq('active', true) as unknown as { data: Box[] | null });
   }
   const { data: apis } = await db.from('otp_api_providers').select('type, token').eq('tenant_id', opts.tenantId);
-  const mailyTokens = (apis ?? []).filter((p) => (p.type ?? 'maily') === 'maily' && p.token).map((p) => String(p.token).trim());
+  const mailyTokens = (apis ?? []).filter((p) => (p.type ?? 'maily') === 'maily' && p.token).map((p) => cleanToken(String(p.token))).filter(Boolean);
   const cloudUrls = (apis ?? []).filter((p) => p.type === 'cloud_run' && cloudRunUrlOk(String(p.token))).map((p) => String(p.token).trim());
 
   const all = (boxes ?? []) as Box[];
@@ -68,15 +68,23 @@ export async function fetchOtps(opts: {
   const ms = list.some((b) => b.provider === 'graph') ? await tenantMsApp(opts.tenantId) : null;
   const failed: { email: string; provider: string; msg: string }[] = [];
 
-  const consider = (box: Pick<Box, 'email'>, mail: Mail) => {
+  /**
+   * src: 'box' = กล่อง IMAP/Graph · 'maily' = Maily API · 'cloud' = Cloud Run (กรองตามอีเมล + รหัสแอปมาจากฝั่ง API แล้ว)
+   * เมลจาก API ที่หารหัสไม่เจอยังแสดงเนื้อหาให้ลูกค้าดูเอง (แบบระบบเดิม) — เทมเพลตบางแบบ regex จับรหัสไม่ได้
+   */
+  const consider = (box: Pick<Box, 'email'>, mail: Mail, src: 'box' | 'maily' | 'cloud' = 'box') => {
     if (mail.date.getTime() < since.getTime()) return;
     const isOwn = box.email.toLowerCase() === account;
     if (account && !isOwn && !mail.to.some((t) => t.includes(account))) return;
     const from = mail.from.toLowerCase();
-    if (kws.length && !kws.some((k) => from.includes(k) || mail.subject.toLowerCase().includes(k))) return;
-    const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits });
-    if (!ex.code && !ex.link) return;
     const text = mail.text || plain(mail.html);
+    if (src !== 'cloud' && kws.length) {
+      // Maily: เมลที่ forward เข้ากล่องกลาง ผู้ส่งคือคนที่ forward → ดูชื่อบริการในเนื้อหาด้วย
+      const hay = `${from} ${mail.subject} ${src === 'maily' ? text : ''}`.toLowerCase();
+      if (!kws.some((k) => hay.includes(k))) return;
+    }
+    const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits });
+    if (!ex.code && !ex.link && src === 'box') return;
     hits.push({
       ...ex, from, subject: mail.subject, date: mail.date.toISOString(), mailbox: box.email,
       preview: text.replace(/\s+/g, ' ').trim().slice(0, 500),
@@ -100,7 +108,7 @@ export async function fetchOtps(opts: {
         return;
       }
       if (box.provider === 'maily') {
-        for (const m of await mailyRecent(box.email, mailyTokens, account, since)) consider(box, m);
+        for (const m of await mailyRecent(box.email, mailyTokens, account, since)) consider(box, m, 'maily');
         return;
       }
       if (!box.pass_enc) return;
@@ -120,7 +128,7 @@ export async function fetchOtps(opts: {
   if (useCloud) {
     jobs.push(...cloudUrls.map(async (url) => {
       try {
-        for (const m of await cloudRunRecent(url, account, opts.appCode ?? 'GPT')) consider({ email: account }, m);
+        for (const m of await cloudRunRecent(url, account, opts.appCode ?? 'GPT')) consider({ email: account }, m, 'cloud');
       } catch (e) {
         console.error('[mail] cloud run failed', (e as Error).message);
       }
@@ -131,7 +139,7 @@ export async function fetchOtps(opts: {
   // อ่านกล่องไม่ได้เลยสักกล่อง (ไม่ใช่แค่ "ยังไม่มีรหัส") → แจ้งสาเหตุจริงให้ลูกค้า/ร้านรู้
   if (!hits.length && failed.length && failed.length >= list.length && !useCloud) {
     const f = failed[0];
-    throw new MailboxError(f.provider === 'graph' ? 'graph' : 'imap', f.email, f.msg);
+    throw new MailboxError(f.provider === 'graph' || f.provider === 'maily' ? f.provider : 'imap', f.email, f.msg);
   }
   hits.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   return hits.slice(0, RETURN_MAX);

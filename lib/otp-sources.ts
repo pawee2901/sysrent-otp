@@ -14,16 +14,41 @@ export const isMailyEmail = (email: string) => MAILY_DOMAINS.includes(email.spli
 const MAILY_API = 'https://api.maily.space/mail/public/mails';
 const TIMEOUT_MS = 6_000;
 
-type MailyMail = { id?: string; from?: string; to?: string; subject?: string; html?: string; text?: string; createdAt?: string; timestamp?: string };
+// from/to ของ Maily อาจเป็นข้อความ, {name, address} หรือ array — อย่าเชื่อว่าเป็น string เสมอ
+type MailyMail = { id?: string; from?: unknown; to?: unknown; subject?: string; html?: string; text?: string; createdAt?: unknown; timestamp?: unknown };
 
-async function getJson<T>(url: string, headers: Record<string, string> = {}): Promise<T | null> {
+/** status = HTTP status (0 = ติดต่อไม่ได้/หมดเวลา) — ใช้บอกร้านว่า token ผิดหรือ API ล่ม */
+async function getJson<T>(url: string, headers: Record<string, string> = {}): Promise<{ status: number; data: T | null }> {
   try {
     const r = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS), cache: 'no-store' });
-    if (!r.ok) return null;
-    return (await r.json()) as T;
+    if (!r.ok) return { status: r.status, data: null };
+    return { status: r.status, data: (await r.json().catch(() => null)) as T | null };
   } catch {
-    return null;
+    return { status: 0, data: null };
   }
+}
+
+/** token ที่ร้านวางมาพร้อมคำว่า "Bearer " → ตัดออก (ไม่งั้นส่งไปเป็น "Bearer Bearer ...") */
+export const cleanToken = (t: string) => t.trim().replace(/^bearer\s+/i, '').trim();
+
+function addrText(v: unknown): string {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return v.map(addrText).join(', ');
+  if (typeof v === 'object') {
+    const o = v as { text?: string; name?: string; address?: string; email?: string };
+    return o.text ?? [o.name, o.address ?? o.email].filter(Boolean).join(' ');
+  }
+  return String(v);
+}
+
+/** เวลาของ Maily เป็น UTC — ISO ที่ไม่มี timezone ต้องอ่านเป็น UTC (แบบระบบเดิม) · ตัวเลข = epoch วินาที/มิลลิวินาที */
+function parseMailyDate(v: unknown): Date {
+  if (typeof v === 'number') return new Date(v < 1e12 ? v * 1000 : v);
+  const s = String(v ?? '').trim();
+  if (/^\d{9,}$/.test(s)) return parseMailyDate(Number(s));
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) return new Date(s.replace(' ', 'T') + 'Z');
+  return new Date(s || 0);
 }
 
 /**
@@ -37,27 +62,35 @@ export async function mailyRecent(boxEmail: string, tokens: string[], account: s
 
   let mails: MailyMail[] | null = null;
   let token = '';
+  let status = 0;
   for (const t of tokens) {
     const j = await getJson<{ data?: { mails?: MailyMail[] } }>(`${MAILY_API}?${q}`, { Authorization: `Bearer ${t}` });
-    if (j?.data?.mails) { mails = j.data.mails; token = t; break; }
+    status = j.status;
+    if (Array.isArray(j.data?.data?.mails)) { mails = j.data.data.mails; token = t; break; }
   }
-  if (!mails) return [];
+  // ไม่มี token ไหนอ่านกล่องนี้ได้ → แจ้งเป็น error (เดิมคืนว่างเงียบ ๆ ร้านเลยเห็นแค่ "ยังไม่พบรหัส")
+  if (!mails) {
+    throw new Error(status === 401 || status === 403
+      ? `Maily ปฏิเสธ Token (HTTP ${status}) — Token ผิด/หมดอายุ หรือ Token นี้ไม่มีสิทธิ์อ่านกล่อง ${boxEmail}`
+      : status ? `Maily ตอบกลับ HTTP ${status}` : 'ติดต่อ Maily ไม่ได้ (หมดเวลา)');
+  }
 
   const detailQ = new URLSearchParams({ accountName: name, domainId: domain.replace(/\./g, '') });
-  const recent = mails.filter((m) => new Date(m.createdAt ?? m.timestamp ?? 0).getTime() >= since.getTime());
-  return Promise.all(recent.map(async (m) => {
-    let html = m.html ?? '';
-    let text = m.text ?? '';
+  const dated = mails.map((m) => ({ m, date: parseMailyDate(m.createdAt ?? m.timestamp) }));
+  const recent = dated.filter((x) => x.date.getTime() >= since.getTime());
+  return Promise.all(recent.map(async ({ m, date }) => {
+    let html = typeof m.html === 'string' ? m.html : '';
+    let text = typeof m.text === 'string' ? m.text : '';
     // รายการบางฉบับไม่มีเนื้อหา → ขอรายละเอียดเพิ่ม
     if (!html && !text && m.id) {
       const d = await getJson<{ data?: { html?: string; text?: string } }>(`${MAILY_API}/${encodeURIComponent(m.id)}?${detailQ}`, { Authorization: `Bearer ${token}` });
-      html = d?.data?.html ?? '';
-      text = d?.data?.text ?? '';
+      html = d.data?.data?.html ?? '';
+      text = d.data?.data?.text ?? '';
     }
-    const to: string[] = [...((m.to ?? '').toLowerCase().match(/[^\s<>,;"']+@[^\s<>,;"']+/g) ?? [])];
+    const to: string[] = [...(addrText(m.to).toLowerCase().match(/[^\s<>,;"']+@[^\s<>,;"']+/g) ?? [])];
     // กล่องกลางที่รับเมล forward: ถ้าเนื้อหาเอ่ยถึงอีเมลลูกค้า ถือว่าเป็นของลูกค้าคนนี้ (แบบเดียวกับระบบเดิม)
     if (account && `${m.subject ?? ''} ${text} ${html}`.toLowerCase().includes(account)) to.push(account);
-    return { subject: m.subject ?? '', from: m.from ?? '', date: new Date(m.createdAt ?? m.timestamp ?? 0), text, html, to };
+    return { subject: String(m.subject ?? ''), from: addrText(m.from), date, text, html, to };
   }));
 }
 
@@ -94,7 +127,8 @@ export async function cloudRunRecent(url: string, account: string, appCode: stri
   u.searchParams.set('senderEmail', account);
   u.searchParams.set('appCode', appCode);
   const j = await getJson<{ emails?: { html?: string; subject?: string; sender?: string; date?: string }[] }>(u.toString());
-  return (j?.emails ?? []).map((m) => ({
+  if (!j.data) console.error('[mail] cloud run', u.hostname, j.status ? `HTTP ${j.status}` : 'timeout');
+  return (j.data?.emails ?? []).map((m) => ({
     subject: m.subject ?? '', from: m.sender ?? '', date: parseCloudRunDate(m.date), text: '', html: m.html ?? '', to: [account],
   }));
 }
