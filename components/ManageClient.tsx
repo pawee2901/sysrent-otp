@@ -395,7 +395,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                   {(acc || !agent) && (
                     <select value={acc?.app_id && appIds.has(acc.app_id) ? acc.app_id : ''}
                       onChange={async (e) => { const v = e.target.value || null; const a = acc ?? (await ensureAcc(r.box.email)); if (a) await updateAcc(a, { app_id: v }, 'ย้ายหมวดอีเมลเรียบร้อยแล้ว'); }}
-                      title="หมวดของอีเมลนี้ (ใช้แยกดูอีเมลตามแอป)" className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 outline-none max-w-[140px]">
+                      title="หมวดแอปของอีเมลนี้ — ลูกค้าขอรหัสได้เฉพาะแอปนี้ (ทุกแอป = ไม่จำกัด)" className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 outline-none max-w-[140px]">
                       <option value="">ทุกแอป</option>
                       {apps.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                     </select>
@@ -886,7 +886,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
             <button type="button" onClick={() => setPin(randomPin())} className="text-[10px] font-bold text-purple-700 hover:underline">สุ่มรหัสใหม่</button>
           </div>}
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-gray-700">หมวดแอป</label>
+            <label className="text-xs font-bold text-gray-700">หมวดแอป <span className="text-gray-400 font-medium">— ขอรหัสได้เฉพาะแอปนี้</span></label>
             <select value={appId} onChange={(e) => setAppId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs bg-white focus:ring-2 focus:ring-purple-600 outline-none">
               <option value="">ทุกแอป</option>
               {apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}

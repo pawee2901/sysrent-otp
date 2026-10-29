@@ -83,6 +83,14 @@ export async function POST(req: Request) {
     acc = (data as Account | null) ?? null;
   }
 
+  // อีเมลที่ร้านจัดหมวดแอปไว้ → ขอรหัสได้เฉพาะแอปนั้น ("ทุกแอป" = ไม่จำกัด · แอปของหมวดถูกปิดอยู่ = ไม่จำกัด กันลูกค้าขอไม่ได้เลย)
+  if (acc?.app_id && acc.app_id !== appId) {
+    const { data: own } = await db.from('otp_apps').select('name, active').eq('id', acc.app_id).eq('tenant_id', tenant.id).maybeSingle();
+    if (own?.active) {
+      return NextResponse.json({ error: `อีเมลนี้ใช้ขอรหัสได้เฉพาะแอป ${own.name} — กรุณากดย้อนกลับแล้วเลือกแอป ${own.name} ค่ะ` }, { status: 403 });
+    }
+  }
+
   // กันเรียกถี่
   if ((count ?? 0) >= RATE_PER_MIN) {
     return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
