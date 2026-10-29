@@ -36,7 +36,6 @@ const TABS: { id: Tab; icon: string; short: string; long: string }[] = [
 type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
-const maskToken = (t: string) => (t.length <= 10 ? '•'.repeat(t.length) : `${t.slice(0, 6)}••••••${t.slice(-4)}`);
 
 export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms, discordWebhook = '' }: {
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -733,7 +732,7 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
                 <div className="w-10 h-10 sm:w-11 sm:h-11 bg-purple-100 border border-purple-200 text-purple-700 rounded-xl flex items-center justify-center text-base sm:text-lg flex-shrink-0"><i className="fa-solid fa-key" /></div>
                 <div className="min-w-0 space-y-0.5">
                   <h3 className="text-xs sm:text-sm font-extrabold text-gray-900 truncate" title={it.name}>{it.name}</h3>
-                  <p className="text-[10px] text-gray-500 font-mono truncate" title="ซ่อนไว้เพื่อความปลอดภัย กดแก้ไขเพื่อดูหรือเปลี่ยน">{maskToken(it.token)}</p>
+                  <p className="text-[10px] text-gray-500 font-mono truncate" title="ซ่อนไว้เพื่อความปลอดภัย กดแก้ไขเพื่อเปลี่ยน">{it.token}</p>
                   <span className="inline-flex items-center gap-1 bg-purple-100 text-purple-700 text-[9px] font-bold px-2 py-0.5 rounded-md">{(it.type || 'maily').toUpperCase()}</span>
                 </div>
               </div>
@@ -971,11 +970,12 @@ function AppModal({ app, upload, onClose, onSaved, onErr }: { app: MApp | null; 
 function ApiKeyModal({ item, onClose, onSaved, onErr }: { item: MApi | null; onClose: () => void; onSaved: (it: MApi, isNew: boolean) => void; onErr: (t: string) => void }) {
   const [name, setName] = useState(item?.name ?? '');
   const [type, setType] = useState(item?.type ?? 'maily');
-  const [token, setToken] = useState(item?.token ?? '');
+  // แก้ไข: หน้าเว็บมีแค่คีย์ที่ปิดบังไว้ → ช่องว่าง = ใช้คีย์เดิม
+  const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !token.trim()) { onErr('กรอกชื่อและ token'); return; }
+    if (!name.trim() || (!item && !token.trim())) { onErr('กรอกชื่อและ token'); return; }
     setBusy(true);
     const body = item ? { id: item.id, name, type, token } : { name, type, token };
     const r = await fetch('/api/manage/apikey', { method: item ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -993,7 +993,7 @@ function ApiKeyModal({ item, onClose, onSaved, onErr }: { item: MApi | null; onC
             <option value="cloud_run">Cloud Run API (RDCW) — ใส่ URL</option>
           </select>
         </div>
-        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">{type === 'cloud_run' ? 'URL ของ Cloud Run' : 'API Key / Token'}</label><input value={token} onChange={(e) => setToken(e.target.value)} required placeholder={type === 'cloud_run' ? 'เช่น https://getemails-xxxx-uc.a.run.app/getEmails' : 'sk_v1_... จาก maily.space/dashboard/api'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
+        <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">{type === 'cloud_run' ? 'URL ของ Cloud Run' : 'API Key / Token'}</label><input value={token} onChange={(e) => setToken(e.target.value)} required={!item} placeholder={item ? `เว้นว่าง = ใช้ค่าเดิม (${item.token})` : type === 'cloud_run' ? 'เช่น https://getemails-xxxx-uc.a.run.app/getEmails' : 'sk_v1_... จาก maily.space/dashboard/api'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
           <p className="text-[10px] text-gray-400">{type === 'cloud_run' ? 'ระบบจะถามด้วยอีเมลลูกค้า + รหัสแอป (App Code ในแท็บแอป เช่น NF, DN) — รับเฉพาะ https://...run.app' : 'API Key (sk_v1_...) จากหน้า maily.space/dashboard/api — ใช้อ่านกล่องเมล Maily ของบัญชีนั้น (ใส่ได้หลาย Key ระบบจะลองทีละตัว)'}</p></div>
         <div className="pt-2 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>

@@ -6,6 +6,7 @@ import { KeyGate } from '@/components/KeyGate';
 import { ManageClient, type MApp, type MBox, type MApi, type MAcc } from '@/components/ManageClient';
 import { msApp, redirectUri } from '@/lib/msgraph';
 import { headers } from 'next/headers';
+import { maskToken } from '@/lib/mask';
 import { cleanTexts } from '@/lib/shop-texts';
 
 export const dynamic = 'force-dynamic';
@@ -66,12 +67,13 @@ export default async function ManagePage() {
       boxes={((boxes ?? []) as (MBox & { pass_enc?: string | null })[]).map(({ pass_enc, ...b }) => ({
         ...b, ms_status: msStatus.get(b.id) ?? null, ...(b.provider === 'maily' ? { has_pin: !!pass_enc } : {}),
       }))}
-      apis={(apis ?? []) as MApi[]}
+      // คีย์ API ส่งไปหน้าเว็บแบบปิดบังไว้ (ตัวจริงใช้ฝั่งเซิร์ฟเวอร์เท่านั้น)
+      apis={((apis ?? []) as MApi[]).map((a) => ({ ...a, token: maskToken(a.token) }))}
       accounts={(accRes.data ?? []) as MAcc[]}
       needMigration={needMigration}
       msReady={(!!ownMs.client_id && ownMs.has_secret) || platformMs}
       ms={{ ...ownMs, platform: platformMs, redirect_uri: redirectUri(host) }}
-      discordWebhook={(msRes.data?.notify_discord as string | null) ?? ''}
+      discordWebhook={msRes.data?.notify_discord ? 'set' : ''} // ส่งแค่สถานะ ไม่ส่งลิงก์ Webhook
       agent={planOf(t) === 'agent'}
     />
   );
