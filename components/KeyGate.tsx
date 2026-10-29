@@ -3,10 +3,11 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 /** หน้าเข้าสู่ระบบผู้ดูแล (ลอกจาก admin.php เดิม) ครั้งแรกจะตั้งบัญชีให้อัตโนมัติ */
-export function KeyGate({ firstTime, shopName, logo }: { firstTime: boolean; shopName: string; logo: string | null }) {
+/** demo = เว็บตัวอย่าง: กรอกบัญชีให้เลย (ทุกคนเข้าดูได้ แต่หลังบ้านดูได้อย่างเดียว) */
+export function KeyGate({ firstTime, shopName, logo, demo }: { firstTime: boolean; shopName: string; logo: string | null; demo?: { user: string; pass: string } }) {
   const router = useRouter();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('');
+  const [username, setUsername] = useState(demo?.user ?? 'admin');
+  const [password, setPassword] = useState(demo?.pass ?? '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -54,6 +55,13 @@ export function KeyGate({ firstTime, shopName, logo }: { firstTime: boolean; sho
             <h2 className="text-lg font-bold text-gray-800">เข้าสู่ระบบผู้ดูแลระบบ</h2>
             <p className="text-xs text-gray-400">{firstTime ? 'ตั้งบัญชีผู้ดูแล (ครั้งแรก) โปรดจดจำไว้ให้ดี' : 'กรอกบัญชีผู้ดูแลเพื่อจัดการระบบหลังบ้าน'}</p>
           </div>
+
+          {demo && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-3.5 text-xs leading-relaxed">
+              <p className="font-extrabold"><i className="fa-solid fa-eye mr-1" />หลังบ้านตัวอย่าง (ดูได้อย่างเดียว)</p>
+              <p>ชื่อผู้ดูแล: <b className="font-mono">{demo.user}</b> · รหัสผ่าน: <b className="font-mono">{demo.pass}</b> — กรอกไว้ให้แล้ว กด &quot;เข้าสู่ระบบ&quot; ได้เลย</p>
+            </div>
+          )}
 
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-1.5">

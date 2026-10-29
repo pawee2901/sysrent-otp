@@ -37,7 +37,8 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms, discordWebhook = '' }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms, discordWebhook = '', demo = false }: {
+  demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
   agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
 }) {
@@ -124,6 +125,12 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
+        {demo && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-sm">
+            <i className="fa-solid fa-eye text-amber-500 text-base" />
+            <span>หลังบ้านตัวอย่าง — กดดูได้ทุกเมนู แต่บันทึก/แก้ไขไม่ได้ · เช่าเว็บของคุณเองเพื่อใช้งานจริง</span>
+          </div>
+        )}
         {notice && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-2"><i className="fa-solid fa-circle-check text-emerald-500 text-base" /><span>{notice}</span></div>

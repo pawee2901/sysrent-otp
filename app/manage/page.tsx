@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { tenantSlug, planOf, getTenant } from '@/lib/tenant';
 import { isManager, tenantWithKey } from '@/lib/manage';
 import { KeyGate } from '@/components/KeyGate';
+import { DEMO_ADMIN, isDemoSlug } from '@/lib/demo';
 import { ManageClient, type MApp, type MBox, type MApi, type MAcc } from '@/components/ManageClient';
 import { msApp, redirectUri } from '@/lib/msgraph';
 import { headers } from 'next/headers';
@@ -35,7 +36,7 @@ export default async function ManagePage() {
   }
 
   if (!(await isManager(t))) {
-    return <KeyGate firstTime={!t.manage_key_hash} shopName={t.shop_name} logo={t.logo_path} />;
+    return <KeyGate firstTime={!t.manage_key_hash} shopName={t.shop_name} logo={t.logo_path} demo={isDemoSlug(slug) ? DEMO_ADMIN : undefined} />;
   }
 
   const db = admin();
@@ -61,6 +62,7 @@ export default async function ManagePage() {
 
   return (
     <ManageClient
+      demo={isDemoSlug(slug)}
       tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username, texts: textRes.error ? {} : cleanTexts(textRes.data?.texts) }}
       apps={(apps ?? []) as MApp[]}
       // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง

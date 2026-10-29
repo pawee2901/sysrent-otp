@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { tenantSlug } from '@/lib/tenant';
 import { cookieName, hashKey, signSession, tenantWithKey } from '@/lib/manage';
+import { isDemoSlug } from '@/lib/demo';
 
 export const dynamic = 'force-dynamic';
 const schema = z.object({ username: z.string().trim().min(1).max(40), key: z.string().min(6).max(64) });
@@ -20,6 +21,8 @@ export async function POST(req: Request) {
   const username = parsed.data.username.trim();
 
   let keyHash = t.manage_key_hash;
+  // เว็บตัวอย่าง: ห้ามคนแรกที่เข้ามาตั้งบัญชีเอง (ต้องตั้งด้วย scripts/setup-demo.mjs ก่อน)
+  if (!keyHash && isDemoSlug(slug)) return NextResponse.json({ error: 'เว็บตัวอย่างยังไม่ได้ตั้งบัญชีหลังบ้าน' }, { status: 403 });
   if (!keyHash) {
     // ครั้งแรก: ตั้งชื่อผู้ดูแล + รหัสผ่าน
     const { error } = await admin().from('otp_tenants').update({ manage_key_hash: h, admin_username: username }).eq('id', t.id);
