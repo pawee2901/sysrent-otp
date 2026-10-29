@@ -329,7 +329,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
           {chip('__hotmail', 'Hotmail')}
           {chip('__maily', 'Maily')}
           {rows.some((r) => r.box.ms_status === 'broken') && chip('__broken', 'ต้องเชื่อมใหม่', true)}
-          {agent && apps.map((a) => chip(a.id, a.name))}
+          {apps.map((a) => chip(a.id, a.name))}
           {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
         </div>
 
@@ -391,8 +391,10 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
                     <i className="fa-solid fa-key" /><span>{acc?.access_pin ? `รหัส ${acc.access_pin}` : 'ตั้งรหัส 4 หลัก'}</span>
                   </button>}
-                  {agent && acc && (
-                    <select value={acc.app_id && appIds.has(acc.app_id) ? acc.app_id : ''} onChange={(e) => updateAcc(acc, { app_id: e.target.value || null }, 'ย้ายหมวดอีเมลเรียบร้อยแล้ว')}
+                  {/* หมวดแอป — ทุกแพ็กเกจ (เว็บปกติยังไม่มีแถวตั้งค่า → สร้างให้ตอนเลือก) */}
+                  {(acc || !agent) && (
+                    <select value={acc?.app_id && appIds.has(acc.app_id) ? acc.app_id : ''}
+                      onChange={async (e) => { const v = e.target.value || null; const a = acc ?? (await ensureAcc(r.box.email)); if (a) await updateAcc(a, { app_id: v }, 'ย้ายหมวดอีเมลเรียบร้อยแล้ว'); }}
                       title="หมวดของอีเมลนี้ (ใช้แยกดูอีเมลตามแอป)" className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 outline-none max-w-[140px]">
                       <option value="">ทุกแอป</option>
                       {apps.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
@@ -854,7 +856,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
     if (agent && !/^\d{4}$/.test(pin)) { onErr('รหัสผ่านลูกค้าต้องเป็นตัวเลข 4 หลักค่ะ'); return; }
     setBusy(true);
     const r = await fetch('/api/manage/mailbox', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: pin, app_id: appId || null } : {}) }) });
+      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: pin } : {}), app_id: appId || null }) });
     const j = await r.json().catch(() => ({})); setBusy(false);
     if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
     onAdded(j.box as MBox, (j.account as MAcc | null) ?? null); onClose();
@@ -877,12 +879,12 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" autoComplete="new-password" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
           <p className="text-[10px] text-gray-400">* ไม่ใช่รหัสผ่าน Gmail ปกติ — สร้างจากบัญชี Google (ดูวิธีได้ที่ปุ่ม &quot;วิธีหา App Password&quot;)</p>
         </div>}
-        {agent && <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
+        <div className={agent ? 'grid grid-cols-2 gap-3' : ''}>
+          {agent && <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700">รหัส 4 หลักให้ลูกค้า <span className="text-rose-500">*</span></label>
             <input value={pin} inputMode="numeric" maxLength={4} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="เช่น 1234" className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm font-mono tracking-[0.3em] text-center focus:ring-2 focus:ring-purple-600 outline-none" />
             <button type="button" onClick={() => setPin(randomPin())} className="text-[10px] font-bold text-purple-700 hover:underline">สุ่มรหัสใหม่</button>
-          </div>
+          </div>}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700">หมวดแอป</label>
             <select value={appId} onChange={(e) => setAppId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs bg-white focus:ring-2 focus:ring-purple-600 outline-none">
@@ -890,7 +892,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
               {apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </div>
-        </div>}
+        </div>
         <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ' + รหัส 4 หลัก' : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : ''}</p>
         <div className="pt-2 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>

@@ -74,12 +74,12 @@ export async function POST(req: Request) {
   }
 
   const box = row && toClient(row);
-  // เว็บปกติไม่มีรหัส 4 หลัก → จบแค่เพิ่มกล่อง
-  if (!agent) return NextResponse.json({ ok: true, box, account: null });
+  // เว็บปกติไม่มีรหัส 4 หลัก → ถ้าไม่ได้เลือกหมวดแอป จบแค่เพิ่มกล่อง
+  if (!agent && !d.app_id) return NextResponse.json({ ok: true, box, account: null });
 
   // ดัชนี unique เป็น lower(email) จึง upsert ตรง ๆ ไม่ได้ → หาก่อนแล้วค่อยอัปเดต/เพิ่ม
   const COLS = 'id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active';
-  const fields = { access_pin: d.access_pin!, app_id: d.app_id ?? null };
+  const fields = agent ? { access_pin: d.access_pin!, app_id: d.app_id ?? null } : { app_id: d.app_id ?? null };
   const { data: old } = await db.from('otp_accounts').select('id').eq('tenant_id', t.id).eq('email', d.email).maybeSingle();
   const { data: acc, error: accErr } = old
     ? await db.from('otp_accounts').update(fields).eq('id', old.id).select(COLS).single()
