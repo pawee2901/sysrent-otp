@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CHANGELOG } from '@/lib/changelog';
 
 const SEEN_KEY = 'whatsnew_seen'; // localStorage แยกตามโดเมนร้านอยู่แล้ว (แต่ละร้านคนละ subdomain)
@@ -36,7 +37,8 @@ export function WhatsNew({ agent }: { agent: boolean }) {
         <i className="fa-solid fa-bell" />
         {unseen.length > 0 && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 border-2 border-white" />}
       </button>
-      {open && (
+      {/* วาดที่ body: ปุ่มอยู่ใน header ที่มี backdrop-filter ซึ่งทำให้ fixed ถูกขังอยู่ในกรอบ header */}
+      {open && createPortal(
         <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" style={{ backdropFilter: 'blur(2px)' }}>
           <div className="bg-white w-full max-w-md max-h-[85vh] overflow-y-auto rounded-3xl shadow-xl border border-gray-100 p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
@@ -58,7 +60,8 @@ export function WhatsNew({ agent }: { agent: boolean }) {
             ))}
             <button type="button" onClick={close} className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs py-2.5 rounded-xl shadow-sm">รับทราบ</button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
