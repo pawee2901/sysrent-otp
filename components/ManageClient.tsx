@@ -3,6 +3,7 @@ import { SHOP_TEXTS, TEXT_MAX, type ShopTexts } from '@/lib/shop-texts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
+import { WhatsNew } from '@/components/WhatsNew';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
@@ -113,6 +114,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Online
             </span>
+            <WhatsNew agent={agent} />
             <button type="button" title="ออกจากระบบ" onClick={async () => { await fetch('/api/manage/logout', { method: 'POST' }); router.refresh(); }}
               className="text-xs font-bold text-rose-500 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 w-9 h-9 rounded-xl transition-all flex items-center justify-center">
               <i className="fa-solid fa-right-from-bracket" />
