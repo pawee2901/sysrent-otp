@@ -85,6 +85,18 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
       return;
     }
     setStatus(''); setScreen('result'); setEmails(first); setDetail(first[0]); setShowPreview(false);
+
+    // ค้นซ้ำอัตโนมัติทุก 5 วินาที — พอมีเมล/รหัสใหม่เข้ามา อัปเดตให้เห็นทันที (กันค้างรหัสเดิม)
+    poll.current = setInterval(async () => {
+      const items = await query(app.id, acc);
+      if (!items || items.length === 0) return;
+      setEmails(items);
+      setDetail((cur) => {
+        // ยังไม่ได้เปิดดูฉบับไหน หรือมีฉบับใหม่กว่าที่กำลังดู → เด้งไปฉบับล่าสุด
+        if (!cur) return items[0];
+        return new Date(items[0].date).getTime() > new Date(cur.date).getTime() ? items[0] : cur;
+      });
+    }, 5000);
   }
 
   /** ย้อนกลับจากหน้าผลลัพธ์ → หน้ากรอกอีเมล (อีเมล/รหัส 4 หลักยังอยู่ กดค้นหาใหม่ได้ทันที) */

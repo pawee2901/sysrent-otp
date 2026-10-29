@@ -29,6 +29,11 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
   const near = body.match(/(?:code|otp|รหัส|verification|passcode|pin)[^0-9]{0,40}(\d{4,8})/i);
   if (near) code = near[1];
   if (!code) {
+    // รหัสที่พิมพ์เว้นวรรค/ขีดคั่น เช่น "1 2 3 4 5 6" หรือ "123-456" (เฉพาะที่อยู่ใกล้คำว่า code/otp/รหัส)
+    const spaced = body.match(/(?:code|otp|รหัส|verification|passcode|pin)[^0-9]{0,40}(\d(?:[ \-]?\d){3,7})/i);
+    if (spaced) { const d = spaced[1].replace(/\D/g, ''); if (d.length >= 4 && d.length <= 8) code = d; }
+  }
+  if (!code) {
     // สำรอง: โค้ดตัวเลข 6 หลักเดี่ยว ๆ ที่ไม่ติดกับตัวเลขอื่น
     const m = body.match(/(?<!\d)(\d{6})(?!\d)/);
     if (m) code = m[1];

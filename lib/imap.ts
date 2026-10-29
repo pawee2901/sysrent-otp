@@ -199,6 +199,9 @@ async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject
     try {
       const lock = await client.getMailboxLock('INBOX');
       try {
+        // บังคับให้การเชื่อมต่อที่เปิดค้าง (pool) ซิงก์เมลที่เพิ่งเข้ามาก่อนค้นหา
+        // กันปัญหา "มีเมลใหม่แต่ระบบยังเห็นแต่ฉบับเก่า" แล้วคืนรหัสเดิม
+        await client.noop().catch(() => {});
         const uids = ((await client.search({ since }, { uid: true })) || []) as number[];
         const pick = uids.slice(-SCAN_RECENT);
         if (!pick.length) return;

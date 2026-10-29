@@ -134,13 +134,10 @@ export async function mailyRecent(boxEmail: string, tokens: string[], account: s
 
 /** รหัสแอปที่ Cloud Run (RDCW) ใช้ — ใช้ code ที่ร้านตั้งไว้ก่อน ถ้าไม่มีให้เดาจากชื่อ (แบบ get_app_code เดิม) */
 export function cloudRunAppCode(code: string | null | undefined, name: string): string {
-  if (code?.trim()) return code.trim().toUpperCase();
-  const n = name.toLowerCase();
-  if (n.includes('netflix')) return 'NF';
-  if (n.includes('disney')) return 'DN';
-  if (n.includes('true')) return 'TM';
-  if (n.includes('prime') || n.includes('amazon')) return 'PR';
-  return 'GPT';
+  // ใช้โค้ดที่ร้านตั้งไว้ก่อน (ถ้ามี) ไม่งั้นส่ง "ชื่อเต็มของแอป" ไปเลย กันดึงผิด
+  // (เดิมเดาเป็น NF/DN/TM/PR และแอปใหม่ที่ไม่รู้จักจะ default เป็น GPT ทำให้ดึงผิดแอป)
+  if (code?.trim()) return code.trim();
+  return name.trim();
 }
 
 /** อนุญาตเฉพาะ https://*.run.app (กันร้านใส่ URL ภายในเครือข่ายให้เซิร์ฟเวอร์ไปเรียก — SSRF) */

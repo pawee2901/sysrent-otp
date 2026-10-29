@@ -102,7 +102,9 @@ export async function POST(req: Request) {
 
   let hits: OtpHit[] = [];
   try {
-    hits = await fetchOtps({ tenantId: tenant.id, account, keywords: app.keywords, digits, appCode: cloudRunAppCode(app.code, app.name) });
+    // จับคู่ด้วย keywords + "ชื่อแอป" เสมอ เผื่อร้านเพิ่มแอปใหม่โดยใส่ keyword น้อย/ไม่ครบ
+    const matchKeywords = [app.keywords, app.name].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
+    hits = await fetchOtps({ tenantId: tenant.id, account, keywords: matchKeywords, digits, appCode: cloudRunAppCode(app.code, app.name) });
   } catch (e) {
     console.error('[otp] fetch failed', (e as Error).message);
     if (e instanceof MailboxError) {
