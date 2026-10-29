@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
@@ -16,13 +17,21 @@ export async function generateMetadata(): Promise<Metadata> {
   const title = `${tenant.shop_name} — รับรหัส OTP`;
   const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle();
   const description = cleanTexts(data?.texts).tagline || 'กดรับ OTP เองได้ ตลอด 24 ชั่วโมง';
-  const images = tenant.logo_path ? [{ url: tenant.logo_path, alt: tenant.shop_name }] : undefined;
+  // รูปแชร์ขนาดคงที่ 1200×630 (app/api/og) · ?v = ชื่อไฟล์โลโก้ → เปลี่ยนโลโก้แล้ว URL รูปเปลี่ยน แอปแชทไม่ใช้รูปเก่าค้าง
+  // โลโก้ webp/svg ตัวสร้างรูปอ่านไม่ได้ → ใช้ไฟล์โลโก้ตรง ๆ แทน
+  const h = await headers();
+  const host = h.get('x-forwarded-host') ?? h.get('host') ?? '';
+  const logo = tenant.logo_path;
+  const ogOk = !!logo && /\.(png|jpe?g|gif)$/i.test(logo) && !!host;
+  const image = ogOk
+    ? { url: `https://${host}/api/og?v=${encodeURIComponent(logo.split('/').pop() ?? '')}`, width: 1200, height: 630, alt: tenant.shop_name }
+    : logo ? { url: logo, alt: tenant.shop_name } : null;
   return {
     title,
     description,
-    ...(tenant.logo_path ? { icons: { icon: tenant.logo_path, apple: tenant.logo_path } } : {}),
-    openGraph: { type: 'website', title, description, siteName: tenant.shop_name, ...(images ? { images } : {}) },
-    twitter: { card: 'summary', title, description, ...(images ? { images: images.map((i) => i.url) } : {}) },
+    ...(logo ? { icons: { icon: logo, apple: logo } } : {}),
+    openGraph: { type: 'website', title, description, siteName: tenant.shop_name, ...(image ? { images: [image] } : {}) },
+    twitter: { card: ogOk ? 'summary_large_image' : 'summary', title, description, ...(image ? { images: [image.url] } : {}) },
   };
 }
 
