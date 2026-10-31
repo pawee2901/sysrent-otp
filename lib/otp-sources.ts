@@ -165,6 +165,19 @@ export function appKeywords(name: string, keywords: string): { include: string[]
 export const PASSWORD_CHANGE_RE = /(reset|change|update|forgot|new)\s+(your\s+)?(openai\s+|chatgpt\s+)?password|password\s+(reset|change|update)|เปลี่ยนรหัสผ่าน|รีเซ็ตรหัสผ่าน|ตั้งรหัสผ่านใหม่|ลืมรหัสผ่าน/i;
 export const isChatGptApp = (name: string, keywords: string) => /chatgpt|openai/i.test(`${name} ${keywords}`);
 
+// หัวข้อเมลรีเซ็ต/เปลี่ยนรหัส เช่น "รหัสชั่วคราวสำหรับรีเซ็ต…" — หัวข้อเมลเข้าสู่ระบบไม่มีคำพวกนี้ จับกว้างได้
+const RESET_SUBJECT_RE = /reset|forgot|change\s+(your\s+)?password|รีเซ็ต|รีเซ็ท|รีเซต|เปลี่ยนรหัส|ลืมรหัส|ตั้งรหัสผ่านใหม่/i;
+
+/**
+ * เมลเปลี่ยน/รีเซ็ตรหัสผ่าน (ChatGPT ให้ลูกค้าเห็นแค่รหัสเข้าสู่ระบบ)
+ * หัวข้อ: จับคำว่ารีเซ็ตแบบกว้าง · เนื้อหา: จับวลีเปลี่ยนรหัส แต่ไม่นับประโยคเตือน "If you didn't … reset your password" / "หากคุณไม่ได้ขอ…"
+ */
+export function isPasswordChangeMail(subject: string, text: string): boolean {
+  if (RESET_SUBJECT_RE.test(subject)) return true;
+  const main = text.replace(/(?:\bif\b|หาก|ถ้า)[^.!?。\n]*[.!?。\n]?/gi, ' ');
+  return PASSWORD_CHANGE_RE.test(main);
+}
+
 /** รหัสแอปที่ Cloud Run (RDCW) ใช้ — ใช้ code ที่ร้านตั้งไว้ก่อน ถ้าไม่มีให้เดาจากชื่อ (แบบ get_app_code เดิม) */
 export function cloudRunAppCode(code: string | null | undefined, name: string): string {
   // ใช้โค้ดที่ร้านตั้งไว้ก่อน (ถ้ามี) ไม่งั้นส่ง "ชื่อเต็มของแอป" ไปเลย กันดึงผิด

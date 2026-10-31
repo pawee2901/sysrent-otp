@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
-import { appKeywords, cloudRunAppCode, isChatGptApp, PASSWORD_CHANGE_RE } from '@/lib/otp-sources';
+import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
 
 export const dynamic = 'force-dynamic';
@@ -107,7 +107,7 @@ export async function POST(req: Request) {
     const kw = appKeywords(app.name, [app.keywords, app.name].map((s) => (s ?? '').trim()).filter(Boolean).join(' '));
     hits = await fetchOtps({
       tenantId: tenant.id, account, keywords: kw.include.join(','), exclude: kw.exclude, digits, appCode: cloudRunAppCode(app.code, app.name),
-      skip: isChatGptApp(app.name, app.keywords ?? '') ? PASSWORD_CHANGE_RE : null,
+      skip: isChatGptApp(app.name, app.keywords ?? '') ? isPasswordChangeMail : null,
     });
   } catch (e) {
     console.error('[otp] fetch failed', (e as Error).message);

@@ -34,7 +34,7 @@ type Mail = { subject: string; from: string; date: Date; text: string; html: str
  */
 export async function fetchOtps(opts: {
   tenantId: string; account: string; keywords: string; digits?: number[]; appCode?: string;
-  exclude?: string[]; skip?: RegExp | null; // คำยกเว้นของแอป · รูปแบบเมลที่ต้องข้าม (เช่น เมลเปลี่ยนรหัสผ่านของ ChatGPT)
+  exclude?: string[]; skip?: ((subject: string, text: string) => boolean) | null; // คำยกเว้นของแอป · เมลที่ต้องข้าม (เช่น เมลเปลี่ยนรหัสผ่านของ ChatGPT)
 }): Promise<OtpHit[]> {
   const db = admin();
   let { data: boxes, error } = await db
@@ -86,9 +86,7 @@ export async function fetchOtps(opts: {
     }
     if (opts.exclude?.length || opts.skip) {
       const all = `${from} ${mail.subject} ${text}`.toLowerCase();
-      // skip ไม่นับประโยคเตือน "If you didn't … please reset your password" ที่อยู่ในเมลรหัสเข้าสู่ระบบ (ขึ้นต้น If / หาก / ถ้า)
-      const main = text.replace(/(?:\bif\b|หาก|ถ้า)[^.!?。\n]*[.!?。\n]?/gi, ' ');
-      if (opts.exclude?.some((w) => all.includes(w)) || opts.skip?.test(`${mail.subject} ${main}`)) return;
+      if (opts.exclude?.some((w) => all.includes(w)) || opts.skip?.(mail.subject, text)) return;
     }
     const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits });
     if (!ex.code && !ex.link && src === 'box') return;
