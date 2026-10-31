@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
-import { cloudRunAppCode } from '@/lib/otp-sources';
+import { appKeywords, cloudRunAppCode, isChatGptApp, PASSWORD_CHANGE_RE } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
 
 export const dynamic = 'force-dynamic';
@@ -102,9 +102,13 @@ export async function POST(req: Request) {
 
   let hits: OtpHit[] = [];
   try {
-    // จับคู่ด้วย keywords + "ชื่อแอป" เสมอ เผื่อร้านเพิ่มแอปใหม่โดยใส่ keyword น้อย/ไม่ครบ
-    const matchKeywords = [app.keywords, app.name].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
-    hits = await fetchOtps({ tenantId: tenant.id, account, keywords: matchKeywords, digits, appCode: cloudRunAppCode(app.code, app.name) });
+    // จับคู่ด้วย keywords + "ชื่อแอป" เสมอ (เผื่อร้านใส่ keyword น้อย/ไม่ครบ) + ชื่อเรียกอื่นของแอป (เช่น MangoTV → mgtv / 芒果)
+    // คำขึ้นต้นด้วย "-" = ข้ามเมลที่มีคำนั้น · ChatGPT: ข้ามเมลเปลี่ยน/รีเซ็ตรหัสผ่าน เหลือแค่รหัสเข้าสู่ระบบ
+    const kw = appKeywords(app.name, [app.keywords, app.name].map((s) => (s ?? '').trim()).filter(Boolean).join(' '));
+    hits = await fetchOtps({
+      tenantId: tenant.id, account, keywords: kw.include.join(','), exclude: kw.exclude, digits, appCode: cloudRunAppCode(app.code, app.name),
+      skip: isChatGptApp(app.name, app.keywords ?? '') ? PASSWORD_CHANGE_RE : null,
+    });
   } catch (e) {
     console.error('[otp] fetch failed', (e as Error).message);
     if (e instanceof MailboxError) {

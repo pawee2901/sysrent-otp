@@ -34,6 +34,7 @@ type Mail = { subject: string; from: string; date: Date; text: string; html: str
  */
 export async function fetchOtps(opts: {
   tenantId: string; account: string; keywords: string; digits?: number[]; appCode?: string;
+  exclude?: string[]; skip?: RegExp | null; // คำยกเว้นของแอป · รูปแบบเมลที่ต้องข้าม (เช่น เมลเปลี่ยนรหัสผ่านของ ChatGPT)
 }): Promise<OtpHit[]> {
   const db = admin();
   let { data: boxes, error } = await db
@@ -82,6 +83,10 @@ export async function fetchOtps(opts: {
       // Maily: เมลที่ forward เข้ากล่องกลาง ผู้ส่งคือคนที่ forward → ดูชื่อบริการในเนื้อหาด้วย
       const hay = `${from} ${mail.subject} ${src === 'maily' ? text : ''}`.toLowerCase();
       if (!kws.some((k) => hay.includes(k))) return;
+    }
+    if (opts.exclude?.length || opts.skip) {
+      const all = `${from} ${mail.subject} ${text}`.toLowerCase();
+      if (opts.exclude?.some((w) => all.includes(w)) || opts.skip?.test(`${mail.subject} ${text}`)) return;
     }
     const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits });
     if (!ex.code && !ex.link && src === 'box') return;

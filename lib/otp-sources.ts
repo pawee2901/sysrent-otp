@@ -132,6 +132,39 @@ export async function mailyRecent(boxEmail: string, tokens: string[], account: s
   }));
 }
 
+/**
+ * ชื่อเรียกอื่นของบริการ (โดเมนผู้ส่ง / ชื่อภาษาอื่น) — ร้านใส่ keywords แค่ชื่อแอปก็จับเมลได้
+ * เช่น MangoTV ส่งจาก @mgtv.com หัวข้อภาษาจีน "芒果TV" ไม่มีคำว่า mangotv เลย
+ */
+const APP_ALIASES: [RegExp, string[]][] = [
+  [/mango|芒果|mgtv/i, ['mgtv', '芒果', 'mango']],
+  [/chatgpt|openai/i, ['openai', 'chatgpt']],
+  [/netflix/i, ['netflix']],
+  [/disney/i, ['disney']],
+  [/prime|amazon/i, ['amazon', 'primevideo']],
+  [/viu/i, ['viu']],
+  [/iqiyi|爱奇艺/i, ['iqiyi', '爱奇艺']],
+  [/wetv|tencent|腾讯/i, ['wetv', 'tencent', '腾讯']],
+];
+
+/**
+ * keywords ของแอป → คำที่ต้องมี (รวมชื่อเรียกอื่น) + คำยกเว้น (ขึ้นต้นด้วย "-" เช่น -password = ข้ามเมลที่มีคำนี้)
+ * ไม่มีคำที่ต้องมีเลย = ไม่กรอง (แบบเดิม)
+ */
+export function appKeywords(name: string, keywords: string): { include: string[]; exclude: string[] } {
+  const words = (keywords ?? '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const include = words.filter((w) => !w.startsWith('-'));
+  const exclude = words.filter((w) => w.startsWith('-') && w.length > 1).map((w) => w.slice(1));
+  if (include.length) {
+    for (const [re, alias] of APP_ALIASES) if (re.test(name) || include.some((w) => re.test(w))) include.push(...alias);
+  }
+  return { include: [...new Set(include)], exclude };
+}
+
+/** เมลเปลี่ยน/รีเซ็ตรหัสผ่าน — ChatGPT ให้ลูกค้าเห็นเฉพาะรหัสเข้าสู่ระบบ (กันคนเอารหัสไปเปลี่ยนรหัสผ่านบัญชี) */
+export const PASSWORD_CHANGE_RE = /(reset|change|update|forgot|new)\s+(your\s+)?(openai\s+|chatgpt\s+)?password|password\s+(reset|change|update)|เปลี่ยนรหัสผ่าน|รีเซ็ตรหัสผ่าน|ตั้งรหัสผ่านใหม่|ลืมรหัสผ่าน/i;
+export const isChatGptApp = (name: string, keywords: string) => /chatgpt|openai/i.test(`${name} ${keywords}`);
+
 /** รหัสแอปที่ Cloud Run (RDCW) ใช้ — ใช้ code ที่ร้านตั้งไว้ก่อน ถ้าไม่มีให้เดาจากชื่อ (แบบ get_app_code เดิม) */
 export function cloudRunAppCode(code: string | null | undefined, name: string): string {
   // ใช้โค้ดที่ร้านตั้งไว้ก่อน (ถ้ามี) ไม่งั้นส่ง "ชื่อเต็มของแอป" ไปเลย กันดึงผิด
