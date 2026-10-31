@@ -86,7 +86,9 @@ export async function fetchOtps(opts: {
     }
     if (opts.exclude?.length || opts.skip) {
       const all = `${from} ${mail.subject} ${text}`.toLowerCase();
-      if (opts.exclude?.some((w) => all.includes(w)) || opts.skip?.test(`${mail.subject} ${text}`)) return;
+      // skip ไม่นับประโยคเตือน "If you didn't … please reset your password" ที่อยู่ในเมลรหัสเข้าสู่ระบบ (ขึ้นต้น If / หาก / ถ้า)
+      const main = text.replace(/(?:\bif\b|หาก|ถ้า)[^.!?。\n]*[.!?。\n]?/gi, ' ');
+      if (opts.exclude?.some((w) => all.includes(w)) || opts.skip?.test(`${mail.subject} ${main}`)) return;
     }
     const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits });
     if (!ex.code && !ex.link && src === 'box') return;
