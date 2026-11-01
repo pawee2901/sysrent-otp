@@ -3,6 +3,7 @@ import { SHOP_TEXTS, TEXT_MAX, type ShopTexts } from '@/lib/shop-texts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
+import { GmailGuide, HotmailGuide, MsAppGuide } from '@/components/MailGuides';
 import { WhatsNew } from '@/components/WhatsNew';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
@@ -145,13 +146,13 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
           </div>
         )}
         {tab === 'imap' && <MailboxTab agent={agent} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
-          openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} openGuide={() => setGuide(true)} router={router} />}
+          openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
         {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
-      {emailModal && <EmailModal agent={agent} kind={emailModal} apps={list} onClose={() => setEmailModal(null)} onErr={toast}
+      {emailModal && <EmailModal agent={agent} kind={emailModal} apps={list} onClose={() => setEmailModal(null)} onErr={toast} onGuide={() => setGuide(true)}
         onAdded={(b, a) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]); toast(a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
       {appModal && <AppModal app={appModal === 'new' ? null : appModal} upload={upload} onClose={() => setAppModal(null)}
         onSaved={(a, isNew) => { setList((l) => isNew ? [...l, a] : l.map((x) => x.id === a.id ? a : x)); toast('บันทึกแอปเรียบร้อยแล้ว'); }} onErr={toast} />}
@@ -174,13 +175,14 @@ async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAc
 type Row = { box: MBox; acc: MAcc | null };
 
 /* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
-function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msReady, hasMaily, openAdd, openPin, openGuide, router }: {
+function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msReady, hasMaily, openAdd, openPin, router }: {
   agent: boolean; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
-  apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void; openGuide: () => void;
+  apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void;
   router: ReturnType<typeof useRouter>;
 }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
+  const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail'>('');   // คู่มือที่เปิดอยู่ในกล่องวิธีใช้งาน
   const appIds = useMemo(() => new Set(apps.map((a) => a.id)), [apps]);
   const rows = useMemo<Row[]>(() => {
     const byEmail = new Map(accs.map((a) => [a.email.toLowerCase(), a]));
@@ -316,19 +318,42 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
           </button>
         </div>
 
-        <div className="bg-blue-50/80 border border-blue-200/70 rounded-2xl p-4 text-xs text-blue-900">
+        {/* กล่องวิธีใช้งาน: สรุปสั้น + คู่มือมีภาพ (Gmail = App Password · Hotmail = เชื่อมต่อ Microsoft) */}
+        <div className="bg-blue-50/80 border border-blue-200/70 rounded-2xl p-4 text-xs text-blue-900 space-y-3">
           <div className="flex items-start gap-2.5">
-            <div className="w-5 h-5 rounded-full bg-blue-500 text-white flex items-center justify-center text-[10px] flex-shrink-0 mt-0.5"><i className="fa-solid fa-info" /></div>
+            <div className="w-6 h-6 rounded-full bg-blue-500 text-white flex items-center justify-center text-[11px] flex-shrink-0"><i className="fa-solid fa-book-open" /></div>
             <div className="space-y-1.5 leading-relaxed">
+              <p className="text-sm font-extrabold text-blue-950">วิธีใช้งาน</p>
               {agent ? <>
-                <p><b>วิธีใช้:</b> เพิ่มอีเมล → ตั้งรหัส 4 หลัก → ส่งอีเมล + รหัสให้ลูกค้า → ลูกค้ากรอกในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
+                <p>เพิ่มอีเมล → ตั้งรหัส 4 หลัก → ส่งอีเมล + รหัสให้ลูกค้า → ลูกค้ากรอกในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
                 <p className="text-[11px] text-blue-800/80"><i className="fa-solid fa-key mr-1" />อีเมลที่ยังไม่ตั้งรหัส (ปุ่มสีแดง) ลูกค้าจะขอรหัสไม่ได้ · กดที่ปุ่มเพื่อตั้งหรือเปลี่ยนรหัส</p>
               </> : (
-                <p><b>วิธีใช้:</b> เพิ่มอีเมลของร้าน → ลูกค้ากรอกอีเมลในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
+                <p>เพิ่มอีเมลของร้าน → ลูกค้ากรอกอีเมลในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
               )}
-              <button type="button" onClick={openGuide} className="inline-flex items-center gap-1.5 bg-white hover:bg-blue-100/70 text-purple-700 border border-purple-200 text-[11px] font-extrabold px-3 py-1.5 rounded-xl transition-all"><i className="fa-brands fa-google text-red-500" /><span>วิธีหา App Password (Gmail)</span></button>
+              <p className="text-[11px] text-blue-800/80">เลือกดูวิธีเชื่อมอีเมลแบบมีภาพ ทีละขั้น:</p>
             </div>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" onClick={() => setHowTo(howTo === 'gmail' ? '' : 'gmail')} aria-expanded={howTo === 'gmail'}
+              className={`flex items-center gap-3 text-left rounded-xl border px-3 py-2.5 transition-all ${howTo === 'gmail' ? 'bg-white border-red-300 ring-2 ring-red-100' : 'bg-white/70 border-blue-200 hover:bg-white'}`}>
+              <span className="w-9 h-9 rounded-xl bg-red-50 text-red-500 flex items-center justify-center text-base flex-shrink-0"><i className="fa-brands fa-google" /></span>
+              <span className="flex-1 min-w-0"><b className="block text-gray-900 text-[13px]">Gmail — วิธีดึง App Password</b><span className="text-[11px] text-gray-500">รหัสผ่านแอป 16 ตัว สำหรับอ่านเมลรหัส · 4 ขั้นตอน</span></span>
+              <i className={`fa-solid fa-chevron-down text-gray-400 transition-transform ${howTo === 'gmail' ? 'rotate-180' : ''}`} />
+            </button>
+            <button type="button" onClick={() => setHowTo(howTo === 'hotmail' ? '' : 'hotmail')} aria-expanded={howTo === 'hotmail'}
+              className={`flex items-center gap-3 text-left rounded-xl border px-3 py-2.5 transition-all ${howTo === 'hotmail' ? 'bg-white border-sky-300 ring-2 ring-sky-100' : 'bg-white/70 border-blue-200 hover:bg-white'}`}>
+              <span className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-base flex-shrink-0"><i className="fa-brands fa-microsoft" /></span>
+              <span className="flex-1 min-w-0"><b className="block text-gray-900 text-[13px]">Hotmail — วิธีเปิดเชื่อมต่อ</b><span className="text-[11px] text-gray-500">ล็อกอิน Microsoft แล้วกดยอมรับ · 4 ขั้นตอน</span></span>
+              <i className={`fa-solid fa-chevron-down text-gray-400 transition-transform ${howTo === 'hotmail' ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
+          {howTo === 'gmail' && <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 text-gray-700"><GmailGuide /></div>}
+          {howTo === 'hotmail' && (
+            <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 text-gray-700 space-y-3">
+              <HotmailGuide />
+              {!msReady && <p className="text-[11px] text-rose-600 font-bold"><i className="fa-solid fa-lock mr-1" />ร้านนี้ยังเชื่อม Hotmail ไม่ได้ — ตั้งค่า Microsoft App ที่แท็บ ตั้งค่า API ก่อน (ที่การ์ด Microsoft App มีคู่มือแบบมีภาพ)</p>}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -672,18 +697,8 @@ function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string)
         <button type="button" onClick={() => { navigator.clipboard?.writeText(ms?.redirect_uri ?? ''); toast('คัดลอก Redirect URI แล้ว'); }} className="ml-2 text-[10px] font-bold text-purple-700 hover:underline">คัดลอก</button>
       </div>
 
-      <button type="button" onClick={() => setGuide((g) => !g)} className="text-[11px] font-extrabold text-sky-700 hover:underline"><i className="fa-solid fa-book-open mr-1" />{guide ? 'ซ่อนวิธีสร้าง Microsoft App' : 'วิธีสร้าง Microsoft App (ประมาณ 10 นาที)'}</button>
-      {guide && (
-        <ol className="text-xs text-gray-600 leading-relaxed pl-5 space-y-1.5" style={{ listStyle: 'decimal' }}>
-          <li>เข้า <strong>entra.microsoft.com</strong> → <strong>App registrations</strong> → <strong>New registration</strong></li>
-          <li>Supported account types เลือก <strong>Personal Microsoft accounts only</strong></li>
-          <li>Redirect URI เลือก <strong>Web</strong> แล้ววางลิงก์ในกล่องด้านบน → Register</li>
-          <li>หน้า Overview คัดลอก <strong>Application (client) ID</strong> มาวางช่องซ้าย</li>
-          <li><strong>Certificates &amp; secrets</strong> → <strong>New client secret</strong> → คัดลอกช่อง <strong>Value</strong> มาวางช่องขวา (ดูได้ครั้งเดียว)</li>
-          <li><strong>API permissions</strong> → Add a permission → Microsoft Graph → Delegated: <strong>Mail.Read</strong>, <strong>offline_access</strong></li>
-          <li>กดบันทึกด้านล่าง แล้วไปแท็บบัญชีอีเมล → กด <strong>เชื่อมต่อ</strong> ที่การ์ด Hotmail</li>
-        </ol>
-      )}
+      <button type="button" onClick={() => setGuide((g) => !g)} className="text-[11px] font-extrabold text-sky-700 hover:underline"><i className="fa-solid fa-book-open mr-1" />{guide ? 'ซ่อนวิธีสร้าง Microsoft App' : 'วิธีสร้าง Microsoft App แบบมีภาพ (ประมาณ 10 นาที)'}</button>
+      {guide && <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3"><MsAppGuide /></div>}
 
       <div className="flex flex-col sm:flex-row gap-2">
         <button type="button" disabled={busy} onClick={save} className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5"><i className="fa-solid fa-floppy-disk" /><span>{busy ? 'กำลังบันทึก…' : 'บันทึก Microsoft App'}</span></button>
@@ -849,7 +864,7 @@ function Modal({ title, icon, onClose, children }: { title: string; icon: string
   );
 }
 
-function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boolean; kind: 'gmail' | 'maily'; apps: MApp[]; onClose: () => void; onAdded: (b: MBox, a: MAcc | null) => void; onErr: (t: string) => void }) {
+function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { agent: boolean; kind: 'gmail' | 'maily'; apps: MApp[]; onClose: () => void; onAdded: (b: MBox, a: MAcc | null) => void; onErr: (t: string) => void; onGuide: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState(randomPin);
@@ -885,7 +900,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr }: { agent: boo
         {kind === 'gmail' && <div className="space-y-1.5">
           <label className="text-xs font-bold text-gray-700">App Password (รหัสผ่านแอป 16 หลัก)</label>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" autoComplete="new-password" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
-          <p className="text-[10px] text-gray-400">* ไม่ใช่รหัสผ่าน Gmail ปกติ — สร้างจากบัญชี Google (ดูวิธีได้ที่ปุ่ม &quot;วิธีหา App Password&quot;)</p>
+          <p className="text-[10px] text-gray-400">* ไม่ใช่รหัสผ่าน Gmail ปกติ — สร้างจากบัญชี Google · <button type="button" onClick={onGuide} className="font-bold text-purple-700 hover:underline"><i className="fa-solid fa-book-open mr-0.5" />ดูวิธีหา App Password (มีภาพ)</button></p>
         </div>}
         <div className={agent ? 'grid grid-cols-2 gap-3' : ''}>
           {agent && <div className="space-y-1.5">
@@ -1013,15 +1028,16 @@ function ApiKeyModal({ item, onClose, onSaved, onErr }: { item: MApi | null; onC
 
 function GuideModal({ onClose }: { onClose: () => void }) {
   return (
-    <Modal title="วิธีหา App Password (Gmail)" icon="fa-brands fa-google" onClose={onClose}>
-      <ol className="text-xs text-gray-600 leading-relaxed list-decimal pl-5 space-y-1.5" style={{ listStyle: 'decimal' }}>
-        <li>เปิดบัญชี Google → <strong>ความปลอดภัย</strong> แล้วเปิด <strong>การยืนยันแบบ 2 ขั้นตอน</strong></li>
-        <li>ค้นหา <strong>App passwords</strong> ในบัญชี Google</li>
-        <li>ตั้งชื่อแอป เช่น SysRent OTP แล้วกดสร้าง</li>
-        <li>คัดลอกรหัส 16 ตัว มาวางในช่อง App Password</li>
-      </ol>
-      <div className="pt-2 flex justify-end"><button onClick={onClose} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-sm">เข้าใจแล้ว</button></div>
-    </Modal>
+    <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4" style={{ backdropFilter: 'blur(2px)' }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl shadow-xl border border-gray-100 p-4 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between border-b border-gray-100 pb-3 sticky -top-4 sm:-top-6 bg-white z-10 pt-1">
+          <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2"><i className="fa-brands fa-google text-red-500" /><span>วิธีหา App Password (Gmail)</span></h3>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 w-8 h-8 rounded-full flex items-center justify-center" aria-label="ปิด"><i className="fa-solid fa-xmark" /></button>
+        </div>
+        <GmailGuide />
+        <div className="pt-1 flex justify-end"><button onClick={onClose} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-sm">เข้าใจแล้ว</button></div>
+      </div>
+    </div>
   );
 }
 
