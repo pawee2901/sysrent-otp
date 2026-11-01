@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
 import { GmailGuide, HotmailGuide, MsAppGuide } from '@/components/MailGuides';
+import { BooksTab } from '@/components/BooksTab';
 import { WhatsNew } from '@/components/WhatsNew';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
@@ -13,7 +14,7 @@ export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
 
 const HEX = /^#[0-9a-f]{6}$/i;
-type Tab = 'imap' | 'apps' | 'api';
+type Tab = 'imap' | 'apps' | 'api' | 'books';
 const isGraph = (b: MBox) => b.provider === 'graph';
 const isHotmail = (b: MBox) => isGraph(b) || /office365|outlook|hotmail|live/i.test(b.host);
 const isMaily = (b: MBox) => b.provider === 'maily';
@@ -33,6 +34,8 @@ const TABS: { id: Tab; icon: string; short: string; long: string }[] = [
   { id: 'apps', icon: 'fa-solid fa-mobile-screen-button', short: 'แอปพลิเคชัน', long: 'ตั้งค่าแอปพลิเคชัน (OTP Apps)' },
   { id: 'api', icon: 'fa-solid fa-key', short: 'ตั้งค่า API', long: 'ตั้งค่า API (OTP Providers)' },
 ];
+/** แท็บของเว็บตัวแทนเท่านั้น */
+const AGENT_TABS: typeof TABS = [{ id: 'books', icon: 'fa-solid fa-book', short: 'บัญชีร้าน', long: 'บัญชีร้าน (รายรับรายจ่าย)' }];
 
 type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
@@ -45,6 +48,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('imap');
+  const tabs = agent ? [...TABS, ...AGENT_TABS] : TABS;
   const [list, setList] = useState<MApp[]>(apps);
   const [mboxes, setMboxes] = useState<MBox[]>(boxes);
   const [apiList, setApiList] = useState<MApi[]>(apis);
@@ -109,7 +113,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </div>
           </div>
 
-          <nav className="hidden md:flex flex-1 justify-center gap-1.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, false))}</nav>
+          <nav className="hidden md:flex flex-1 justify-center gap-1.5" aria-label="เมนูหลังบ้าน">{tabs.map((t) => tabBtn(t, false))}</nav>
 
           <div className="flex items-center gap-2 flex-shrink-0">
             <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
@@ -122,7 +126,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </button>
           </div>
         </div>
-        <nav className="md:hidden grid grid-cols-3 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
+        <nav className={`md:hidden grid ${agent ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 px-3 pb-2.5`} aria-label="เมนูหลังบ้าน">{tabs.map((t) => tabBtn(t, true))}</nav>
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
@@ -147,6 +151,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         )}
         {tab === 'imap' && <MailboxTab agent={agent} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
+        {tab === 'books' && agent && <BooksTab toast={toast} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
         {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
