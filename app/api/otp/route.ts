@@ -136,7 +136,7 @@ export async function POST(req: Request) {
 
   // บันทึก + แจ้ง Discord ร้าน ทำเบื้องหลัง ไม่ให้ลูกค้ารอ
   void db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip }).then(() => {}, () => {});
-  void notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length }).catch(() => {});
+  void notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length, latest: hits[0]?.date }).catch(() => {});
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {
