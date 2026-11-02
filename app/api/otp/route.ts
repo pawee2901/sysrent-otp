@@ -6,6 +6,7 @@ import { getTenant, isExpired, planOf } from '@/lib/tenant';
 import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
 import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
+import { deviceLabel } from '@/lib/device';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -14,7 +15,22 @@ const schema = z.object({
   appId: z.string().uuid(),
   account: z.string().trim().email().max(120),
   pin: z.string().trim().max(8).optional(),
+  poll: z.boolean().optional(),   // หน้ารหัสค้นซ้ำอัตโนมัติ (ไม่นับเป็นการค้นหาของลูกค้า)
+  device: z.object({ model: z.string().max(80).optional(), platform: z.string().max(40).optional(), platformVersion: z.string().max(40).optional() }).optional(),
 });
+
+/** ค้นซ้ำอัตโนมัติ: ไม่นับในโควตา/สถิติ แต่ห้ามถี่กว่า 1 ครั้ง / 4 วินาที ต่อร้าน-อีเมล-IP */
+const lastPoll = new Map<string, number>();
+const POLL_MIN_MS = 4_000;
+
+/** จำนวนครั้งที่ค้นหาอีเมลนี้ (วันนี้ตามเวลาไทย / ทั้งหมด) — นับจาก otp_requests ไม่รวมการค้นซ้ำอัตโนมัติ */
+async function searchStats(db: ReturnType<typeof admin>, tenantId: string, account: string) {
+  const bkk = 7 * 3_600_000;
+  const dayStart = new Date(Math.floor((Date.now() + bkk) / 86_400_000) * 86_400_000 - bkk).toISOString();
+  const q = () => db.from('otp_requests').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('account', account);
+  const [today, total] = await Promise.all([q().gte('created_at', dayStart), q()]);
+  return { today: today.count ?? 0, total: total.count ?? 0 };
+}
 
 const RATE_PER_MIN = 6;        // ขอรหัสได้ไม่เกิน 6 ครั้ง/นาที ต่อร้าน-ต่ออีเมล
 const PIN_MAX_FAILS = 5;       // กรอกรหัส 4 หลักผิดได้กี่ครั้ง
@@ -91,10 +107,18 @@ export async function POST(req: Request) {
     }
   }
 
-  // กันเรียกถี่
-  if ((count ?? 0) >= RATE_PER_MIN) {
+  // กันเรียกถี่ (ค้นซ้ำอัตโนมัติมีเพดานของตัวเอง ไม่กินโควตา 6 ครั้ง/นาที ของลูกค้า)
+  const poll = parsed.data.poll === true;
+  if (poll) {
+    const k = `${tenant.id}|${account}|${ip ?? ''}`;
+    if (Date.now() - (lastPoll.get(k) ?? 0) < POLL_MIN_MS) return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
+    lastPoll.set(k, Date.now());
+    if (lastPoll.size > 5000) lastPoll.clear();
+  } else if ((count ?? 0) >= RATE_PER_MIN) {
     return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
   }
+  const device = deviceLabel(req.headers.get('user-agent') ?? '', parsed.data.device);
+  const stats = () => searchStats(db, tenant.id, account);
 
   // Netflix: ปุ่ม "4" = หารหัส 4 หลักก่อน · ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
   const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
@@ -120,7 +144,7 @@ export async function POST(req: Request) {
         : e.kind === 'maily'
           ? `อ่านกล่อง Maily ไม่ได้ (${e.mailbox}) — ตรวจ Token ในแท็บ "ตั้งค่า API" (วางเฉพาะตัว Token ไม่ต้องมีคำว่า Bearer)`
           : `อ่านกล่อง Gmail ไม่ได้ (${e.mailbox}) — ตรวจ App Password ในหลังบ้าน`) + `
-สาเหตุจากระบบ: ${why}` }).catch(() => {});
+สาเหตุจากระบบ: ${why}`, device, stats }).catch(() => {});
       return NextResponse.json({
         error: e.kind === 'graph'
           ? 'ร้านต้องเชื่อมต่อกล่อง Hotmail ใหม่ (การเชื่อมต่อหมดอายุ) — กรุณาแจ้งแอดมินร้านค่ะ'
@@ -135,8 +159,11 @@ export async function POST(req: Request) {
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
 
   // บันทึก + แจ้ง Discord ร้าน ทำเบื้องหลัง ไม่ให้ลูกค้ารอ
-  void db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip }).then(() => {}, () => {});
-  void notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length, latest: hits[0]?.date }).catch(() => {});
+  void (async () => {
+    // บันทึกก่อน แล้วค่อยนับ (จำนวนครั้งในแจ้งเตือนจะรวมครั้งนี้ด้วย) · ค้นซ้ำอัตโนมัติไม่บันทึก
+    if (!poll) await db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip }).then(() => {}, () => {});
+    await notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length, latest: hits[0]?.date, device, stats });
+  })().catch(() => {});
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {

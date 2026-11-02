@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-11-02-2',
+    date: '2 พ.ย. 2569',
+    title: 'แจ้งเตือน Discord ละเอียดขึ้น',
+    items: [
+      'บอกจำนวนครั้งที่ค้นหาอีเมลนี้ (วันนี้ / ทั้งหมด) — การค้นซ้ำอัตโนมัติของหน้ารหัสไม่นับ',
+      'บอกอุปกรณ์ที่ลูกค้าใช้ เช่น Samsung SM-S918B · Android 14 (Chrome) หรือ iPhone · iOS 18.1 (LINE) — iPhone ไม่บอกรุ่นเครื่อง (ข้อจำกัดของ Apple)',
+    ],
+  },
+  {
     id: '2026-11-02-1',
     date: '2 พ.ย. 2569',
     title: 'แจ้งเตือน Discord กลับมาปกติ',

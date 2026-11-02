@@ -18,6 +18,20 @@ function tagClass(name: string) {
 }
 const Env = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>;
 
+/** รุ่นเครื่อง (Android ผ่าน Client Hints) ให้ร้านเห็นในแจ้งเตือน — iPhone/Safari ไม่มีข้อมูลนี้ */
+type UAData = { getHighEntropyValues?: (h: string[]) => Promise<{ model?: string; platform?: string; platformVersion?: string }> };
+let hintsCache: Promise<{ model?: string; platform?: string; platformVersion?: string } | undefined> | null = null;
+function deviceHints() {
+  hintsCache ??= (async () => {
+    try {
+      const ua = (navigator as Navigator & { userAgentData?: UAData }).userAgentData;
+      const v = await ua?.getHighEntropyValues?.(['model', 'platform', 'platformVersion']);
+      return v ? { model: v.model, platform: v.platform, platformVersion: v.platformVersion } : undefined;
+    } catch { return undefined; }
+  })();
+  return hintsCache;
+}
+
 export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, bgType = 'color', bgValue = '' }: {
   shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean; texts?: ShopTexts; bgType?: string; bgValue?: string;
 }) {
@@ -55,8 +69,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
     if (digits && i < 3) pinRefs.current[i + 1]?.focus();
   }
 
-  async function query(appId: string, acc: string): Promise<Hit[] | null> {
-    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, pin: needPin ? pinStr : undefined }) });
+  async function query(appId: string, acc: string, poll = false): Promise<Hit[] | null> {
+    const device = await deviceHints();
+    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, pin: needPin ? pinStr : undefined, poll, device }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
@@ -88,7 +103,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
 
     // ค้นซ้ำอัตโนมัติทุก 5 วินาที — พอมีเมล/รหัสใหม่เข้ามา อัปเดตให้เห็นทันที (กันค้างรหัสเดิม)
     poll.current = setInterval(async () => {
-      const items = await query(app.id, acc);
+      const items = await query(app.id, acc, true);
       if (!items || items.length === 0) return;
       setEmails(items);
       setDetail((cur) => {
