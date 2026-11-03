@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { SHOP_TEXTS, shopBackground, type ShopTexts, type TextKey } from '@/lib/shop-texts';
+import { SHOP_TEXTS, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
 type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
@@ -123,6 +123,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
 
   return (
     <div className="otp-wrap" style={shopBackground(bgType, bgValue)}>
+      {shopBgLayer(bgType, bgValue) && <div className="shop-bg" style={shopBgLayer(bgType, bgValue)} aria-hidden="true" />}
       {toast && <div className="toast">{toast}</div>}
       <div className="otp-inner">
         <div className="otp-head">

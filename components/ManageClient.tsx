@@ -1,5 +1,5 @@
 'use client';
-import { SHOP_TEXTS, TEXT_MAX, type ShopTexts } from '@/lib/shop-texts';
+import { SHOP_TEXTS, TEXT_MAX, bgImages, joinBgImages, type ShopTexts } from '@/lib/shop-texts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
@@ -70,7 +70,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function upload(kind: 'logo' | 'bg' | 'app', file: File, appId?: string): Promise<string | null> {
+  async function upload(kind: 'logo' | 'bg' | 'bg_wide' | 'app', file: File, appId?: string): Promise<string | null> {
     const fd = new FormData(); fd.append('file', file); fd.append('kind', kind); if (appId) fd.append('appId', appId);
     const r = await fetch('/api/manage/upload', { method: 'POST', body: fd });
     const j = await r.json().catch(() => ({}));
@@ -711,7 +711,7 @@ function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string)
 
 function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }: {
   tenant: MTenant; apiList: MApi[]; setApiList: React.Dispatch<React.SetStateAction<MApi[]>>;
-  toast: (t: string) => void; upload: (k: 'logo' | 'bg' | 'app', f: File, id?: string) => Promise<string | null>; openApi: (i: MApi | 'new') => void; router: ReturnType<typeof useRouter>;
+  toast: (t: string) => void; upload: (k: 'logo' | 'bg' | 'bg_wide' | 'app', f: File, id?: string) => Promise<string | null>; openApi: (i: MApi | 'new') => void; router: ReturnType<typeof useRouter>;
 }) {
   const [shopName, setShopName] = useState(tenant.shop_name);
   const [color, setColor] = useState(HEX.test(tenant.theme_color) ? tenant.theme_color : '#7E22CE');
@@ -725,6 +725,7 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
   const [busy, setBusy] = useState(false);
   const logoRef = useRef<HTMLInputElement>(null);
   const bgRef = useRef<HTMLInputElement>(null);
+  const bgWideRef = useRef<HTMLInputElement>(null);
 
   async function saveAll(e: React.FormEvent) {
     e.preventDefault(); setBusy(true);
@@ -799,10 +800,33 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
         {bgType === 'color' ? (
           <div className="flex items-center gap-2"><input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="w-11 h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /><input value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono outline-none" /></div>
         ) : (
-          <div className="flex items-center gap-4 bg-gray-50/60 p-4 rounded-2xl border border-gray-100">
-            {bgImage /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={bgImage} alt="" className="w-16 h-16 rounded-xl object-cover border border-gray-200" /> : <div className="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center text-gray-400 text-xs">รูป</div>}
-            <button type="button" onClick={() => bgRef.current?.click()} className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 font-bold text-xs px-3 py-1.5 rounded-xl border border-gray-200 cursor-pointer"><i className="fa-solid fa-cloud-arrow-up" /><span>อัปโหลดรูปพื้นหลัง</span></button>
-            <input ref={bgRef} type="file" accept="image/*" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const u = await upload('bg', f); if (u) { setBgImage(u); toast('เปลี่ยนพื้นหลังแล้ว'); } e.target.value = ''; }} />
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {([
+                { kind: 'bg' as const, label: 'รูปแนวตั้ง (มือถือ)', size: '1080 × 1920 px', box: 'w-12 h-20', url: bgImages(bgImage).tall, ref: bgRef },
+                { kind: 'bg_wide' as const, label: 'รูปแนวนอน (คอม / หมุนจอ)', size: '1920 × 1080 px', box: 'w-20 h-12', url: bgImages(bgImage).wide, ref: bgWideRef },
+              ]).map((b) => (
+                <div key={b.kind} className="flex items-center gap-3 bg-gray-50/60 p-3 rounded-2xl border border-gray-100">
+                  {b.url /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={b.url} alt="" className={`${b.box} rounded-lg object-cover border border-gray-200 flex-shrink-0`} /> : <div className={`${b.box} rounded-lg bg-gray-100 flex items-center justify-center text-gray-400 text-[10px] flex-shrink-0`}>รูป</div>}
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-xs font-bold text-gray-800">{b.label}</p>
+                    <p className="text-[10px] text-gray-400">แนะนำ {b.size}{b.kind === 'bg_wide' ? ' · ไม่ใส่ = ใช้รูปแนวตั้ง' : ''}</p>
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" onClick={() => b.ref.current?.click()} className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 font-bold text-[11px] px-2.5 py-1 rounded-lg border border-gray-200"><i className="fa-solid fa-cloud-arrow-up" /><span>{b.url ? 'เปลี่ยน' : 'อัปโหลด'}</span></button>
+                      {b.kind === 'bg_wide' && b.url && <button type="button" onClick={() => setBgImage(joinBgImages(bgImages(bgImage).tall, ''))} className="text-[11px] font-bold text-rose-500 hover:underline">เอาออก</button>}
+                    </div>
+                  </div>
+                  <input ref={b.ref} type="file" accept="image/*" hidden onChange={async (e) => {
+                    const f = e.target.files?.[0]; if (!f) return; e.target.value = '';
+                    const u = await upload(b.kind, f); if (!u) return;
+                    const cur = bgImages(bgImage);
+                    setBgImage(b.kind === 'bg' ? joinBgImages(u, cur.wide) : joinBgImages(cur.tall || u, u));
+                    toast(`เปลี่ยน${b.label}แล้ว`);
+                  }} />
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-gray-400 leading-relaxed"><i className="fa-solid fa-circle-info mr-1" />รูปจะขยายเต็มจอและตัดส่วนเกินอัตโนมัติ · ตรงกลางจอมีกล่องเมนูบังอยู่ ส่วนสำคัญของรูปควรอยู่ขอบบน/ล่าง · ไฟล์ JPG/PNG/WEBP ไม่เกิน 3 MB · กด &quot;บันทึกการตั้งค่าทั้งหมด&quot; หลังเอารูปแนวนอนออก</p>
           </div>
         )}
       </div>
@@ -926,7 +950,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
   );
 }
 
-function AppModal({ app, upload, onClose, onSaved, onErr }: { app: MApp | null; upload: (k: 'logo' | 'bg' | 'app', f: File, id?: string) => Promise<string | null>; onClose: () => void; onSaved: (a: MApp, isNew: boolean) => void; onErr: (t: string) => void }) {
+function AppModal({ app, upload, onClose, onSaved, onErr }: { app: MApp | null; upload: (k: 'logo' | 'bg' | 'bg_wide' | 'app', f: File, id?: string) => Promise<string | null>; onClose: () => void; onSaved: (a: MApp, isNew: boolean) => void; onErr: (t: string) => void }) {
   const [name, setName] = useState(app?.name ?? '');
   const [code, setCode] = useState(app?.code ?? '');
   const [keywords, setKeywords] = useState(app?.keywords ?? '');

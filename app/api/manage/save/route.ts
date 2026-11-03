@@ -11,7 +11,7 @@ const schema = z.object({
   shop_name: z.string().trim().min(1).max(60),
   theme_color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   bg_type: z.enum(['color', 'image']),
-  bg_value: z.string().trim().max(400),
+  bg_value: z.string().trim().max(900), // รูป: "แนวตั้ง แนวนอน" (ดู bgImages)
   new_username: z.string().trim().max(40).optional(),
   new_password: z.string().trim().max(64).optional(),
   texts: z.record(z.string().max(400)).optional(),  // ข้อความหน้าร้าน (ดู lib/shop-texts.ts)

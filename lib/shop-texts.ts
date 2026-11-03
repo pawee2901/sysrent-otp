@@ -27,11 +27,28 @@ export function cleanTexts(raw: unknown): ShopTexts {
   return out;
 }
 
-/** สไตล์พื้นหลังหน้าร้าน — รูปต้องเป็น https (กันใส่ค่าแปลก ๆ ลง CSS) */
+const BG_URL = /^https:\/\/[^\s"'()\\]+$/;
+
+/**
+ * รูปพื้นหลังเก็บใน bg_value เป็น "รูปแนวตั้ง [เว้นวรรค] รูปแนวนอน" (รูปแนวนอนไม่ใส่ก็ได้)
+ * tall = มือถือ (แนะนำ 1080×1920) · wide = คอม/แท็บเล็ต/มือถือหมุนจอ (แนะนำ 1920×1080)
+ */
+export function bgImages(value: string): { tall: string; wide: string } {
+  const [tall = '', wide = ''] = (value ?? '').trim().split(/\s+/);
+  return { tall: BG_URL.test(tall) ? tall : '', wide: BG_URL.test(wide) ? wide : '' };
+}
+export const joinBgImages = (tall: string, wide: string) => [tall, wide].filter(Boolean).join(' ');
+
+/** ชั้นรูปพื้นหลังเต็มจอ (ใช้กับ .shop-bg) — จอแนวนอนใช้รูปแนวนอนถ้ามี ไม่งั้นใช้รูปเดียวกัน */
+export function shopBgLayer(type: string, value: string): CSSProperties | undefined {
+  if (type !== 'image') return undefined;
+  const { tall, wide } = bgImages(value);
+  if (!tall && !wide) return undefined;
+  return { '--bg-tall': `url("${tall || wide}")`, '--bg-wide': `url("${wide || tall}")` } as CSSProperties;
+}
+
+/** สีพื้นหลังหน้าร้าน (รูปใช้ shopBgLayer) */
 export function shopBackground(type: string, value: string): CSSProperties | undefined {
-  if (type === 'image' && /^https:\/\/[^\s"'()\\]+$/.test(value)) {
-    return { background: `#fff url("${value}") center / cover no-repeat fixed` };
-  }
   if (type === 'color' && /^#[0-9a-fA-F]{6}$/.test(value) && value.toLowerCase() !== '#ffffff') return { background: value };
   return undefined;
 }
