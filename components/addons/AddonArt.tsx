@@ -254,10 +254,12 @@ export function LoaderArt({ code, imageUrl, size = 96, label }: { code?: string;
 /* ====================================================================== */
 
 type Sprite = 'snow' | 'petal' | 'plum' | 'heart' | 'skylantern' | 'krathong' | 'coin' | 'drop' | 'flower' | 'bat' | 'confetti' | 'star' | 'pumpkin' | 'redlantern'
-  | 'bubble' | 'leaf' | 'firefly' | 'cloud';
+  | 'bubble' | 'leaf' | 'firefly' | 'cloud' | 'fish' | 'balloon' | 'bokeh';
+/** ฉากที่วาดหลังเอฟเฟกต์ (ภูเขา ป่า ตึก ทะเล ฯลฯ) — ทำให้ธีมทั่วไปมีมิติ ไม่ใช่แค่สีพื้น */
+type Scene = 'galaxy' | 'ocean' | 'aurora' | 'autumn' | 'forest' | 'pastel' | 'gold' | 'city';
 type Motion = 'fall' | 'rise' | 'drift' | 'twinkle' | 'water' | 'hang' | 'bob';
 type Layer = { sprite: Sprite; count: number; motion: Motion; size: [number, number]; speed: [number, number]; sway?: number; colors?: string[] };
-export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean };
+export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean; scene?: Scene };
 
 export const BUILTIN_THEMES: Record<string, ThemeDef> = {
   loykrathong: {
@@ -323,64 +325,66 @@ export const BUILTIN_THEMES: Record<string, ThemeDef> = {
     bg: 'linear-gradient(180deg,#fff5f8 0%,#ffe1eb 60%,#fcc8dd 100%)',
     layers: [{ sprite: 'petal', count: 50, motion: 'fall', size: [6, 11], speed: [0.4, 1], sway: 1.4 }],
   },
-  /* ---------- ธีมทั่วไป (ใช้ได้ทั้งปี ไม่ผูกเทศกาล) ---------- */
+  /* ---------- ธีมทั่วไป (ใช้ได้ทั้งปี ไม่ผูกเทศกาล) — มีฉากวาด (scene) + เอฟเฟกต์ขยับ ---------- */
   galaxy: {
-    name: 'อวกาศ กาแล็กซี', emoji: '🌌', dark: true,
-    bg: 'radial-gradient(ellipse at 30% 20%,#4c2a85 0%,transparent 55%),radial-gradient(ellipse at 75% 70%,#1f4f8f 0%,transparent 50%),linear-gradient(180deg,#05040f 0%,#120a2a 100%)',
+    name: 'อวกาศ กาแล็กซี', emoji: '🌌', dark: true, scene: 'galaxy',
+    bg: 'linear-gradient(180deg,#05040f 0%,#0f0a26 55%,#1a0f3a 100%)',
     layers: [
-      { sprite: 'star', count: 80, motion: 'twinkle', size: [0.8, 2.4], speed: [0, 0], colors: ['#ffffff', '#d0bfff', '#a5d8ff'] },
-      { sprite: 'firefly', count: 14, motion: 'rise', size: [3, 6], speed: [0.1, 0.3], sway: 0.5, colors: ['#b197fc', '#74c0fc', '#f783ac'] },
+      { sprite: 'star', count: 90, motion: 'twinkle', size: [0.7, 2.2], speed: [0, 0], colors: ['#ffffff', '#d0bfff', '#a5d8ff', '#ffe8cc'] },
+      { sprite: 'firefly', count: 12, motion: 'rise', size: [2, 4], speed: [0.08, 0.25], sway: 0.5, colors: ['#b197fc', '#74c0fc', '#f783ac'] },
     ],
   },
   ocean: {
-    name: 'ใต้ทะเล ฟองน้ำ', emoji: '🫧', dark: true,
-    bg: 'linear-gradient(180deg,#0b7fa8 0%,#075a86 50%,#06345a 100%)',
+    name: 'ใต้ทะเล', emoji: '🐠', dark: true, scene: 'ocean',
+    bg: 'linear-gradient(180deg,#22b8cf 0%,#0c8599 30%,#0b5f83 65%,#073b5c 100%)',
     layers: [
-      { sprite: 'bubble', count: 40, motion: 'rise', size: [3, 12], speed: [0.4, 1.2], sway: 0.8 },
-      { sprite: 'firefly', count: 10, motion: 'rise', size: [2, 4], speed: [0.1, 0.3], sway: 0.4, colors: ['#99e9f2'] },
+      { sprite: 'fish', count: 9, motion: 'drift', size: [10, 18], speed: [0.4, 1], sway: 0.6, colors: ['#ff922b', '#ffd43b', '#f06595', '#74c0fc', '#69db7c'] },
+      { sprite: 'bubble', count: 34, motion: 'rise', size: [2.5, 9], speed: [0.4, 1.1], sway: 0.8 },
     ],
   },
   aurora: {
-    name: 'แสงเหนือ', emoji: '🌠', dark: true,
-    bg: 'radial-gradient(ellipse at 20% 30%,rgba(56,217,169,.55) 0%,transparent 50%),radial-gradient(ellipse at 70% 25%,rgba(151,117,250,.5) 0%,transparent 50%),linear-gradient(180deg,#041a2a 0%,#0a2f3f 60%,#0b1d2e 100%)',
+    name: 'แสงเหนือ', emoji: '🌠', dark: true, scene: 'aurora',
+    bg: 'linear-gradient(180deg,#020b16 0%,#06202f 55%,#0b3243 100%)',
     layers: [
-      { sprite: 'star', count: 55, motion: 'twinkle', size: [0.8, 2.2], speed: [0, 0] },
-      { sprite: 'snow', count: 30, motion: 'fall', size: [1, 3], speed: [0.2, 0.6], sway: 0.6 },
+      { sprite: 'star', count: 70, motion: 'twinkle', size: [0.7, 2], speed: [0, 0] },
+      { sprite: 'snow', count: 26, motion: 'fall', size: [1, 2.6], speed: [0.2, 0.5], sway: 0.6 },
     ],
   },
   autumn: {
-    name: 'ใบไม้ร่วง', emoji: '🍁', dark: false,
-    bg: 'linear-gradient(180deg,#fff4e0 0%,#ffd8a8 60%,#ffb470 100%)',
-    layers: [{ sprite: 'leaf', count: 32, motion: 'fall', size: [8, 14], speed: [0.5, 1.1], sway: 1.6, colors: ['#e8590c', '#f08c00', '#c92a2a', '#fab005', '#a6461a'] }],
+    name: 'ใบไม้ร่วง', emoji: '🍁', dark: false, scene: 'autumn',
+    bg: 'linear-gradient(180deg,#ffe8cc 0%,#ffc078 45%,#ff922b 100%)',
+    layers: [{ sprite: 'leaf', count: 30, motion: 'fall', size: [8, 14], speed: [0.5, 1.1], sway: 1.6, colors: ['#e8590c', '#f08c00', '#c92a2a', '#fab005', '#a6461a'] }],
   },
   firefly: {
-    name: 'หิ่งห้อยยามค่ำ', emoji: '✨', dark: true,
-    bg: 'linear-gradient(180deg,#07130f 0%,#0d2a1f 60%,#14402c 100%)',
+    name: 'ป่าหิ่งห้อย', emoji: '✨', dark: true, scene: 'forest',
+    bg: 'linear-gradient(180deg,#0b1f2a 0%,#0f2f2a 50%,#143d2b 100%)',
     layers: [
-      { sprite: 'star', count: 30, motion: 'twinkle', size: [0.8, 2], speed: [0, 0] },
-      { sprite: 'firefly', count: 36, motion: 'drift', size: [3, 6], speed: [0.2, 0.6], sway: 1, colors: ['#d8f5a2', '#ffe066', '#c0eb75'] },
+      { sprite: 'star', count: 40, motion: 'twinkle', size: [0.7, 1.8], speed: [0, 0] },
+      { sprite: 'firefly', count: 40, motion: 'drift', size: [2.5, 5], speed: [0.15, 0.5], sway: 1.2, colors: ['#d8f5a2', '#ffe066', '#c0eb75'] },
     ],
   },
   pastel: {
-    name: 'ท้องฟ้าพาสเทล', emoji: '☁️', dark: false,
-    bg: 'linear-gradient(180deg,#e7f5ff 0%,#f3e8ff 55%,#ffe3ec 100%)',
+    name: 'ท้องฟ้าพาสเทล', emoji: '🎈', dark: false, scene: 'pastel',
+    bg: 'linear-gradient(180deg,#d0ebff 0%,#e5dbff 50%,#ffdeeb 100%)',
     layers: [
-      { sprite: 'cloud', count: 7, motion: 'drift', size: [26, 44], speed: [0.15, 0.4] },
-      { sprite: 'star', count: 24, motion: 'twinkle', size: [1.4, 2.8], speed: [0, 0], colors: ['#ffffff', '#ffd6e7', '#d0ebff'] },
+      { sprite: 'cloud', count: 6, motion: 'drift', size: [28, 46], speed: [0.12, 0.35] },
+      { sprite: 'balloon', count: 9, motion: 'rise', size: [12, 18], speed: [0.35, 0.7], sway: 0.8, colors: ['#ff8fab', '#ffd43b', '#74c0fc', '#b197fc', '#63e6be'] },
+      { sprite: 'star', count: 18, motion: 'twinkle', size: [1.4, 2.6], speed: [0, 0], colors: ['#ffffff', '#fff0f6'] },
     ],
   },
   gold: {
-    name: 'ทองหรูหรา', emoji: '👑', dark: true,
-    bg: 'radial-gradient(ellipse at 50% 0%,#3d2f12 0%,transparent 60%),linear-gradient(180deg,#0e0b06 0%,#1c160b 60%,#2a1f0c 100%)',
+    name: 'ทองหรูหรา', emoji: '👑', dark: true, scene: 'gold',
+    bg: 'radial-gradient(ellipse at 50% 0%,#4a3510 0%,transparent 65%),linear-gradient(180deg,#0e0b06 0%,#1c160b 60%,#2a1f0c 100%)',
     layers: [
-      { sprite: 'star', count: 40, motion: 'twinkle', size: [1, 3], speed: [0, 0], colors: ['#ffe8a3', '#ffd43b', '#fff3bf'] },
-      { sprite: 'confetti', count: 26, motion: 'fall', size: [4, 7], speed: [0.4, 0.9], sway: 1, colors: ['#ffd43b', '#f8c537', '#e0b13c', '#fff3bf'] },
+      { sprite: 'bokeh', count: 14, motion: 'drift', size: [14, 34], speed: [0.08, 0.25], sway: 0.6, colors: ['#ffd43b', '#ffe8a3', '#f8c537'] },
+      { sprite: 'star', count: 40, motion: 'twinkle', size: [1, 2.8], speed: [0, 0], colors: ['#ffe8a3', '#ffd43b', '#fff3bf'] },
+      { sprite: 'confetti', count: 22, motion: 'fall', size: [3, 6], speed: [0.35, 0.8], sway: 1, colors: ['#ffd43b', '#f8c537', '#e0b13c', '#fff3bf'] },
     ],
   },
   rain: {
-    name: 'ฝนพรำ', emoji: '🌧️', dark: true,
-    bg: 'linear-gradient(180deg,#2b3a4a 0%,#3d5166 60%,#4f6880 100%)',
-    layers: [{ sprite: 'drop', count: 80, motion: 'fall', size: [2.5, 5], speed: [3, 5.5], sway: 0.1 }],
+    name: 'ฝนพรำ เมืองยามค่ำ', emoji: '🌧️', dark: true, scene: 'city',
+    bg: 'linear-gradient(180deg,#1b2735 0%,#2b3a4a 55%,#3d5166 100%)',
+    layers: [{ sprite: 'drop', count: 90, motion: 'fall', size: [2.2, 4.5], speed: [3.5, 6], sway: 0.1 }],
   },
 };
 
@@ -408,6 +412,34 @@ function drawSprite(g: CanvasRenderingContext2D, sp: Sprite, p: P, t: number) {
   g.save();
   g.translate(p.x, p.y);
   switch (sp) {
+    case 'fish': {
+      // ปลาหันตามทิศที่ว่าย · หางกระดิก
+      g.scale(p.vx < 0 ? -1 : 1, 1);
+      g.fillStyle = p.c; g.beginPath(); g.ellipse(0, 0, s, s * 0.55, 0, 0, Math.PI * 2); g.fill();
+      const wag = Math.sin(t * 0.012 + p.ph) * s * 0.18;
+      g.beginPath(); g.moveTo(-s * 0.85, 0); g.lineTo(-s * 1.55, -s * 0.5 + wag); g.lineTo(-s * 1.55, s * 0.5 + wag); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.ellipse(s * 0.1, -s * 0.18, s * 0.45, s * 0.16, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(s * 0.5, -s * 0.1, s * 0.16, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#1b1b1b'; g.beginPath(); g.arc(s * 0.54, -s * 0.1, s * 0.08, 0, Math.PI * 2); g.fill();
+      break;
+    }
+    case 'balloon': {
+      g.rotate(Math.sin(t * 0.0018 + p.ph) * 0.12);
+      g.strokeStyle = 'rgba(80,80,110,.35)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, s * 1.2); g.quadraticCurveTo(s * 0.4, s * 2.2, 0, s * 3.2); g.stroke();
+      const gr = g.createRadialGradient(-s * 0.35, -s * 0.45, s * 0.1, 0, 0, s * 1.2);
+      gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.25, p.c); gr.addColorStop(1, p.c);
+      g.fillStyle = gr; g.beginPath(); g.ellipse(0, 0, s, s * 1.2, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = p.c; g.beginPath(); g.moveTo(-s * 0.18, s * 1.18); g.lineTo(s * 0.18, s * 1.18); g.lineTo(0, s * 1.38); g.fill();
+      break;
+    }
+    case 'bokeh': {
+      g.globalAlpha = 0.12 + 0.18 * Math.abs(Math.sin(t * 0.0009 + p.ph));
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, s);
+      gr.addColorStop(0, p.c); gr.addColorStop(0.7, p.c); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, s, 0, Math.PI * 2); g.fill();
+      break;
+    }
     case 'bubble': {
       g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = Math.max(1, s * 0.12);
       g.fillStyle = 'rgba(255,255,255,.08)';
@@ -563,6 +595,234 @@ function drawSprite(g: CanvasRenderingContext2D, sp: Sprite, p: P, t: number) {
   g.restore();
 }
 
+/* ---------- ฉากของธีมทั่วไป (วาดทุกเฟรมก่อนเอฟเฟกต์) ---------- */
+type SceneState = {
+  shoot: { x: number; y: number; vx: number; vy: number; life: number }[]; nextShoot: number;
+  flash: number; nextFlash: number;
+  ripples: { x: number; y: number; r: number; life: number }[];
+};
+export const newSceneState = (): SceneState => ({ shoot: [], nextShoot: 0, flash: 0, nextFlash: 0, ripples: [] });
+
+/** สุ่มแบบคงที่ตามเลข (ตึก/ต้นไม้อยู่ที่เดิมทุกเฟรม) */
+const sr = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+/** แนวเนิน/ภูเขา: amp = ความสูงคลื่น · jag = ภูเขายอดแหลม */
+function ridge(g: CanvasRenderingContext2D, w: number, h: number, base: number, amp: number, freq: number, seed: number, color: string | CanvasGradient, jag = false) {
+  g.fillStyle = color; g.beginPath(); g.moveTo(0, h);
+  for (let x = 0; x <= w + 8; x += 8) {
+    const a = Math.sin(x * freq + seed) + 0.45 * Math.sin(x * freq * 2.3 + seed * 1.7) + 0.2 * Math.sin(x * freq * 5.1 + seed * 2.9);
+    g.lineTo(x, base - (jag ? Math.abs(a) * amp * 1.3 : a * amp));
+  }
+  g.lineTo(w, h); g.closePath(); g.fill();
+}
+function ridgeY(x: number, base: number, amp: number, freq: number, seed: number) {
+  const a = Math.sin(x * freq + seed) + 0.45 * Math.sin(x * freq * 2.3 + seed * 1.7) + 0.2 * Math.sin(x * freq * 5.1 + seed * 2.9);
+  return base - a * amp;
+}
+function pine(g: CanvasRenderingContext2D, x: number, y: number, s: number, color: string) {
+  g.fillStyle = color;
+  for (let k = 0; k < 3; k++) {
+    const ty = y - s * (0.55 + k * 0.6), hw = s * (0.55 - k * 0.13);
+    g.beginPath(); g.moveTo(x, ty - s * 0.75); g.lineTo(x + hw, ty + s * 0.35); g.lineTo(x - hw, ty + s * 0.35); g.closePath(); g.fill();
+  }
+  g.fillRect(x - s * 0.06, y - s * 0.4, s * 0.12, s * 0.4);
+}
+function glow(g: CanvasRenderingContext2D, x: number, y: number, r: number, inner: string, outer = 'rgba(255,255,255,0)') {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, inner); gr.addColorStop(1, outer);
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+
+function drawScene(g: CanvasRenderingContext2D, scene: Scene, w: number, h: number, t: number, dt: number, sc: SceneState, still: boolean) {
+  const m = Math.min(w, h);
+  g.save();
+  switch (scene) {
+    case 'galaxy': {
+      // เนบิวลาเคลื่อนช้า ๆ
+      const neb: [number, number, number, string][] = [[0.28, 0.25, 0.55, 'rgba(151,117,250,.32)'], [0.75, 0.45, 0.5, 'rgba(56,189,248,.22)'], [0.45, 0.7, 0.45, 'rgba(240,101,149,.2)']];
+      neb.forEach(([x, y, r, c], i) => glow(g, w * (x + 0.04 * Math.sin(t * 0.00012 + i * 2)), h * (y + 0.03 * Math.cos(t * 0.0001 + i)), m * r, c));
+      // ดาวเคราะห์มีวงแหวน
+      const px = w * 0.83, py = h * 0.8, pr = m * 0.13;
+      glow(g, px, py, pr * 2, 'rgba(255,169,77,.25)');
+      // วงแหวน: ครึ่งหลังวาดก่อนดาว ครึ่งหน้าวาดทับ (ดูเป็นวงรอบดาวจริง)
+      g.strokeStyle = 'rgba(255,224,170,.7)'; g.lineWidth = Math.max(2, pr * 0.08);
+      g.beginPath(); g.ellipse(px, py, pr * 1.8, pr * 0.45, -0.35, Math.PI, Math.PI * 2); g.stroke();
+      const pg = g.createLinearGradient(px - pr, py - pr, px + pr, py + pr);
+      pg.addColorStop(0, '#ffc078'); pg.addColorStop(0.5, '#e8590c'); pg.addColorStop(1, '#5f3dc4');
+      g.fillStyle = pg; g.beginPath(); g.arc(px, py, pr, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(px, py, pr * 1.8, pr * 0.45, -0.35, 0, Math.PI); g.stroke();
+      // ดาวตก
+      if (!still && t > sc.nextShoot) {
+        sc.shoot.push({ x: Math.random() * w * 0.7, y: Math.random() * h * 0.35, vx: 7 + Math.random() * 5, vy: 3 + Math.random() * 2, life: 1 });
+        sc.nextShoot = t + 1500 + Math.random() * 3000;
+      }
+      for (let i = sc.shoot.length - 1; i >= 0; i--) {
+        const s = sc.shoot[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= 0.02 * dt;
+        if (s.life <= 0) { sc.shoot.splice(i, 1); continue; }
+        const tg = g.createLinearGradient(s.x, s.y, s.x - s.vx * 12, s.y - s.vy * 12);
+        tg.addColorStop(0, `rgba(255,255,255,${s.life})`); tg.addColorStop(1, 'rgba(255,255,255,0)');
+        g.strokeStyle = tg; g.lineWidth = 2; g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x - s.vx * 12, s.y - s.vy * 12); g.stroke();
+      }
+      break;
+    }
+    case 'ocean': {
+      // ลำแสงส่องลงใต้น้ำ
+      for (let i = 0; i < 6; i++) {
+        const x = w * (0.08 + i * 0.17) + Math.sin(t * 0.0004 + i) * 30;
+        const a = 0.05 + 0.07 * Math.abs(Math.sin(t * 0.0006 + i * 1.3));
+        const gr = g.createLinearGradient(0, 0, 0, h * 0.8);
+        gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr; g.beginPath(); g.moveTo(x - 20, 0); g.lineTo(x + 30, 0); g.lineTo(x + 140, h * 0.8); g.lineTo(x - 30, h * 0.8); g.closePath(); g.fill();
+      }
+      // พื้นทราย + หิน
+      ridge(g, w, h, h * 0.86, h * 0.025, 0.006, 1.2, '#0a4d68');
+      ridge(g, w, h, h * 0.93, h * 0.02, 0.009, 4.1, '#c9a46b');
+      // สาหร่ายโบก + ปะการัง
+      const n = Math.max(6, Math.round(w / 70));
+      for (let i = 0; i < n; i++) {
+        const x = (i + 0.5) * (w / n) + (sr(i) - 0.5) * 40, base = h * 0.95, len = h * (0.12 + sr(i + 9) * 0.14);
+        const sway = Math.sin(t * 0.0015 + i) * 18;
+        g.strokeStyle = sr(i + 3) > 0.5 ? '#2b8a3e' : '#37b24d'; g.lineWidth = 5 + sr(i + 5) * 4; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(x, base); g.quadraticCurveTo(x + sway, base - len * 0.5, x + sway * 1.6, base - len); g.stroke();
+        if (sr(i + 7) > 0.55) {
+          const c = sr(i + 11) > 0.5 ? '#ff8787' : '#ffa94d';
+          g.fillStyle = c;
+          for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(x + 12 + k * 9, base - 10 - (k % 2) * 9, 8 - k, 0, Math.PI * 2); g.fill(); }
+        }
+      }
+      break;
+    }
+    case 'aurora': {
+      // ม่านแสงเหนือพลิ้ว
+      const bands: [number, string, string][] = [[0.18, 'rgba(56,217,169,.32)', 'rgba(56,217,169,.9)'], [0.26, 'rgba(151,117,250,.25)', 'rgba(177,151,252,.8)'], [0.34, 'rgba(99,230,190,.22)', 'rgba(150,242,215,.7)']];
+      g.globalCompositeOperation = 'lighter';
+      bands.forEach(([y, c1, c2], i) => {
+        g.beginPath();
+        for (let x = -20; x <= w + 20; x += 12) {
+          const yy = h * y + Math.sin(x * 0.004 + t * 0.0005 * (i + 1) + i * 2) * h * 0.06 + Math.sin(x * 0.011 + t * 0.0009) * h * 0.015;
+          if (x === -20) g.moveTo(x, yy); else g.lineTo(x, yy);
+        }
+        g.strokeStyle = c1; g.lineWidth = h * 0.09; g.shadowColor = c2; g.shadowBlur = 40; g.stroke();
+        g.strokeStyle = c2; g.lineWidth = 2; g.shadowBlur = 12; g.stroke();
+      });
+      g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0;
+      // ภูเขาหิมะ + ทะเลสาบ
+      const sg = g.createLinearGradient(0, h * 0.55, 0, h * 0.75);
+      sg.addColorStop(0, '#e7f5ff'); sg.addColorStop(0.25, '#5c7c99'); sg.addColorStop(1, '#16324a');
+      ridge(g, w, h, h * 0.74, h * 0.12, 0.004, 2.3, sg, true);
+      ridge(g, w, h, h * 0.82, h * 0.06, 0.007, 5.2, '#0b2233', true);
+      const lg = g.createLinearGradient(0, h * 0.86, 0, h);
+      lg.addColorStop(0, 'rgba(56,217,169,.18)'); lg.addColorStop(1, 'rgba(4,20,32,.9)');
+      g.fillStyle = lg; g.fillRect(0, h * 0.86, w, h * 0.14);
+      break;
+    }
+    case 'autumn': {
+      glow(g, w * 0.72, h * 0.3, m * 0.45, 'rgba(255,243,191,.9)');
+      g.fillStyle = '#ffd43b'; g.beginPath(); g.arc(w * 0.72, h * 0.3, m * 0.08, 0, Math.PI * 2); g.fill();
+      ridge(g, w, h, h * 0.68, h * 0.05, 0.0035, 0.7, '#f4a261');
+      // ต้นไม้ใบส้มบนเนินกลาง
+      const n = Math.max(5, Math.round(w / 110));
+      ridge(g, w, h, h * 0.78, h * 0.04, 0.005, 3.3, '#e76f51');
+      for (let i = 0; i < n; i++) {
+        const x = (i + 0.5) * (w / n) + (sr(i + 20) - 0.5) * 50, y = ridgeY(x, h * 0.78, h * 0.04, 0.005, 3.3), s = m * (0.05 + sr(i + 30) * 0.04);
+        const sway = Math.sin(t * 0.0012 + i) * s * 0.06;
+        g.fillStyle = '#6b3a1f'; g.fillRect(x - s * 0.08, y - s * 0.9, s * 0.16, s * 0.95);
+        const cols = ['#d9480f', '#e8590c', '#f08c00', '#c92a2a'];
+        g.fillStyle = cols[i % cols.length];
+        for (const [dx, dy, r] of [[0, -1.25, 0.6], [-0.35, -0.95, 0.42], [0.38, -0.98, 0.45]]) {
+          g.beginPath(); g.arc(x + s * dx + sway, y + s * dy, s * r, 0, Math.PI * 2); g.fill();
+        }
+      }
+      ridge(g, w, h, h * 0.9, h * 0.03, 0.006, 6.1, '#9c4221');
+      break;
+    }
+    case 'forest': {
+      glow(g, w * 0.2, h * 0.16, m * 0.3, 'rgba(233,250,200,.45)');
+      g.fillStyle = '#f4fce3'; g.beginPath(); g.arc(w * 0.2, h * 0.16, m * 0.055, 0, Math.PI * 2); g.fill();
+      ridge(g, w, h, h * 0.7, h * 0.04, 0.004, 1.9, '#163d2c');
+      const back = Math.round(w / 34);
+      for (let i = 0; i < back; i++) { const x = i * 34 + sr(i) * 20; pine(g, x, ridgeY(x, h * 0.7, h * 0.04, 0.004, 1.9) + 4, m * (0.06 + sr(i + 40) * 0.04), '#1b4332'); }
+      ridge(g, w, h, h * 0.85, h * 0.03, 0.006, 4.4, '#0b2219');
+      const front = Math.round(w / 70);
+      for (let i = 0; i < front; i++) { const x = i * 70 + sr(i + 60) * 40; pine(g, x, ridgeY(x, h * 0.85, h * 0.03, 0.006, 4.4) + 6, m * (0.11 + sr(i + 80) * 0.06), '#071a12'); }
+      // หญ้าไหว
+      g.strokeStyle = '#06140d'; g.lineWidth = 2;
+      for (let x = 0; x < w; x += 7) {
+        const len = 12 + sr(x) * 16, sway = Math.sin(t * 0.002 + x * 0.05) * 5;
+        g.beginPath(); g.moveTo(x, h); g.quadraticCurveTo(x + sway * 0.5, h - len * 0.5, x + sway, h - len); g.stroke();
+      }
+      break;
+    }
+    case 'pastel': {
+      glow(g, w * 0.8, h * 0.15, m * 0.35, 'rgba(255,244,214,.95)');
+      // รุ้งจาง ๆ
+      const rc = ['rgba(255,135,135,.22)', 'rgba(255,192,120,.22)', 'rgba(255,236,153,.22)', 'rgba(140,233,154,.2)', 'rgba(116,192,252,.2)', 'rgba(177,151,252,.2)'];
+      g.lineWidth = m * 0.035;
+      rc.forEach((c, i) => { g.strokeStyle = c; g.beginPath(); g.arc(w * 0.25, h * 0.95, m * (0.75 - i * 0.035), Math.PI, Math.PI * 2); g.stroke(); });
+      ridge(g, w, h, h * 0.84, h * 0.04, 0.004, 2.2, '#d3f9d8');
+      ridge(g, w, h, h * 0.92, h * 0.03, 0.006, 5.5, '#c3fae8');
+      break;
+    }
+    case 'gold': {
+      // ลำแสงทองหมุนช้า ๆ จากด้านบน
+      const cx = w / 2, cy = -h * 0.05, R = Math.hypot(w, h);
+      g.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI + t * 0.00004, sp = 0.05;
+        const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+        gr.addColorStop(0, `rgba(255,212,59,${0.1 + 0.05 * Math.sin(t * 0.0007 + i)})`); gr.addColorStop(0.6, 'rgba(255,212,59,0)');
+        g.fillStyle = gr; g.beginPath(); g.moveTo(cx, cy);
+        g.lineTo(cx + Math.cos(a - sp) * R, cy + Math.sin(a - sp) * R); g.lineTo(cx + Math.cos(a + sp) * R, cy + Math.sin(a + sp) * R); g.closePath(); g.fill();
+      }
+      g.globalCompositeOperation = 'source-over';
+      const fg = g.createLinearGradient(0, h * 0.8, 0, h);
+      fg.addColorStop(0, 'rgba(255,212,59,0)'); fg.addColorStop(1, 'rgba(255,212,59,.18)');
+      g.fillStyle = fg; g.fillRect(0, h * 0.8, w, h * 0.2);
+      break;
+    }
+    case 'city': {
+      // ฟ้าแลบ
+      if (!still && t > sc.nextFlash) { sc.flash = 1; sc.nextFlash = t + 6000 + Math.random() * 9000; }
+      if (sc.flash > 0) { g.fillStyle = `rgba(220,230,255,${sc.flash * 0.35})`; g.fillRect(0, 0, w, h); sc.flash -= 0.04 * dt; }
+      // ตึก 2 ชั้น + ไฟหน้าต่าง
+      const city = (base: number, minH: number, maxH: number, bw: number, color: string, seed: number, lit: boolean) => {
+        let x = -10, i = 0;
+        while (x < w + 10) {
+          const bwid = bw * (0.7 + sr(seed + i) * 0.8), bh = minH + sr(seed + i + 100) * (maxH - minH);
+          g.fillStyle = color; g.fillRect(x, base - bh, bwid - 3, bh + 2);
+          if (lit) {
+            for (let wy = base - bh + 8; wy < base - 8; wy += 12) {
+              for (let wx = x + 5; wx < x + bwid - 10; wx += 9) {
+                const k = Math.floor(wx * 7 + wy * 13 + seed);
+                if (sr(k) < 0.42) continue;
+                const flick = sr(k + 5) > 0.97 ? 0.3 + 0.7 * Math.abs(Math.sin(t * 0.003 + k)) : 1;
+                g.fillStyle = `rgba(255,${200 + Math.round(sr(k + 2) * 40)},120,${0.75 * flick})`; g.fillRect(wx, wy, 4, 6);
+              }
+            }
+          }
+          x += bwid; i++;
+        }
+      };
+      city(h * 0.86, h * 0.18, h * 0.42, 70, '#2c3e50', 1, false);
+      city(h * 0.92, h * 0.12, h * 0.34, 60, '#141e2a', 50, true);
+      const wg = g.createLinearGradient(0, h * 0.92, 0, h);
+      wg.addColorStop(0, '#1d2a38'); wg.addColorStop(1, '#0d141d');
+      g.fillStyle = wg; g.fillRect(0, h * 0.92, w, h * 0.08);
+      // วงน้ำกระเพื่อม
+      if (!still && Math.random() < 0.25 * dt) sc.ripples.push({ x: Math.random() * w, y: h * (0.94 + Math.random() * 0.05), r: 1, life: 1 });
+      g.strokeStyle = 'rgba(180,200,230,.5)'; g.lineWidth = 1;
+      for (let i = sc.ripples.length - 1; i >= 0; i--) {
+        const r = sc.ripples[i]; r.r += 0.6 * dt; r.life -= 0.025 * dt;
+        if (r.life <= 0) { sc.ripples.splice(i, 1); continue; }
+        g.globalAlpha = r.life; g.beginPath(); g.ellipse(r.x, r.y, r.r * 2.2, r.r * 0.6, 0, 0, Math.PI * 2); g.stroke();
+      }
+      break;
+    }
+  }
+  g.restore();
+}
+
 /**
  * ชั้นเอฟเฟกต์ (วาดหลังเนื้อหา) — contained = เต็มกล่องแม่ (ใช้ในตัวอย่าง) · ไม่ใส่ = เต็มจอ
  * หยุดวาดตอนแท็บถูกซ่อน · ผู้ใช้ตั้ง "ลดการเคลื่อนไหว" = ภาพนิ่ง
@@ -579,6 +839,7 @@ export function EffectLayer({ theme, contained = false }: { theme: ThemeDef; con
     let groups: { layer: Layer; ps: P[] }[] = [];
     const sparks: Spark[] = [];
     let nextBoom = 0;
+    const sc = newSceneState();
 
     const spawn = (L: Layer, init: boolean): P => {
       const s = rnd(L.size[0], L.size[1]);
@@ -628,6 +889,7 @@ export function EffectLayer({ theme, contained = false }: { theme: ThemeDef; con
       const dt = Math.min(3, last ? (t - last) / 16.7 : 1);
       last = t;
       g.clearRect(0, 0, w, h);
+      if (theme.scene) drawScene(g, theme.scene, w, h, t, dt, sc, reduce);
       if (theme.moon) {
         const mx = w * 0.82, my = Math.min(110, h * 0.16), mr = Math.min(46, w * 0.08);
         g.save(); g.shadowColor = theme.moon; g.shadowBlur = mr * 1.3; g.fillStyle = theme.moon;
