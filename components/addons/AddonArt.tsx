@@ -253,7 +253,8 @@ export function LoaderArt({ code, imageUrl, size = 96, label }: { code?: string;
 /* ธีมพื้นหลัง + เอฟเฟกต์ตามเทศกาล (canvas)                                 */
 /* ====================================================================== */
 
-type Sprite = 'snow' | 'petal' | 'plum' | 'heart' | 'skylantern' | 'krathong' | 'coin' | 'drop' | 'flower' | 'bat' | 'confetti' | 'star' | 'pumpkin' | 'redlantern';
+type Sprite = 'snow' | 'petal' | 'plum' | 'heart' | 'skylantern' | 'krathong' | 'coin' | 'drop' | 'flower' | 'bat' | 'confetti' | 'star' | 'pumpkin' | 'redlantern'
+  | 'bubble' | 'leaf' | 'firefly' | 'cloud';
 type Motion = 'fall' | 'rise' | 'drift' | 'twinkle' | 'water' | 'hang' | 'bob';
 type Layer = { sprite: Sprite; count: number; motion: Motion; size: [number, number]; speed: [number, number]; sway?: number; colors?: string[] };
 export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean };
@@ -320,6 +321,65 @@ export const BUILTIN_THEMES: Record<string, ThemeDef> = {
     bg: 'linear-gradient(180deg,#fff5f8 0%,#ffe1eb 60%,#fcc8dd 100%)',
     layers: [{ sprite: 'petal', count: 50, motion: 'fall', size: [6, 11], speed: [0.4, 1], sway: 1.4 }],
   },
+  /* ---------- ธีมทั่วไป (ใช้ได้ทั้งปี ไม่ผูกเทศกาล) ---------- */
+  galaxy: {
+    name: 'อวกาศ กาแล็กซี', emoji: '🌌', dark: true,
+    bg: 'radial-gradient(ellipse at 30% 20%,#4c2a85 0%,transparent 55%),radial-gradient(ellipse at 75% 70%,#1f4f8f 0%,transparent 50%),linear-gradient(180deg,#05040f 0%,#120a2a 100%)',
+    layers: [
+      { sprite: 'star', count: 80, motion: 'twinkle', size: [0.8, 2.4], speed: [0, 0], colors: ['#ffffff', '#d0bfff', '#a5d8ff'] },
+      { sprite: 'firefly', count: 14, motion: 'rise', size: [3, 6], speed: [0.1, 0.3], sway: 0.5, colors: ['#b197fc', '#74c0fc', '#f783ac'] },
+    ],
+  },
+  ocean: {
+    name: 'ใต้ทะเล ฟองน้ำ', emoji: '🫧', dark: true,
+    bg: 'linear-gradient(180deg,#0b7fa8 0%,#075a86 50%,#06345a 100%)',
+    layers: [
+      { sprite: 'bubble', count: 40, motion: 'rise', size: [3, 12], speed: [0.4, 1.2], sway: 0.8 },
+      { sprite: 'firefly', count: 10, motion: 'rise', size: [2, 4], speed: [0.1, 0.3], sway: 0.4, colors: ['#99e9f2'] },
+    ],
+  },
+  aurora: {
+    name: 'แสงเหนือ', emoji: '🌠', dark: true,
+    bg: 'radial-gradient(ellipse at 20% 30%,rgba(56,217,169,.55) 0%,transparent 50%),radial-gradient(ellipse at 70% 25%,rgba(151,117,250,.5) 0%,transparent 50%),linear-gradient(180deg,#041a2a 0%,#0a2f3f 60%,#0b1d2e 100%)',
+    layers: [
+      { sprite: 'star', count: 55, motion: 'twinkle', size: [0.8, 2.2], speed: [0, 0] },
+      { sprite: 'snow', count: 30, motion: 'fall', size: [1, 3], speed: [0.2, 0.6], sway: 0.6 },
+    ],
+  },
+  autumn: {
+    name: 'ใบไม้ร่วง', emoji: '🍁', dark: false,
+    bg: 'linear-gradient(180deg,#fff4e0 0%,#ffd8a8 60%,#ffb470 100%)',
+    layers: [{ sprite: 'leaf', count: 32, motion: 'fall', size: [8, 14], speed: [0.5, 1.1], sway: 1.6, colors: ['#e8590c', '#f08c00', '#c92a2a', '#fab005', '#a6461a'] }],
+  },
+  firefly: {
+    name: 'หิ่งห้อยยามค่ำ', emoji: '✨', dark: true,
+    bg: 'linear-gradient(180deg,#07130f 0%,#0d2a1f 60%,#14402c 100%)',
+    layers: [
+      { sprite: 'star', count: 30, motion: 'twinkle', size: [0.8, 2], speed: [0, 0] },
+      { sprite: 'firefly', count: 36, motion: 'drift', size: [3, 6], speed: [0.2, 0.6], sway: 1, colors: ['#d8f5a2', '#ffe066', '#c0eb75'] },
+    ],
+  },
+  pastel: {
+    name: 'ท้องฟ้าพาสเทล', emoji: '☁️', dark: false,
+    bg: 'linear-gradient(180deg,#e7f5ff 0%,#f3e8ff 55%,#ffe3ec 100%)',
+    layers: [
+      { sprite: 'cloud', count: 7, motion: 'drift', size: [26, 44], speed: [0.15, 0.4] },
+      { sprite: 'star', count: 24, motion: 'twinkle', size: [1.4, 2.8], speed: [0, 0], colors: ['#ffffff', '#ffd6e7', '#d0ebff'] },
+    ],
+  },
+  gold: {
+    name: 'ทองหรูหรา', emoji: '👑', dark: true,
+    bg: 'radial-gradient(ellipse at 50% 0%,#3d2f12 0%,transparent 60%),linear-gradient(180deg,#0e0b06 0%,#1c160b 60%,#2a1f0c 100%)',
+    layers: [
+      { sprite: 'star', count: 40, motion: 'twinkle', size: [1, 3], speed: [0, 0], colors: ['#ffe8a3', '#ffd43b', '#fff3bf'] },
+      { sprite: 'confetti', count: 26, motion: 'fall', size: [4, 7], speed: [0.4, 0.9], sway: 1, colors: ['#ffd43b', '#f8c537', '#e0b13c', '#fff3bf'] },
+    ],
+  },
+  rain: {
+    name: 'ฝนพรำ', emoji: '🌧️', dark: true,
+    bg: 'linear-gradient(180deg,#2b3a4a 0%,#3d5166 60%,#4f6880 100%)',
+    layers: [{ sprite: 'drop', count: 80, motion: 'fall', size: [2.5, 5], speed: [3, 5.5], sway: 0.1 }],
+  },
 };
 
 /** ธีมที่ใช้จริง: ธีมในระบบ หรือธีมที่แอดมินเพิ่ม (รูปพื้นหลัง + ยืมเอฟเฟกต์ของธีมในระบบ) */
@@ -346,6 +406,34 @@ function drawSprite(g: CanvasRenderingContext2D, sp: Sprite, p: P, t: number) {
   g.save();
   g.translate(p.x, p.y);
   switch (sp) {
+    case 'bubble': {
+      g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = Math.max(1, s * 0.12);
+      g.fillStyle = 'rgba(255,255,255,.08)';
+      g.beginPath(); g.arc(Math.sin(t * 0.003 + p.ph) * 2, 0, s, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,.8)'; g.beginPath(); g.arc(-s * 0.35, -s * 0.35, s * 0.22, 0, Math.PI * 2); g.fill();
+      break;
+    }
+    case 'leaf': {
+      g.rotate(p.r); g.scale(1, Math.sin(t * 0.003 + p.ph) * 0.4 + 0.75);
+      g.fillStyle = p.c; g.beginPath();
+      g.moveTo(0, -s); g.quadraticCurveTo(s * 0.8, -s * 0.2, 0, s); g.quadraticCurveTo(-s * 0.8, -s * 0.2, 0, -s); g.fill();
+      g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, -s * 0.9); g.lineTo(0, s * 1.15); g.stroke();
+      break;
+    }
+    case 'firefly': {
+      g.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 0.0025 + p.ph));
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, s * 2.4);
+      gr.addColorStop(0, p.c === '#fff' ? '#fff9db' : p.c); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, s * 2.4, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.arc(0, 0, s * 0.35, 0, Math.PI * 2); g.fill();
+      break;
+    }
+    case 'cloud': {
+      g.fillStyle = 'rgba(255,255,255,.85)'; g.beginPath();
+      g.arc(-s * 0.55, s * 0.1, s * 0.45, 0, Math.PI * 2); g.arc(0, -s * 0.15, s * 0.6, 0, Math.PI * 2);
+      g.arc(s * 0.6, s * 0.1, s * 0.42, 0, Math.PI * 2); g.rect(-s * 0.55, 0, s * 1.15, s * 0.55); g.fill();
+      break;
+    }
     case 'snow': {
       const gr = g.createRadialGradient(0, 0, 0, 0, 0, s);
       gr.addColorStop(0, 'rgba(255,255,255,.95)'); gr.addColorStop(1, 'rgba(255,255,255,0)');

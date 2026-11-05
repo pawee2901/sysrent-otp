@@ -5,11 +5,13 @@ import { parseMusic } from '@/lib/music';
 /**
  * ฟังก์ชันเสริมของร้าน (ซื้อที่ SysRent · หักกระเป๋าเงิน · นับอายุแยกรายเดือน)
  *   loader = ตัวการ์ตูนรอโหลด (ซื้อรายตัว) · music = เพลงในเว็บ · theme = พื้นหลัง+เอฟเฟกต์ (ซื้อรายธีม)
+ *   iconpack = ชุดรูปแอปพรีเมียม (ซื้อรายชุด) — ร้านเลือกรูปให้แต่ละแอป (otp_apps.premium_icon) ใช้ได้เฉพาะตอนชุดยังไม่หมดอายุ
  *   theme ที่ item_code = '' = แบบเดิม "ใช้ได้ทุกธีม" (ยังใช้ได้จนหมดอายุ)
  * ยังไม่รัน 0027_addons.sql (SysRent) = ไม่มีฟังก์ชันเสริม ไม่พัง
  */
-export type AddonItem = { code: string; kind: 'loader' | 'theme' | 'track'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean };
-export type Owned = { kind: 'loader' | 'music' | 'theme'; item_code: string; expires_at: string };
+export type PackImage = { name: string; url: string };
+export type AddonItem = { code: string; kind: 'loader' | 'theme' | 'track' | 'iconpack'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean; images?: PackImage[] };
+export type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack'; item_code: string; expires_at: string };
 export type AddonSettings = { loader: string; music_url: string; music_title: string; theme: string };
 
 export type ShopAddons = {
@@ -17,10 +19,13 @@ export type ShopAddons = {
   settings: AddonSettings;
   /** สิ่งที่แสดงจริงในหน้าร้าน (ซื้อแล้ว + ยังไม่หมดอายุ + ร้านเลือกไว้) */
   live: { loader: AddonItem | null; music: { url: string; title: string } | null; theme: AddonItem | null };
+  /** รูปแอปจากชุดรูปที่ซื้อไว้และยังไม่หมดอายุ (ใช้ได้ตอนนี้) */
+  icons: PackImage[];
 };
 
-const EMPTY: ShopAddons = { owned: [], settings: { loader: '', music_url: '', music_title: '', theme: '' }, live: { loader: null, music: null, theme: null } };
-const ITEM_COLS = 'code, kind, name, image_url, media_url, effect, builtin';
+const EMPTY: ShopAddons = { owned: [], settings: { loader: '', music_url: '', music_title: '', theme: '' }, live: { loader: null, music: null, theme: null }, icons: [] };
+const ITEM_COLS = 'code, kind, name, image_url, media_url, effect, builtin, images';
+const ITEM_COLS_OLD = ITEM_COLS.replace(', images', '');   // ยังไม่รัน 0030 (SysRent)
 
 export async function shopAddons(tenantId: string): Promise<ShopAddons> {
   const db = admin();
@@ -35,11 +40,10 @@ export async function shopAddons(tenantId: string): Promise<ShopAddons> {
   const settings: AddonSettings = { loader: s?.addon_loader ?? '', music_url: s?.addon_music_url ?? '', music_title: s?.addon_music_title ?? '', theme: s?.addon_theme ?? '' };
 
   const has = (kind: Owned['kind'], code = '') => owned.some((o) => o.kind === kind && o.item_code === code);
-  const codes = [has('loader', settings.loader) ? settings.loader : '', ownsTheme(owned, settings.theme) ? settings.theme : ''].filter(Boolean);
-  const { data: items } = codes.length
-    ? await db.from('addon_items').select(ITEM_COLS).in('code', codes).eq('active', true)
-    : { data: [] as AddonItem[] };
-  const item = (code: string, kind: AddonItem['kind']) => ((items ?? []) as AddonItem[]).find((i) => i.code === code && i.kind === kind) ?? null;
+  const packs = owned.filter((o) => o.kind === 'iconpack').map((o) => o.item_code);
+  const codes = [has('loader', settings.loader) ? settings.loader : '', ownsTheme(owned, settings.theme) ? settings.theme : '', ...packs].filter(Boolean);
+  const items = codes.length ? await itemsByCode(codes) : [];
+  const item = (code: string, kind: AddonItem['kind']) => items.find((i) => i.code === code && i.kind === kind) ?? null;
 
   return {
     owned, settings,
@@ -48,8 +52,21 @@ export async function shopAddons(tenantId: string): Promise<ShopAddons> {
       music: has('music') && parseMusic(settings.music_url) ? { url: settings.music_url, title: settings.music_title } : null,
       theme: settings.theme && ownsTheme(owned, settings.theme) ? item(settings.theme, 'theme') : null,
     },
+    // ชุดที่ถูกปิดขายไปแล้วยังใช้ได้จนหมดอายุ (ร้านจ่ายแล้ว)
+    icons: packs.flatMap((c) => items.find((i) => i.code === c && i.kind === 'iconpack')?.images ?? []),
   };
 }
+
+async function itemsByCode(codes: string[]): Promise<AddonItem[]> {
+  const q = (cols: string) => admin().from('addon_items').select(cols).in('code', codes);
+  let { data, error } = await q(ITEM_COLS);
+  if (error) ({ data } = await q(ITEM_COLS_OLD));
+  return ((data ?? []) as unknown as AddonItem[]).map((i) => ({ ...i, images: Array.isArray(i.images) ? i.images : [] }));
+}
+
+/** รูปแอปที่ใช้แสดงจริง: รูปพรีเมียมที่ร้านเลือก (ถ้าชุดยังไม่หมดอายุ) ไม่งั้นโลโก้เดิม */
+export const appLogo = (app: { logo_path: string | null; premium_icon?: string | null }, icons: PackImage[]) =>
+  app.premium_icon && icons.some((i) => i.url === app.premium_icon) ? app.premium_icon : app.logo_path;
 
 /** ใช้ธีมนี้ได้ไหม: ซื้อธีมนี้ไว้ หรือมีแบบเดิม "ทุกธีม" (item_code = '') ที่ยังไม่หมดอายุ — owned ต้องเป็นของที่ยังไม่หมดอายุ */
 export const ownsTheme = (owned: Pick<Owned, 'kind' | 'item_code'>[], code: string) =>
@@ -57,6 +74,8 @@ export const ownsTheme = (owned: Pick<Owned, 'kind' | 'item_code'>[], code: stri
 
 /** รายการทั้งหมดที่เปิดขาย (ใช้ในหลังบ้านเว็บ OTP ตอนเลือก) */
 export async function addonCatalog(): Promise<AddonItem[]> {
-  const { data, error } = await admin().from('addon_items').select(ITEM_COLS).eq('active', true).order('sort').order('created_at');
-  return error ? [] : ((data ?? []) as AddonItem[]);
+  const q = (cols: string) => admin().from('addon_items').select(cols).eq('active', true).order('sort').order('created_at');
+  let { data, error } = await q(ITEM_COLS);
+  if (error) ({ data, error } = await q(ITEM_COLS_OLD));
+  return error ? [] : ((data ?? []) as unknown as AddonItem[]);
 }

@@ -4,7 +4,7 @@ import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, mailLimitOf, planOf } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
 import { cleanTexts } from '@/lib/shop-texts';
-import { shopAddons } from '@/lib/addons';
+import { appLogo, shopAddons } from '@/lib/addons';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,14 +46,17 @@ export default async function Home() {
     return <Center title="เว็บนี้ถูกระงับชั่วคราว" body="ร้านยังไม่ได้ต่ออายุการใช้งาน กรุณาติดต่อร้านค้าที่คุณใช้บริการ" />;
   }
 
-  const [{ data: apps }, textRes, addons] = await Promise.all([
-    admin().from('otp_apps')
-      .select('id, name, code, logo_path, bg_color, border_color')
-      .eq('tenant_id', tenant.id).eq('active', true).order('sort'),
+  const appQuery = (cols: string) => admin().from('otp_apps').select(cols).eq('tenant_id', tenant.id).eq('active', true).order('sort');
+  const [appRes, textRes, addons] = await Promise.all([
+    appQuery('id, name, code, logo_path, bg_color, border_color, premium_icon'),
     // ยังไม่รัน 0007 = ไม่มีคอลัมน์ texts → ใช้ข้อความเดิม
     admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle(),
     shopAddons(tenant.id), // ฟังก์ชันเสริมที่ซื้อจาก SysRent (ตัวการ์ตูนรอโหลด / เพลง / ธีมเทศกาล)
   ]);
+
+  // รูปแอปพรีเมียม (ชุดรูปที่ซื้อจาก SysRent) แทนโลโก้เดิม — ยังไม่รัน 0030 = ไม่มีคอลัมน์ premium_icon ใช้โลโก้เดิม
+  const appRows = (appRes.error ? (await appQuery('id, name, code, logo_path, bg_color, border_color')).data : appRes.data) as (AppItem & { premium_icon?: string })[] | null;
+  const apps = (appRows ?? []).map(({ premium_icon, ...a }) => ({ ...a, logo_path: appLogo({ logo_path: a.logo_path, premium_icon }, addons.icons) }));
 
   // เว็บตัวแทน: ทุกอีเมลใช้รหัส 4 หลัก → ช่องรหัส 4 ช่องแบบเดิม · มีชื่อยูส/อีเมลตัวแทน → ช่องเดียวรับได้ทุกแบบ (ลูกค้าไม่ต้องเลือก)
   // ยังไม่รัน 0009 (ไม่มีคอลัมน์ access_type) = รหัส 4 หลักทั้งหมด

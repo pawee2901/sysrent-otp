@@ -3,17 +3,21 @@ import { useMemo, useState } from 'react';
 import { BUILTIN_THEMES, EffectLayer, LoaderArt, resolveTheme } from '@/components/addons/AddonArt';
 import { MUSIC_HINT, parseMusic } from '@/lib/music';
 
-type Item = { code: string; kind: 'loader' | 'theme' | 'track'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean };
-type Owned = { kind: 'loader' | 'music' | 'theme'; item_code: string; expires_at: string };
+type PackImage = { name: string; url: string };
+type Item = { code: string; kind: 'loader' | 'theme' | 'track' | 'iconpack'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean; images?: PackImage[] };
+type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack'; item_code: string; expires_at: string };
+type ShopApp = { id: string; name: string; logo_path: string | null; premium_icon: string };
 type Settings = { loader: string; music_url: string; music_title: string; theme: string };
 
 const fmt = (d: string) => new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
 
 /** แท็บ "ฟังก์ชันเสริม" ในหลังบ้านเว็บ OTP — เลือกใช้ของที่ซื้อแล้ว (ซื้อ/ต่ออายุที่ SysRent) */
 /** ข้อมูลที่หน้า /manage ส่งมา (ของที่ขาย + ของที่ร้านซื้อแล้ว + ค่าที่เลือกไว้ + ลิงก์ไปซื้อที่ SysRent) */
-export type AddonsData = { catalog: Item[]; owned: Owned[]; settings: Settings; buyUrl: string };
+export type AddonsData = { catalog: Item[]; owned: Owned[]; settings: Settings; buyUrl: string;
+  icons?: PackImage[]; apps?: ShopApp[];   // รูปจากชุดรูปแอปที่ซื้อ (ยังไม่หมดอายุ) · แอปของร้าน + รูปที่เลือกไว้
+};
 
-export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = false }: AddonsData & { toast: (t: string) => void; demo?: boolean }) {
+export function AddonsTab({ catalog, owned, settings, buyUrl, icons = [], apps = [], toast, demo = false }: AddonsData & { toast: (t: string) => void; demo?: boolean }) {
   const [f, setF] = useState(settings);
   const [saved, setSaved] = useState(settings);   // ค่าที่บันทึกล่าสุด — ส่งเฉพาะช่องที่เปลี่ยน (หน้าที่เปิดค้างไว้จะไม่ลบเพลง/ธีมที่ตั้งจากที่อื่น)
   const [busy, setBusy] = useState(false);
@@ -165,11 +169,84 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = fals
         <p className="text-xs text-gray-500">ซื้อทีละธีมตามเทศกาล (ลอยกระทง ปีใหม่ คริสต์มาส ตรุษจีน สงกรานต์ ฯลฯ) — เลือกได้เฉพาะธีมที่ซื้อแล้ว ใช้แทนพื้นหลังร้านเดิมระหว่างที่เปิดธีม</p>
       </section>
 
+      <PremiumIcons apps={apps} icons={icons} hasPacks={catalog.some((i) => i.kind === 'iconpack')} buy={buy} toast={toast} demo={demo} />
+
       <div className="flex justify-end">
         <button type="button" onClick={save} disabled={busy || demo} className="px-6 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-sm rounded-xl shadow-sm">
           {busy ? 'กำลังบันทึก…' : 'บันทึกฟังก์ชันเสริม'}
         </button>
       </div>
     </div>
+  );
+}
+
+/** รูปแอปพรีเมียม: เลือกรูปจากชุดที่ซื้อให้แต่ละแอป (กดแล้วบันทึกทันที · ชุดหมดอายุ = หน้าร้านกลับไปใช้โลโก้เดิมเอง) */
+function PremiumIcons({ apps, icons, hasPacks, buy, toast, demo }: {
+  apps: ShopApp[]; icons: PackImage[]; hasPacks: boolean; buy: (label: string) => React.ReactNode; toast: (t: string) => void; demo: boolean;
+}) {
+  const [pick, setPick] = useState<Record<string, string>>(() => Object.fromEntries(apps.map((a) => [a.id, a.premium_icon])));
+  const [open, setOpen] = useState<string | null>(null);
+  if (!hasPacks && !icons.length) return null;
+
+  async function choose(app: ShopApp, url: string) {
+    if (demo) { toast('เว็บตัวอย่าง — ดูได้อย่างเดียว'); return; }
+    const before = pick[app.id];
+    setPick((p) => ({ ...p, [app.id]: url })); setOpen(null);
+    const r = await fetch('/api/manage/app-icon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId: app.id, url }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setPick((p) => ({ ...p, [app.id]: before })); toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    toast(url ? `เปลี่ยนรูปแอป ${app.name} แล้ว` : `${app.name} กลับไปใช้โลโก้เดิมแล้ว`);
+  }
+  const live = (url: string) => !!url && icons.some((i) => i.url === url);
+  const img = (src: string | null, cls: string) => src
+    /* eslint-disable-next-line @next/next/no-img-element */
+    ? <img src={src} alt="" className={`${cls} object-cover`} />
+    : <span className={`${cls} bg-gray-100 grid place-items-center text-[10px] text-gray-400`}>ไม่มีรูป</span>;
+
+  return (
+    <section className="main-card rounded-3xl border border-gray-100 p-5 md:p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-extrabold text-gray-900">🖼 รูปแอปพรีเมียม</h3>
+        {buy(icons.length ? 'ซื้อชุดรูปเพิ่ม' : 'ซื้อชุดรูปแอป')}
+      </div>
+      {!icons.length ? (
+        <p className="text-xs text-gray-500">รูปแอปตกแต่งสวย ๆ แทนโลโก้เดิมบนหน้าร้าน (ชุดละ 5 รูปขึ้นไป) — ซื้อชุดที่ SysRent แล้วกลับมาเลือกรูปให้แต่ละแอปที่นี่</p>
+      ) : apps.length === 0 ? (
+        <p className="text-xs text-gray-500">ยังไม่มีแอป — เพิ่มแอปที่แท็บ &quot;แอปพลิเคชัน&quot; ก่อน</p>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-xs text-gray-500">กดที่แอปแล้วเลือกรูป · บันทึกทันที · ชุดรูปหมดอายุ หน้าร้านจะกลับไปใช้โลโก้เดิมเอง</p>
+          {apps.map((a) => {
+            const cur = pick[a.id] ?? '';
+            return (
+              <div key={a.id} className="rounded-2xl border border-gray-200 p-3 space-y-3">
+                <button type="button" onClick={() => setOpen(open === a.id ? null : a.id)} className="w-full flex items-center gap-3 text-left">
+                  {img(live(cur) ? cur : a.logo_path, 'w-12 h-12 rounded-xl flex-shrink-0')}
+                  <span className="flex-1 min-w-0">
+                    <b className="block text-sm text-gray-900 truncate">{a.name}</b>
+                    <span className={`text-[11px] font-bold ${live(cur) ? 'text-purple-600' : 'text-gray-400'}`}>{live(cur) ? 'ใช้รูปพรีเมียม' : 'ใช้โลโก้เดิม'}</span>
+                  </span>
+                  <i className={`fa-solid fa-chevron-down text-gray-400 transition-transform ${open === a.id ? 'rotate-180' : ''}`} />
+                </button>
+                {open === a.id && (
+                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                    <button type="button" onClick={() => choose(a, '')} className={`rounded-xl border p-1 ${!live(cur) ? 'border-purple-500 ring-2 ring-purple-200' : 'border-gray-200'}`} title="โลโก้เดิม">
+                      {img(a.logo_path, 'w-full aspect-square rounded-lg')}
+                      <span className="block text-[10px] font-bold text-gray-600 text-center mt-1">โลโก้เดิม</span>
+                    </button>
+                    {icons.map((ic) => (
+                      <button key={ic.url} type="button" onClick={() => choose(a, ic.url)} className={`rounded-xl border p-1 ${cur === ic.url ? 'border-purple-500 ring-2 ring-purple-200' : 'border-gray-200'}`} title={ic.name}>
+                        {img(ic.url, 'w-full aspect-square rounded-lg')}
+                        <span className="block text-[10px] font-bold text-gray-600 text-center mt-1 truncate">{ic.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }

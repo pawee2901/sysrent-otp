@@ -48,7 +48,9 @@ export default async function ManagePage() {
     db.from('otp_accounts').select('id, email, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc, notify_discord').eq('id', t.id).maybeSingle(),
   ]);
-  const [addonData, catalog] = await Promise.all([shopAddons(t.id), addonCatalog()]);
+  const [addonData, catalog, iconRes] = await Promise.all([shopAddons(t.id), addonCatalog(),
+    db.from('otp_apps').select('id, premium_icon').eq('tenant_id', t.id)]);   // ยังไม่รัน 0030 = ไม่มีคอลัมน์ → ยังไม่ได้เลือกรูป
+  const premium = new Map(((iconRes.data ?? []) as { id: string; premium_icon: string }[]).map((r) => [r.id, r.premium_icon]));
   const host = (await headers()).get('host') ?? '';
   const textRes = await db.from('otp_tenants').select('texts').eq('id', t.id).maybeSingle();
   const ownMs = { client_id: (msRes.data?.ms_client_id as string | null) ?? '', has_secret: !!msRes.data?.ms_client_secret_enc };
@@ -65,7 +67,9 @@ export default async function ManagePage() {
   return (
     <ManageClient
       demo={isDemoSlug(slug)}
-      addons={{ catalog, owned: addonData.owned, settings: addonData.settings, buyUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/addons/${t.id}` }}
+      addons={{ catalog, owned: addonData.owned, settings: addonData.settings, icons: addonData.icons,
+        apps: ((apps ?? []) as { id: string; name: string; logo_path: string | null }[]).map((a) => ({ id: a.id, name: a.name, logo_path: a.logo_path, premium_icon: premium.get(a.id) ?? '' })),
+        buyUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/addons/${t.id}` }}
       tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username, texts: textRes.error ? {} : cleanTexts(textRes.data?.texts) }}
       apps={(apps ?? []) as MApp[]}
       // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง
