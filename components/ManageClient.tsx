@@ -26,6 +26,7 @@ const MS_MSG: Record<string, string> = {
   denied: 'ยกเลิกการเชื่อมต่อ Microsoft', bad_state: 'ลิงก์เชื่อมต่อหมดอายุ กรุณากดเชื่อมต่อใหม่',
   token_failed: 'เชื่อมต่อ Microsoft ไม่สำเร็จ กรุณาลองใหม่', no_refresh: 'Microsoft ไม่อนุญาตให้อ่านกล่องเมล กรุณากดยอมรับสิทธิ์ให้ครบ',
   save_failed: 'บันทึกบัญชีไม่สำเร็จ กรุณาลองใหม่', exists: 'อีเมลนี้มีในระบบแล้ว (เพิ่มไว้แบบ IMAP) ลบอันเดิมก่อนแล้วค่อยเชื่อมต่อใหม่',
+  limit: 'จำนวนเมลครบตามแพ็กเกจแล้ว — ซื้อเมลเพิ่มได้ที่เว็บ SysRent',
 };
 
 const TABS: { id: Tab; icon: string; short: string; long: string }[] = [
@@ -38,10 +39,11 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, ms, discordWebhook = '', demo = false }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, mailLimit = null, ms, discordWebhook = '', demo = false }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
   agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
+  mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('imap');
@@ -104,6 +106,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
               <h1 className="text-base font-extrabold text-gray-900 leading-tight truncate">{tenant.shop_name}</h1>
               <p className="text-[11px] text-gray-400 font-medium truncate">
                 {agent && <span className="inline-block align-middle mr-1.5 bg-purple-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">ตัวแทน</span>}
+                {mailLimit && <span className="inline-block align-middle mr-1.5 bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded">{mailLimit} เมล</span>}
                 ระบบหลังบ้าน (Admin Dashboard)
               </p>
             </div>
@@ -145,14 +148,14 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <span>ฐานข้อมูลยังไม่มีตารางรหัส 4 หลัก — รันไฟล์ supabase/migrations/0006_customer_accounts.sql ใน Supabase SQL Editor ก่อนใช้งาน</span>
           </div>
         )}
-        {tab === 'imap' && <MailboxTab agent={agent} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
+        {tab === 'imap' && <MailboxTab agent={agent} mailLimit={mailLimit} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
-        {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
+        {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} limited={!!mailLimit} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
-      {emailModal && <EmailModal agent={agent} kind={emailModal} apps={list} onClose={() => setEmailModal(null)} onErr={toast} onGuide={() => setGuide(true)}
+      {emailModal && <EmailModal agent={agent} kind={emailModal} apps={mailLimit ? [] : list} onClose={() => setEmailModal(null)} onErr={toast} onGuide={() => setGuide(true)}
         onAdded={(b, a) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]); toast(a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
       {appModal && <AppModal app={appModal === 'new' ? null : appModal} upload={upload} onClose={() => setAppModal(null)}
         onSaved={(a, isNew) => { setList((l) => isNew ? [...l, a] : l.map((x) => x.id === a.id ? a : x)); toast('บันทึกแอปเรียบร้อยแล้ว'); }} onErr={toast} />}
@@ -175,14 +178,19 @@ async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAc
 type Row = { box: MBox; acc: MAcc | null };
 
 /* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
-function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msReady, hasMaily, openAdd, openPin, router }: {
-  agent: boolean; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
+function MailboxTab({ agent, mailLimit, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
+  agent: boolean; mailLimit: number | null; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
   apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void;
   router: ReturnType<typeof useRouter>;
 }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
   const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail'>('');   // คู่มือที่เปิดอยู่ในกล่องวิธีใช้งาน
+  // แพ็กเกจจำกัดเมล: ไม่มีหมวดแอป (ไม่มีปุ่มกรอง/ช่องเลือกแอป) · เพิ่มได้ไม่เกินจำนวนที่ซื้อ · กล่องที่เกิน (ลำดับหลัง N) ลูกค้าขอรหัสไม่ได้
+  const apps = mailLimit ? [] : allApps;
+  const full = !!mailLimit && boxes.length >= mailLimit;
+  const overQuota = (b: MBox) => !!mailLimit && boxes.indexOf(b) >= mailLimit;
+  const openAdd = (k: 'gmail' | 'maily') => { if (full) toast(MS_MSG.limit); else openModal(k); };
   const appIds = useMemo(() => new Set(apps.map((a) => a.id)), [apps]);
   const rows = useMemo<Row[]>(() => {
     const byEmail = new Map(accs.map((a) => [a.email.toLowerCase(), a]));
@@ -290,6 +298,21 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
           <button type="button" onClick={() => router.refresh()} title="รีเฟรช" className="w-9 h-9 flex-shrink-0 bg-white hover:bg-gray-50 text-gray-500 border border-gray-200 rounded-xl flex items-center justify-center transition-all"><i className="fa-solid fa-rotate-right text-xs" /></button>
         </div>
 
+        {mailLimit && (
+          <div className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${full ? 'bg-amber-50 border-amber-200' : 'bg-purple-50/50 border-purple-100'}`}>
+            <div className="flex-1 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-gray-700">
+                <span><i className="fa-solid fa-box-open text-purple-600 mr-1.5" />แพ็กเกจ {mailLimit} เมล</span>
+                <span className={full ? 'text-amber-700' : 'text-purple-700'}>ใช้ไป {Math.min(boxes.length, mailLimit)}/{mailLimit}</span>
+              </div>
+              <div className="h-2 rounded-full bg-white border border-gray-100 overflow-hidden">
+                <div className={`h-full rounded-full ${full ? 'bg-amber-500' : 'bg-purple-500'}`} style={{ width: `${Math.min(100, (boxes.length / mailLimit) * 100)}%` }} />
+              </div>
+              {full && <p className="text-[11px] text-amber-800">ครบจำนวนแล้ว — ซื้อเมลเพิ่มได้ที่เว็บ SysRent หรือลบอีเมลที่ไม่ใช้ก่อนเพิ่มใหม่</p>}
+            </div>
+          </div>
+        )}
+
         {/* ปุ่มเพิ่มอีเมลของแต่ละแบบ — 3 กล่องแถวเดียวกันทุกขนาดจอ */}
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
           <button type="button" onClick={() => openAdd('gmail')}
@@ -300,7 +323,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
           <a href="/api/manage/microsoft/connect" aria-disabled={!msReady}
-            onClick={(e) => { if (!msReady) { e.preventDefault(); toast(MS_MSG.missing_config); } }}
+            onClick={(e) => { if (!msReady || full) { e.preventDefault(); toast(full ? MS_MSG.limit : MS_MSG.missing_config); } }}
             className={`relative bg-white border border-gray-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all ${msReady ? 'hover:bg-sky-50/40 hover:border-sky-200' : 'opacity-60 cursor-not-allowed'}`}>
             <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg"><i className="fa-brands fa-microsoft" /></span>
             <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Hotmail</span>
@@ -403,6 +426,8 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs flex-shrink-0 ${icon.cls}`}><i className={icon.ic} /></span>
                     <span className="text-xs font-bold text-gray-800 truncate" title={r.box.email}>{r.box.email}</span>
+                    {overQuota(r.box) && <span title="เกินจำนวนเมลของแพ็กเกจ — ลูกค้าขอรหัสของอีเมลนี้ไม่ได้ (ซื้อเมลเพิ่ม หรือลบอีเมลอื่น)"
+                      className="flex-shrink-0 text-[10px] font-extrabold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-lg">เกินแพ็กเกจ</span>}
                     {r.box.ms_status === 'broken' && (
                       <a href={`/api/manage/microsoft/connect?hint=${encodeURIComponent(r.box.email)}`} title="สิทธิ์ Microsoft หมดอายุ — กดเพื่อล็อกอินอีเมลนี้ใหม่"
                         className="flex-shrink-0 inline-flex items-center gap-1 text-[10px] font-extrabold text-white bg-rose-500 hover:bg-rose-600 px-2 py-0.5 rounded-lg">
@@ -425,7 +450,7 @@ function MailboxTab({ agent, boxes, setBoxes, accs, setAccs, apps, toast, msRead
                     <i className="fa-solid fa-key" /><span>{acc?.access_pin ? `รหัส ${acc.access_pin}` : 'ตั้งรหัส 4 หลัก'}</span>
                   </button>}
                   {/* หมวดแอป — ทุกแพ็กเกจ (เว็บปกติยังไม่มีแถวตั้งค่า → สร้างให้ตอนเลือก) */}
-                  {(acc || !agent) && (
+                  {(acc || !agent) && !mailLimit && (
                     <select value={acc?.app_id && appIds.has(acc.app_id) ? acc.app_id : ''}
                       onChange={async (e) => { const v = e.target.value || null; const a = acc ?? (await ensureAcc(r.box.email)); if (a) await updateAcc(a, { app_id: v }, 'ย้ายหมวดอีเมลเรียบร้อยแล้ว'); }}
                       title="หมวดแอปของอีเมลนี้ — ลูกค้าขอรหัสได้เฉพาะแอปนี้ (ทุกแอป = ไม่จำกัด)" className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 outline-none max-w-[140px]">
@@ -709,8 +734,8 @@ function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string)
   );
 }
 
-function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }: {
-  tenant: MTenant; apiList: MApi[]; setApiList: React.Dispatch<React.SetStateAction<MApi[]>>;
+function ApiTab({ tenant, limited, apiList, setApiList, toast, upload, openApi, router }: {
+  tenant: MTenant; limited: boolean; apiList: MApi[]; setApiList: React.Dispatch<React.SetStateAction<MApi[]>>;
   toast: (t: string) => void; upload: (k: 'logo' | 'bg' | 'bg_wide' | 'app', f: File, id?: string) => Promise<string | null>; openApi: (i: MApi | 'new') => void; router: ReturnType<typeof useRouter>;
 }) {
   const [shopName, setShopName] = useState(tenant.shop_name);
@@ -789,15 +814,17 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
             <label className="text-xs font-bold text-gray-600 pl-1">สีปุ่ม / ไฮไลต์</label>
             <div className="flex items-center gap-2"><input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="w-11 h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /><input value={color} onChange={(e) => setColor(e.target.value)} className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono outline-none" /></div>
           </div>
-          <div className="space-y-1.5">
+          {!limited && <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-600 pl-1">พื้นหลังเว็บ</label>
             <div className="inline-flex rounded-xl border border-gray-200 overflow-hidden">
               <button type="button" onClick={() => setBgType('color')} className={`px-4 py-2 text-xs font-bold ${bgType === 'color' ? 'bg-purple-600 text-white' : 'bg-white text-gray-600'}`}>สีพื้น</button>
               <button type="button" onClick={() => setBgType('image')} className={`px-4 py-2 text-xs font-bold ${bgType === 'image' ? 'bg-purple-600 text-white' : 'bg-white text-gray-600'}`}>รูปภาพ</button>
             </div>
-          </div>
+          </div>}
         </div>
-        {bgType === 'color' ? (
+        {limited ? (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5"><i className="fa-solid fa-lock mr-1.5" />แพ็กเกจจำกัดเมลใช้พื้นหลังและข้อความหน้าร้านแบบมาตรฐาน — อัปเกรดเป็นแพ็กเกจไม่จำกัดที่เว็บ SysRent เพื่อปรับแต่งได้</p>
+        ) : bgType === 'color' ? (
           <div className="flex items-center gap-2"><input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="w-11 h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /><input value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-mono outline-none" /></div>
         ) : (
           <div className="space-y-3">
@@ -832,7 +859,7 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
       </div>
 
       {/* Shop page texts */}
-      <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-5">
+      {!limited && <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-5">
         <div className="border-b border-gray-100 pb-3 space-y-1">
           <div className="flex items-center gap-2 text-sm font-extrabold text-gray-900"><i className="fa-solid fa-font text-purple-600" /><span>ข้อความบนหน้าร้าน</span></div>
           <p className="text-[11px] text-gray-400">แก้คำที่ลูกค้าเห็นได้เอง · เว้นว่าง = ใช้ข้อความเดิม (ตัวอย่างสีเทาในช่อง)</p>
@@ -846,7 +873,7 @@ function ApiTab({ tenant, apiList, setApiList, toast, upload, openApi, router }:
             </div>
           ))}
         </div>
-      </div>
+      </div>}
 
       {/* Security */}
       <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
@@ -932,13 +959,13 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
             <input value={pin} inputMode="numeric" maxLength={4} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="เช่น 1234" className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm font-mono tracking-[0.3em] text-center focus:ring-2 focus:ring-purple-600 outline-none" />
             <button type="button" onClick={() => setPin(randomPin())} className="text-[10px] font-bold text-purple-700 hover:underline">สุ่มรหัสใหม่</button>
           </div>}
-          <div className="space-y-1.5">
+          {apps.length > 0 && <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700">หมวดแอป <span className="text-gray-400 font-medium">— ขอรหัสได้เฉพาะแอปนี้</span></label>
             <select value={appId} onChange={(e) => setAppId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs bg-white focus:ring-2 focus:ring-purple-600 outline-none">
               <option value="">ทุกแอป</option>
               {apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-          </div>
+          </div>}
         </div>
         <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ' + รหัส 4 หลัก' : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : ''}</p>
         <div className="pt-2 flex items-center justify-end gap-2">

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { admin } from '@/lib/supabase';
-import { getTenant, isExpired, planOf } from '@/lib/tenant';
+import { getTenant, isExpired, mailLimitOf, planOf } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
 import { cleanTexts } from '@/lib/shop-texts';
 
@@ -16,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
   if (!tenant) return {};
   const title = `${tenant.shop_name} — รับรหัส OTP`;
   const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle();
-  const description = cleanTexts(data?.texts).tagline || 'กดรับ OTP เองได้ ตลอด 24 ชั่วโมง';
+  const description = (mailLimitOf(tenant) ? '' : cleanTexts(data?.texts).tagline) || 'กดรับ OTP เองได้ ตลอด 24 ชั่วโมง';
   // รูปแชร์ขนาดคงที่ 1200×630 (app/api/og) · ?v = ชื่อไฟล์โลโก้ → เปลี่ยนโลโก้แล้ว URL รูปเปลี่ยน แอปแชทไม่ใช้รูปเก่าค้าง
   // โลโก้ webp/svg ตัวสร้างรูปอ่านไม่ได้ → ใช้ไฟล์โลโก้ตรง ๆ แทน
   const h = await headers();
@@ -53,15 +53,17 @@ export default async function Home() {
     admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle(),
   ]);
 
+  // แพ็กเกจจำกัดเมล: ใช้ข้อความ/พื้นหลังมาตรฐาน (ค่าที่ค้างจากแพ็กเกจเดิมไม่แสดง)
+  const limited = !!mailLimitOf(tenant);
   return (
     <OtpClient
       shopName={tenant.shop_name}
       logo={tenant.logo_path}
       apps={(apps ?? []) as AppItem[]}
       needPin={planOf(tenant) === 'agent'} // เว็บ OTP สำหรับตัวแทน: ใส่รหัส 4 หลักเฉพาะเมล
-      texts={textRes.error ? {} : cleanTexts(textRes.data?.texts)}
-      bgType={tenant.bg_type}
-      bgValue={tenant.bg_value}
+      texts={textRes.error || limited ? {} : cleanTexts(textRes.data?.texts)}
+      bgType={limited ? 'color' : tenant.bg_type}
+      bgValue={limited ? '#ffffff' : tenant.bg_value}
     />
   );
 }

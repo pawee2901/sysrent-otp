@@ -4,6 +4,7 @@ import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { hashKey, signSession, cookieName } from '@/lib/manage';
 import { cleanTexts } from '@/lib/shop-texts';
+import { mailLimitOf } from '@/lib/tenant';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,8 +29,11 @@ export async function POST(req: Request) {
   const d = parsed.data;
   if (d.bg_type === 'color' && !/^#[0-9a-fA-F]{6}$/.test(d.bg_value)) d.bg_value = '#ffffff';
 
+  // แพ็กเกจจำกัดเมล: แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้ (บันทึกเฉพาะชื่อร้าน สี และบัญชีผู้ดูแล)
+  const limited = !!mailLimitOf(t);
+  if (limited) delete d.texts;
   const update: Record<string, unknown> = {
-    shop_name: d.shop_name, theme_color: d.theme_color, bg_type: d.bg_type, bg_value: d.bg_value,
+    shop_name: d.shop_name, theme_color: d.theme_color, ...(limited ? {} : { bg_type: d.bg_type, bg_value: d.bg_value }),
   };
   if (d.new_username && d.new_username.length > 0) update.admin_username = d.new_username;
 

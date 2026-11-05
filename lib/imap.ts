@@ -22,7 +22,7 @@ const MAX_AGE_MS = 15 * 60_000;   // อ่านเฉพาะอีเมล�
 const SCAN_RECENT = 10;           // ดูอีเมลล่าสุดกี่ฉบับต่อกล่อง
 const RETURN_MAX = 6;             // ส่งคืนสูงสุดกี่ฉบับ
 
-type Box = { id: string; email: string; host: string; port: number | null; pass_enc: string | null; provider: string | null; refresh_enc: string | null };
+type Box = { id: string; email: string; host: string; port: number | null; pass_enc: string | null; provider: string | null; refresh_enc: string | null; active?: boolean };
 type Mail = { subject: string; from: string; date: Date; text: string; html: string; to: string[] };
 
 /**
@@ -31,36 +31,40 @@ type Mail = { subject: string; from: string; date: Date; text: string; html: str
  * - Cloud Run (RDCW) ตาม URL ที่ร้านใส่ในหน้า API (ถามด้วยอีเมลลูกค้า + รหัสแอป)
  * - กรองด้วย account (ผู้รับต้องตรงกับอีเมลที่ลูกค้ากรอก — ยกเว้นกล่องที่เป็นอีเมลเดียวกับบัญชี) + keywords ของบริการ
  * - digits: ความยาวรหัสที่ให้หาก่อน (เช่น [4] สำหรับ Netflix ปุ่ม "4")
+ * - limit: แพ็กเกจจำกัดเมล — ค้นได้เฉพาะเมื่ออีเมลลูกค้าเป็นหนึ่งใน N กล่องแรกของร้าน
+ *   (ไม่สแกนกล่องกลาง/Maily ตรง/Cloud Run ไม่งั้นกล่องเดียวรับเมล forward ได้ไม่จำกัดอีเมล)
  */
 export async function fetchOtps(opts: {
   tenantId: string; account: string; keywords: string; digits?: number[]; appCode?: string;
   exclude?: string[]; skip?: ((subject: string, text: string) => boolean) | null; // คำยกเว้นของแอป · เมลที่ต้องข้าม (เช่น เมลเปลี่ยนรหัสผ่านของ ChatGPT)
+  limit?: number | null;
 }): Promise<OtpHit[]> {
   const db = admin();
-  let { data: boxes, error } = await db
-    .from('otp_mailboxes')
-    .select('id, email, host, port, pass_enc, provider, refresh_enc')
-    .eq('tenant_id', opts.tenantId).eq('active', true);
+  // จำกัดเมล: N กล่องแรกที่เพิ่ม (นับกล่องที่ปิดไว้ด้วย) — กล่องที่เกิน (ลดแพ็กเกจ / นำเข้า) ไม่ถูกค้น
+  const boxQuery = (cols: string) => {
+    const q = db.from('otp_mailboxes').select(cols).eq('tenant_id', opts.tenantId);
+    return (opts.limit ? q.order('created_at').limit(opts.limit) : q.eq('active', true)).returns<Box[]>();
+  };
+  let { data: boxes, error } = await boxQuery('id, email, host, port, pass_enc, provider, refresh_enc, active');
   if (error) {
     // ฐานข้อมูลยังไม่ได้รัน 0006 → ใช้คอลัมน์เดิม
-    ({ data: boxes } = await db.from('otp_mailboxes').select('id, email, host, port, pass_enc')
-      .eq('tenant_id', opts.tenantId).eq('active', true) as unknown as { data: Box[] | null });
+    ({ data: boxes } = await boxQuery('id, email, host, port, pass_enc, active'));
   }
   const { data: apis } = await db.from('otp_api_providers').select('type, token').eq('tenant_id', opts.tenantId);
   const mailyTokens = (apis ?? []).filter((p) => (p.type ?? 'maily') === 'maily' && p.token).map((p) => cleanToken(String(p.token))).filter(Boolean);
   const cloudUrls = (apis ?? []).filter((p) => p.type === 'cloud_run' && cloudRunUrlOk(String(p.token))).map((p) => String(p.token).trim());
 
-  const all = (boxes ?? []) as Box[];
+  const all = (boxes ?? []).filter((b) => b.active !== false);
   const account = opts.account.trim().toLowerCase();
   // กล่องที่เป็นอีเมลเดียวกับบัญชีลูกค้า → อ่านกล่องนั้นอย่างเดียว (เร็วและแม่นที่สุด)
   const own = all.filter((b) => b.email.toLowerCase() === account);
-  const list = own.length ? own : [...all];
+  const list = own.length || opts.limit ? own : [...all];
   // อีเมลโดเมน Maily ที่ร้านไม่ได้เพิ่มเป็นกล่อง แต่มี token → อ่านกล่องนั้นตรง ๆ ได้
-  if (!own.length && isMailyEmail(account) && mailyTokens.length) {
+  if (!own.length && !opts.limit && isMailyEmail(account) && mailyTokens.length) {
     list.push({ id: '', email: account, host: 'api.maily.space', port: 443, pass_enc: null, provider: 'maily', refresh_enc: null });
   }
   // Cloud Run ใช้กับอีเมลที่ร้านอ่านเองไม่ได้ (ไม่ใช่ Gmail / Maily / กล่องที่เพิ่มไว้แล้ว) แบบเดียวกับระบบเดิม
-  const useCloud = cloudUrls.length > 0 && !account.endsWith('@gmail.com') && !isMailyEmail(account) && own.length === 0;
+  const useCloud = cloudUrls.length > 0 && !opts.limit && !account.endsWith('@gmail.com') && !isMailyEmail(account) && own.length === 0;
   if (list.length === 0 && !useCloud) return [];
 
   const kws = opts.keywords.split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
-import { planOf } from '@/lib/tenant';
+import { canAddMailbox, mailLimitMsg, mailLimitOf, planOf } from '@/lib/tenant';
 import { isMailyEmail, MAILY_DOMAINS } from '@/lib/otp-sources';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +37,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: pinErr?.message ?? 'กรอกอีเมลและรหัสผ่าน (App Password) ให้ครบ' }, { status: 400 });
   }
   const d = parsed.data;
+  const limit = mailLimitOf(t);
+  if (!(await canAddMailbox(t))) return NextResponse.json({ error: mailLimitMsg(limit!) }, { status: 403 });
+  if (limit) d.app_id = null; // แพ็กเกจจำกัดเมลไม่มีหมวดแอป
   const isMaily = d.provider === 'maily';
   const agent = planOf(t) === 'agent';
   if (agent && !d.access_pin) return NextResponse.json({ error: 'กรุณาตั้งรหัส 4 หลักให้อีเมลนี้' }, { status: 400 });

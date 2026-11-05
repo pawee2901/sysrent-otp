@@ -6,7 +6,7 @@ import { admin } from '@/lib/supabase';
 export type Tenant = {
   id: string; slug: string; shop_name: string; logo_path: string | null;
   theme_color: string; bg_type: string; bg_value: string;
-  expires_at: string | null; active: boolean; plan?: string | null;
+  expires_at: string | null; active: boolean; plan?: string | null; mail_limit?: number | null;
 };
 
 /**
@@ -20,11 +20,34 @@ export function planOf(t: { plan?: string | null }): Plan {
   return p === 'agent' ? 'agent' : 'standard';
 }
 
-/** select ร้าน โดยลองดึงคอลัมน์ plan ก่อน ถ้าฐานข้อมูลยังไม่มีคอลัมน์นี้ให้ดึงแบบเดิม */
+/**
+ * แพ็กเกจจำกัดจำนวนเมล: จำนวนกล่องเมลที่ร้านซื้อไว้ (null = ไม่จำกัด แพ็กเกจ 259 บาท)
+ * แพ็กเกจนี้ไม่มีหมวดแอป และแก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
+ */
+export function mailLimitOf(t: { mail_limit?: number | null }): number | null {
+  const n = t.mail_limit;
+  return typeof n === 'number' && n > 0 ? n : null;
+}
+
+export const LOCKED_MSG = 'แพ็กเกจจำกัดเมลเปลี่ยนพื้นหลัง/ข้อความหน้าร้านไม่ได้ — อัปเกรดเป็นแพ็กเกจไม่จำกัดที่เว็บ SysRent';
+export const mailLimitMsg = (limit: number) =>
+  `แพ็กเกจของร้านใช้ได้ ${limit} เมล (ครบแล้ว) — ซื้อเมลเพิ่มได้ที่เว็บ SysRent`;
+
+/** แพ็กเกจจำกัดเมล: ยังเพิ่มกล่องเมลได้ไหม (นับทุกกล่อง รวมที่ปิดไว้) — ไม่จำกัด = ได้เสมอ */
+export async function canAddMailbox(t: { id: string; mail_limit?: number | null }): Promise<boolean> {
+  const limit = mailLimitOf(t);
+  if (!limit) return true;
+  const { count } = await admin().from('otp_mailboxes').select('id', { count: 'exact', head: true }).eq('tenant_id', t.id);
+  return (count ?? 0) < limit;
+}
+
+/** select ร้าน โดยลองดึงคอลัมน์ plan / mail_limit ก่อน ถ้าฐานข้อมูลยังไม่มีคอลัมน์ไหนให้ถอยทีละขั้น */
 export async function selectTenant<T>(cols: string, slug: string): Promise<T | null> {
   const q = (c: string) => admin().from('otp_tenants').select(c).eq('slug', slug).maybeSingle();
-  const withPlan = await q(`${cols}, plan`);
-  if (!withPlan.error) return (withPlan.data as T | null) ?? null;
+  for (const extra of [', plan, mail_limit', ', plan']) {
+    const r = await q(cols + extra);
+    if (!r.error) return (r.data as T | null) ?? null;
+  }
   return ((await q(cols)).data as T | null) ?? null;
 }
 

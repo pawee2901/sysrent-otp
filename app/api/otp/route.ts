@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { admin } from '@/lib/supabase';
-import { getTenant, isExpired, planOf } from '@/lib/tenant';
+import { getTenant, isExpired, mailLimitOf, planOf } from '@/lib/tenant';
 import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
 import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
@@ -100,7 +100,9 @@ export async function POST(req: Request) {
   }
 
   // อีเมลที่ร้านจัดหมวดแอปไว้ → ขอรหัสได้เฉพาะแอปนั้น ("ทุกแอป" = ไม่จำกัด · แอปของหมวดถูกปิดอยู่ = ไม่จำกัด กันลูกค้าขอไม่ได้เลย)
-  if (acc?.app_id && acc.app_id !== appId) {
+  // แพ็กเกจจำกัดเมลไม่มีหมวดแอป → ไม่ใช้หมวดที่ค้างมาจากแพ็กเกจเดิม (ร้านแก้เองไม่ได้)
+  const limit = mailLimitOf(tenant);
+  if (!limit && acc?.app_id && acc.app_id !== appId) {
     const { data: own } = await db.from('otp_apps').select('name, active').eq('id', acc.app_id).eq('tenant_id', tenant.id).maybeSingle();
     if (own?.active) {
       return NextResponse.json({ error: `อีเมลนี้ใช้ขอรหัสได้เฉพาะแอป ${own.name} — กรุณากดย้อนกลับแล้วเลือกแอป ${own.name} ค่ะ` }, { status: 403 });
@@ -131,7 +133,7 @@ export async function POST(req: Request) {
     const kw = appKeywords(app.name, [app.keywords, app.name].map((s) => (s ?? '').trim()).filter(Boolean).join(' '));
     hits = await fetchOtps({
       tenantId: tenant.id, account, keywords: kw.include.join(','), exclude: kw.exclude, digits, appCode: cloudRunAppCode(app.code, app.name),
-      skip: isChatGptApp(app.name, app.keywords ?? '') ? isPasswordChangeMail : null,
+      skip: isChatGptApp(app.name, app.keywords ?? '') ? isPasswordChangeMail : null, limit,
     });
   } catch (e) {
     console.error('[otp] fetch failed', (e as Error).message);

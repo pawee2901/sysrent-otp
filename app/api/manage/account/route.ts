@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
+import { mailLimitOf } from '@/lib/tenant';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
   const parsed = addSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const d = parsed.data;
+  if (mailLimitOf(t)) d.app_id = null; // แพ็กเกจจำกัดเมลไม่มีหมวดแอป
   if (!(await appBelongs(t.id, d.app_id))) return NextResponse.json({ error: 'ไม่พบแอปนี้' }, { status: 400 });
 
   const db = admin();
@@ -77,6 +79,7 @@ export async function PATCH(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const { id, ...fields } = parsed.data;
   if (Object.keys(fields).length === 0) return NextResponse.json({ error: 'ไม่มีข้อมูลให้แก้ไข' }, { status: 400 });
+  if (fields.app_id !== undefined && mailLimitOf(t)) return NextResponse.json({ error: 'แพ็กเกจจำกัดเมลไม่มีหมวดแอป' }, { status: 403 });
   if (!(await appBelongs(t.id, fields.app_id))) return NextResponse.json({ error: 'ไม่พบแอปนี้' }, { status: 400 });
 
   const { data, error } = await admin().from('otp_accounts').update(fields)

@@ -3,6 +3,7 @@ import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
 import { checkState, exchangeCode, tenantMsApp } from '@/lib/msgraph';
+import { canAddMailbox } from '@/lib/tenant';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,8 @@ export async function GET(req: Request) {
   const { data: existing } = await db.from('otp_mailboxes').select('id, provider')
     .eq('tenant_id', t.id).eq('email', tok.email).maybeSingle();
   if (existing && existing.provider !== 'graph') return fail('exists');
+  // เชื่อมใหม่กล่องเดิมได้เสมอ · กล่องใหม่ต้องไม่เกินจำนวนเมลของแพ็กเกจ
+  if (!existing && !(await canAddMailbox(t))) return fail('limit');
   const row = { refresh_enc: encryptSecret(tok.refresh), active: true };
   // เชื่อมใหม่สำเร็จ → ล้างสถานะ "ต้องเชื่อมใหม่" (ยังไม่รัน 0022 ก็ไม่เป็นไร)
   const fresh = { ms_status: 'ok', ms_error: null, ms_checked_at: new Date().toISOString() };
