@@ -3,7 +3,7 @@
  * ฟังก์ชันเสริม: ตัวการ์ตูนรอโหลด + ธีมพื้นหลัง/เอฟเฟกต์ตามเทศกาล
  * ⚠ ไฟล์นี้มี 2 ชุดที่เหมือนกัน: sysrantotp (แสดงจริงในเว็บร้าน) และ SysRent (ตัวอย่างตอนซื้อ) — แก้ที่หนึ่งให้คัดลอกไปอีกที่ด้วย
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /* ====================================================================== */
 /* ตัวการ์ตูนรอโหลด (SVG + CSS animation)                                  */
@@ -259,14 +259,15 @@ type Sprite = 'snow' | 'petal' | 'plum' | 'heart' | 'skylantern' | 'krathong' | 
 type Scene = 'galaxy' | 'ocean' | 'aurora' | 'autumn' | 'forest' | 'pastel' | 'gold' | 'city';
 type Motion = 'fall' | 'rise' | 'drift' | 'twinkle' | 'water' | 'hang' | 'bob';
 type Layer = { sprite: Sprite; count: number; motion: Motion; size: [number, number]; speed: [number, number]; sway?: number; colors?: string[] };
-export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean; scene?: Scene };
+/** image = รูปพื้นหลังของธีม (แสดงผ่าน ThemeBackdrop: จอแนวตั้งเต็มจอ · จอกว้างรูปอยู่กลาง + รูปเบลอด้านข้าง) · bg = สีพื้นรองรูป/พื้นหลังของธีมที่ไม่มีรูป */
+export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean; scene?: Scene; image?: string };
 
 export const BUILTIN_THEMES: Record<string, ThemeDef> = {
   loykrathong: {
     // รูปวาด (พระจันทร์ วัด แม่น้ำ กระทง อยู่ในรูปแล้ว) + เอฟเฟกต์ขยับ: โคมลอยขึ้น ดาวกะพริบ แสงไฟระยิบบนน้ำ พลุ
     // ไฟล์รูปอยู่ใน public/addons/ ทั้งเว็บ OTP และ SysRent (ตัวอย่างในร้านฟังก์ชันเสริม)
-    name: 'ลอยกระทง', emoji: '🪷', dark: true, fireworks: true,
-    bg: 'url("/addons/loykrathong.jpg") center top / cover no-repeat, linear-gradient(180deg,#0a1235 0%,#18296a 55%,#22488a 100%)',
+    name: 'ลอยกระทง', emoji: '🪷', dark: true, fireworks: true, image: '/addons/loykrathong.jpg',
+    bg: 'linear-gradient(180deg,#0a1235 0%,#18296a 55%,#22488a 100%)',
     layers: [
       { sprite: 'star', count: 30, motion: 'twinkle', size: [1, 2.4], speed: [0, 0] },
       { sprite: 'skylantern', count: 14, motion: 'rise', size: [14, 24], speed: [0.25, 0.55], sway: 0.6 },
@@ -392,15 +393,51 @@ export const BUILTIN_THEMES: Record<string, ThemeDef> = {
 export function resolveTheme(code: string, custom?: { image_url?: string; effect?: string; name?: string } | null): ThemeDef | null {
   const b = BUILTIN_THEMES[code];
   // ธีมในระบบที่แอดมินอัปรูปพื้นหลังไว้ = ใช้รูปนั้นแทนพื้นหลัง/ฉากที่วาด (โคม ดาว ฯลฯ ยังขยับเหมือนเดิม)
-  if (b && custom?.image_url) return { ...b, scene: undefined, moon: undefined, water: false, bg: `url("${custom.image_url.replace(/"/g, '')}") center top / cover no-repeat, ${b.bg}` };
+  if (b && custom?.image_url) return { ...b, scene: undefined, moon: undefined, water: false, image: custom.image_url };
   if (b) return b;
   if (!custom) return null;
   const fx = BUILTIN_THEMES[custom.effect ?? ''] ?? null;
   return {
     name: custom.name ?? 'ธีม', emoji: fx?.emoji ?? '✨', dark: fx?.dark ?? false,
-    bg: custom.image_url ? `url("${custom.image_url.replace(/"/g, '')}") center/cover no-repeat, ${fx?.bg ?? '#fff'}` : fx?.bg ?? '#fff',
+    bg: fx?.bg ?? '#fff', image: custom.image_url || undefined,
     layers: fx?.layers ?? [], moon: undefined, fireworks: fx?.fireworks, water: fx?.water,
   };
+}
+
+const cssUrl = (u: string) => `url("${u.replace(/["\\\n]/g, '')}")`;
+
+/** สีพื้น/รูปย่อของธีม (ช่องเลือกธีม ตารางแอดมิน) */
+export const themeSwatch = (t: ThemeDef | null | undefined) => (!t ? undefined : t.image ? `${cssUrl(t.image)} center 25% / cover no-repeat, ${t.bg}` : t.bg);
+
+const BACKDROP_CSS = `.tb{inset:0;overflow:hidden;container-type:size;pointer-events:none;z-index:0}
+.tb>i{position:absolute;inset:0;background-image:var(--tb-img);background-repeat:no-repeat;background-size:cover;background-position:center top}
+.tb>i+i{display:none}
+@container (min-aspect-ratio: 3/4){
+.tb>i:first-of-type{filter:blur(26px) brightness(.6) saturate(1.15);transform:scale(1.12);background-position:center}
+.tb>i+i{display:block;left:50%;right:auto;width:min(100cqw,calc(100cqh * var(--tb-ar)));transform:translateX(-50%);background-position:center;
+-webkit-mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent);mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent)}}`;
+
+/**
+ * รูปพื้นหลังของธีม — จอแนวตั้ง (มือถือ) = เต็มจอ · จอกว้าง (คอม/แท็บเล็ตแนวนอน) = รูปเต็มความสูงอยู่กลาง
+ * ด้านข้างเป็นรูปเดียวกันแบบเบลอ+หรี่ ขอบรูปค่อย ๆ จางเข้าหากัน (เดิมขยายรูปแนวตั้งเต็มความกว้าง = ซูมจนเห็นแค่ส่วนบน)
+ * contained = เต็มกล่องแม่ (ตัวอย่าง) · ไม่ใส่ = เต็มจอ · วางก่อน EffectLayer (เอฟเฟกต์ขยับทับรูป)
+ */
+export function ThemeBackdrop({ theme, contained = false }: { theme: ThemeDef | null | undefined; contained?: boolean }) {
+  const img = theme?.image;
+  const [ar, setAr] = useState(9 / 16);
+  useEffect(() => {
+    if (!img) return;
+    const im = new Image();
+    im.onload = () => { if (im.naturalWidth && im.naturalHeight) setAr(im.naturalWidth / im.naturalHeight); };
+    im.src = img;
+  }, [img]);
+  if (!img) return null;
+  return (
+    <div className="tb" aria-hidden="true" style={{ position: contained ? 'absolute' : 'fixed', ['--tb-img' as string]: cssUrl(img), ['--tb-ar' as string]: String(ar) }}>
+      <style>{BACKDROP_CSS}</style>
+      <i /><i />
+    </div>
+  );
 }
 
 type P = { x: number; y: number; vx: number; vy: number; s: number; r: number; vr: number; ph: number; c: string; base: number };

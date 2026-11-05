@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EffectLayer, LoaderArt, resolveTheme } from '@/components/addons/AddonArt';
+import { EffectLayer, LoaderArt, ThemeBackdrop, resolveTheme } from '@/components/addons/AddonArt';
 import { MusicPlayer } from '@/components/addons/MusicPlayer';
 import { SHOP_TEXTS, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
 
@@ -144,6 +144,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   return (
     <div className={`otp-wrap${theme?.dark ? ' theme-dark' : ''}`} style={theme ? { background: theme.bg, backgroundAttachment: 'fixed' } : shopBackground(bgType, bgValue)}>
       {!theme && shopBgLayer(bgType, bgValue) && <div className="shop-bg" style={shopBgLayer(bgType, bgValue)} aria-hidden="true" />}
+      {theme && <ThemeBackdrop theme={theme} />}
       {theme && <EffectLayer theme={theme} />}
       {addons?.music && <MusicPlayer url={addons.music.url} title={addons.music.title} />}
       {toast && <div className="toast">{toast}</div>}

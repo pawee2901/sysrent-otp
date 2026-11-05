@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { BUILTIN_THEMES, EffectLayer, LoaderArt, resolveTheme } from '@/components/addons/AddonArt';
+import { BUILTIN_THEMES, EffectLayer, LoaderArt, ThemeBackdrop, resolveTheme, themeSwatch } from '@/components/addons/AddonArt';
 import { MUSIC_HINT, parseMusic } from '@/lib/music';
 
 type PackImage = { name: string; url: string };
@@ -148,7 +148,7 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, icons = [], apps =
             return (
               <button key={t.code} type="button" disabled={!until} onClick={() => setF({ ...f, theme: t.code })} className={pickCls(f.theme === t.code, !until)}
                 title={until ? `ใช้ได้ถึง ${fmt(until)}` : 'ยังไม่ได้ซื้อธีมนี้ — ซื้อที่ SysRent'}>
-                <div className="h-12 rounded-xl grid place-items-center text-xl" style={{ background: def?.bg }}>{def?.emoji ?? BUILTIN_THEMES[t.effect]?.emoji ?? '✨'}</div>
+                <div className="h-12 rounded-xl grid place-items-center text-xl" style={{ background: themeSwatch(def) }}>{def?.image ? '' : def?.emoji ?? BUILTIN_THEMES[t.effect]?.emoji ?? '✨'}</div>
                 <div className="text-[11px] font-bold text-gray-700 text-center mt-1 leading-tight">{t.name}</div>
                 <div className={`text-[10px] text-center ${until ? 'text-emerald-600 font-bold' : 'text-gray-400'}`}>{until ? `ถึง ${fmt(until)}` : '🔒 ยังไม่ได้ซื้อ'}</div>
               </button>
@@ -157,6 +157,7 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, icons = [], apps =
         </div>
         {preview && (
           <div className="relative h-56 rounded-2xl overflow-hidden border border-gray-200" style={{ background: preview.bg }}>
+            <ThemeBackdrop theme={preview} contained />
             <EffectLayer theme={preview} contained />
             <div className="absolute inset-0 grid place-items-center z-[1]">
               <div className="bg-white/90 rounded-2xl px-5 py-3 text-center shadow-lg">
