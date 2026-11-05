@@ -261,12 +261,14 @@ export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean;
 
 export const BUILTIN_THEMES: Record<string, ThemeDef> = {
   loykrathong: {
-    name: 'ลอยกระทง', emoji: '🪷', dark: true, moon: '#fff6d6', water: true,
-    bg: 'linear-gradient(180deg,#0a1235 0%,#18296a 55%,#22488a 100%)',
+    // รูปวาด (พระจันทร์ วัด แม่น้ำ กระทง อยู่ในรูปแล้ว) + เอฟเฟกต์ขยับ: โคมลอยขึ้น ดาวกะพริบ แสงไฟระยิบบนน้ำ พลุ
+    // ไฟล์รูปอยู่ใน public/addons/ ทั้งเว็บ OTP และ SysRent (ตัวอย่างในร้านฟังก์ชันเสริม)
+    name: 'ลอยกระทง', emoji: '🪷', dark: true, fireworks: true,
+    bg: 'url("/addons/loykrathong.jpg") center top / cover no-repeat, linear-gradient(180deg,#0a1235 0%,#18296a 55%,#22488a 100%)',
     layers: [
-      { sprite: 'star', count: 45, motion: 'twinkle', size: [1, 2.6], speed: [0, 0] },
-      { sprite: 'skylantern', count: 18, motion: 'rise', size: [14, 26], speed: [0.25, 0.6], sway: 0.6 },
-      { sprite: 'krathong', count: 5, motion: 'water', size: [26, 36], speed: [0.15, 0.35] },
+      { sprite: 'star', count: 30, motion: 'twinkle', size: [1, 2.4], speed: [0, 0] },
+      { sprite: 'skylantern', count: 14, motion: 'rise', size: [14, 24], speed: [0.25, 0.55], sway: 0.6 },
+      { sprite: 'firefly', count: 16, motion: 'drift', size: [2, 4], speed: [0.1, 0.3], sway: 0.6, colors: ['#ffe8a3', '#ffd43b', '#fff3bf'] },
     ],
   },
   newyear: {
