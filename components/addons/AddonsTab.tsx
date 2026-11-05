@@ -21,7 +21,11 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = fals
   const themes = catalog.filter((i) => i.kind === 'theme');
   const tracks = catalog.filter((i) => i.kind === 'track');
   const musicOwned = exp('music');
-  const themeOwned = exp('theme');
+  // ธีมซื้อรายธีม · แบบเดิม "ทุกธีม" (item_code = '') ยังใช้ได้ทุกธีมจนหมดอายุ
+  const live = (d: string | null) => !!d && new Date(d).getTime() > Date.now();
+  const allThemes = live(exp('theme')) ? exp('theme') : null;
+  const themeUntil = (code: string) => allThemes ?? (live(exp('theme', code)) ? exp('theme', code) : null);
+  const themeOwned = themes.some((t) => themeUntil(t.code));
   const trackPicked = tracks.find((t) => t.media_url === f.music_url);
   const preview = useMemo(() => {
     const it = themes.find((t) => t.code === f.theme);
@@ -120,7 +124,10 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = fals
       <section className={card}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-gray-900">🎆 พื้นหลัง + เอฟเฟกต์ตามเทศกาล</h3>
-          {themeOwned ? <span className="text-[11px] font-bold text-emerald-600">ใช้ได้ถึง {fmt(themeOwned)} · เปลี่ยนธีมได้ไม่จำกัด</span> : buy('ซื้อ ฿40/เดือน')}
+          <span className="flex flex-wrap items-center gap-2">
+            {allThemes && <span className="text-[11px] font-bold text-emerald-600">ทุกธีม ใช้ได้ถึง {fmt(allThemes)}</span>}
+            {buy(themeOwned ? 'ซื้อธีมเพิ่ม' : 'ซื้อธีม (ทีละธีม)')}
+          </span>
         </div>
         <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
           <button type="button" disabled={!themeOwned} onClick={() => setF({ ...f, theme: '' })} className={pickCls(!f.theme, !themeOwned)}>
@@ -129,10 +136,13 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = fals
           </button>
           {themes.map((t) => {
             const def = resolveTheme(t.code, t);
+            const until = themeUntil(t.code);
             return (
-              <button key={t.code} type="button" disabled={!themeOwned} onClick={() => setF({ ...f, theme: t.code })} className={pickCls(f.theme === t.code, !themeOwned)}>
+              <button key={t.code} type="button" disabled={!until} onClick={() => setF({ ...f, theme: t.code })} className={pickCls(f.theme === t.code, !until)}
+                title={until ? `ใช้ได้ถึง ${fmt(until)}` : 'ยังไม่ได้ซื้อธีมนี้ — ซื้อที่ SysRent'}>
                 <div className="h-12 rounded-xl grid place-items-center text-xl" style={{ background: def?.bg }}>{def?.emoji ?? BUILTIN_THEMES[t.effect]?.emoji ?? '✨'}</div>
                 <div className="text-[11px] font-bold text-gray-700 text-center mt-1 leading-tight">{t.name}</div>
+                <div className={`text-[10px] text-center ${until ? 'text-emerald-600 font-bold' : 'text-gray-400'}`}>{until ? `ถึง ${fmt(until)}` : '🔒 ยังไม่ได้ซื้อ'}</div>
               </button>
             );
           })}
@@ -148,7 +158,7 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = fals
             </div>
           </div>
         )}
-        {!themeOwned && <p className="text-xs text-gray-500">ซื้อครั้งเดียวเลือกได้ทุกธีม เปลี่ยนตามเทศกาลได้ตลอด (ลอยกระทง ปีใหม่ คริสต์มาส ตรุษจีน สงกรานต์ ฯลฯ) — ใช้แทนพื้นหลังร้านเดิมระหว่างที่เปิดธีม</p>}
+        <p className="text-xs text-gray-500">ซื้อทีละธีมตามเทศกาล (ลอยกระทง ปีใหม่ คริสต์มาส ตรุษจีน สงกรานต์ ฯลฯ) — เลือกได้เฉพาะธีมที่ซื้อแล้ว ใช้แทนพื้นหลังร้านเดิมระหว่างที่เปิดธีม</p>
       </section>
 
       <div className="flex justify-end">

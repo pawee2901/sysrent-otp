@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
-import { shopAddons } from '@/lib/addons';
+import { ownsTheme, shopAddons } from '@/lib/addons';
 import { MUSIC_HINT, parseMusic } from '@/lib/music';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const { owned } = await shopAddons(t.id);
   const has = (kind: string, code = '') => owned.some((o) => o.kind === kind && o.item_code === code);
   if (d.loader && !has('loader', d.loader)) return NextResponse.json({ error: 'ยังไม่ได้ซื้อตัวการ์ตูนนี้ หรือหมดอายุแล้ว' }, { status: 403 });
-  if (d.theme && !has('theme')) return NextResponse.json({ error: 'ยังไม่ได้ซื้อฟังก์ชันธีมเทศกาล หรือหมดอายุแล้ว' }, { status: 403 });
+  if (d.theme && !ownsTheme(owned, d.theme)) return NextResponse.json({ error: 'ยังไม่ได้ซื้อธีมนี้ หรือหมดอายุแล้ว' }, { status: 403 });
   if (d.music_url && !has('music')) return NextResponse.json({ error: 'ยังไม่ได้ซื้อฟังก์ชันเพลง หรือหมดอายุแล้ว' }, { status: 403 });
   if (d.music_url && !parseMusic(d.music_url)) return NextResponse.json({ error: 'ลิงก์เพลงไม่ถูกต้อง — ' + MUSIC_HINT }, { status: 400 });
 
