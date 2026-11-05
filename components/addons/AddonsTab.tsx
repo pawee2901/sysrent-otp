@@ -15,6 +15,7 @@ export type AddonsData = { catalog: Item[]; owned: Owned[]; settings: Settings; 
 
 export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = false }: AddonsData & { toast: (t: string) => void; demo?: boolean }) {
   const [f, setF] = useState(settings);
+  const [saved, setSaved] = useState(settings);   // ค่าที่บันทึกล่าสุด — ส่งเฉพาะช่องที่เปลี่ยน (หน้าที่เปิดค้างไว้จะไม่ลบเพลง/ธีมที่ตั้งจากที่อื่น)
   const [busy, setBusy] = useState(false);
   const exp = (kind: Owned['kind'], code = '') => owned.find((o) => o.kind === kind && o.item_code === code)?.expires_at ?? null;
   const loaders = catalog.filter((i) => i.kind === 'loader');
@@ -35,9 +36,12 @@ export function AddonsTab({ catalog, owned, settings, buyUrl, toast, demo = fals
   async function save() {
     if (f.music_url && !parseMusic(f.music_url)) { toast('ลิงก์เพลงไม่ถูกต้อง — ' + MUSIC_HINT); return; }
     setBusy(true);
-    const r = await fetch('/api/manage/addons', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f) });
+    const changed = Object.fromEntries((Object.keys(f) as (keyof Settings)[]).filter((k) => f[k] !== saved[k]).map((k) => [k, f[k]]));
+    if (!Object.keys(changed).length) { setBusy(false); toast('ไม่มีอะไรเปลี่ยน'); return; }
+    const r = await fetch('/api/manage/addons', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changed) });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
+    if (r.ok) setSaved(f);
     toast(r.ok ? 'บันทึกฟังก์ชันเสริมแล้ว — หน้าร้านเปลี่ยนทันที' : j.error ?? 'บันทึกไม่สำเร็จ');
   }
 
