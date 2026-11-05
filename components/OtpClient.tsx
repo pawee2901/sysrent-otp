@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { SHOP_TEXTS, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
+import { ACCESS_LABEL, ACCESS_TYPES, type AccessType } from '@/lib/access';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
 type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
@@ -42,6 +43,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
   const [email, setEmail] = useState('');
   const [pin, setPin] = useState(['', '', '', '']);
   const [pinVisible, setPinVisible] = useState(false);
+  // เว็บตัวแทน: ยืนยันด้วยรหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน (ตามที่ร้านตั้งให้อีเมลนั้น)
+  const [pinType, setPinType] = useState<AccessType>('pin');
+  const [word, setWord] = useState('');
   const pinRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [status, setStatus] = useState<'' | 'loading' | 'error'>('');
   const [errMsg, setErrMsg] = useState('');
@@ -55,9 +59,10 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
   useEffect(() => () => stop(), []);
 
   function selectApp(a: AppItem) { setApp(a); setScreen('search'); setEmails([]); setErrMsg(''); setStatus(''); }
-  function goBack() { stop(); setApp(null); setEmail(''); setPin(['', '', '', '']); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('apps'); }
+  function goBack() { stop(); setApp(null); setEmail(''); setPin(['', '', '', '']); setWord(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('apps'); }
 
   const pinStr = pin.join('');
+  const secret = pinType === 'pin' ? pinStr : word.trim();
   function setPinAt(i: number, raw: string) {
     const digits = raw.replace(/\D/g, '');
     const next = [...pin];
@@ -71,11 +76,15 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
 
   async function query(appId: string, acc: string, poll = false): Promise<Hit[] | null> {
     const device = await deviceHints();
-    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, pin: needPin ? pinStr : undefined, poll, device }) });
+    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, ...(needPin ? { pin: secret, pinType } : {}), poll, device }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
-      if (j.pin_error) { stop(); setPin(['', '', '', '']); setScreen('search'); setStatus('error'); }
+      if (j.pin_error) {
+        stop(); setPin(['', '', '', '']); setScreen('search'); setStatus('error');
+        // เลือกแท็บผิด → สลับไปแท็บที่ร้านตั้งไว้ให้เลย
+        if (j.pin_type && ACCESS_TYPES.includes(j.pin_type)) { setPinType(j.pin_type); setWord(''); }
+      }
       // กล่องอีเมลของร้านเชื่อมต่อไม่ได้ → หยุดค้นหาซ้ำ แล้วบอกให้ติดต่อร้าน (รอไปก็ไม่เจอ)
       if (j.mailbox_error) { stop(); setScreen('search'); setStatus('error'); }
       return r.status === 404 ? [] : null;
@@ -88,7 +97,8 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
     const acc = email.trim();
     if (!app) return;
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acc)) { setStatus('error'); setErrMsg('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
-    if (needPin && pinStr.length !== 4) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
+    if (needPin && pinType === 'pin' && pinStr.length !== 4) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
+    if (needPin && pinType !== 'pin' && !secret) { setStatus('error'); setErrMsg(`กรุณากรอก${ACCESS_LABEL[pinType]}ก่อนนะคะ`); return; }
     setStatus('loading'); setErrMsg('');
     const first = await query(app.id, acc);
     if (first === null) { setStatus('error'); return; }
@@ -160,7 +170,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
               <button className="backbtn" onClick={goBack}>← ย้อนกลับ</button>
               <span className={`aptag ${tagClass(app.name)}`}>{app.name}</span>
             </div>
-            <div className="center-sm"><h3>{tx('search_title')}</h3><p>{texts.search_sub || (needPin ? 'กรอกอีเมล และรหัสผ่าน 4 หลักที่ได้รับจากแอดมินค่ะ' : 'ใส่ที่อยู่อีเมลของคุณเพื่อดึงรหัสยืนยันตัวล่าสุดได้ทันที')}</p></div>
+            <div className="center-sm"><h3>{tx('search_title')}</h3><p>{texts.search_sub || (needPin ? 'กรอกอีเมล และรหัส 4 หลัก / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินค่ะ' : 'ใส่ที่อยู่อีเมลของคุณเพื่อดึงรหัสยืนยันตัวล่าสุดได้ทันที')}</p></div>
             <form onSubmit={fetchOTP}>
               <div className="inp-wrap">
                 <span className="ico"><Env /></span>
@@ -169,7 +179,17 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
               </div>
               {needPin && (
                 <div className="pin-wrap">
-                  <div className="pin-lb">🔑 รหัสผ่าน 4 หลัก</div>
+                  <div className="pin-tabs" role="tablist" aria-label="ยืนยันด้วย">
+                    {ACCESS_TYPES.map((t) => (
+                      <button key={t} type="button" role="tab" aria-selected={pinType === t} className={`pin-tab${pinType === t ? ' on' : ''}`}
+                        onClick={() => { setPinType(t); setStatus(''); }}>{{ pin: '🔑 รหัส 4 หลัก', username: '👤 ชื่อยูส', email: '✉️ อีเมล' }[t]}</button>
+                    ))}
+                  </div>
+                  {pinType !== 'pin' ? (
+                    <input className="otp-input pin-word" type={pinType === 'email' ? 'email' : 'text'} value={word} autoComplete="off" autoCapitalize="none" spellCheck={false}
+                      maxLength={pinType === 'email' ? 120 : 40} placeholder={pinType === 'email' ? 'อีเมลตัวแทนที่ได้รับจากแอดมิน' : 'ชื่อยูสที่ได้รับจากแอดมิน'}
+                      onChange={(e) => { setWord(e.target.value); setStatus(''); }} />
+                  ) : (<>
                   <div className="pin-row">
                     {pin.map((d, i) => (
                       <input key={i} ref={(el) => { pinRefs.current[i] = el; }} className={`pin-box${d ? ' filled' : ''}`}
@@ -184,6 +204,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
                     ))}
                   </div>
                   <button type="button" className="pin-eye" onClick={() => setPinVisible((v) => !v)}>{pinVisible ? '🙈 ซ่อนรหัส' : '👁 แสดงรหัส'}</button>
+                  </>)}
                 </div>
               )}
               <button type="submit" className="otp-btn" disabled={status === 'loading'}>{tx('button')}</button>

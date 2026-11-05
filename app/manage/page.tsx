@@ -44,7 +44,7 @@ export default async function ManagePage() {
     db.from('otp_apps').select('id, name, code, keywords, logo_path, bg_color, border_color, active').eq('tenant_id', t.id).order('sort'),
     db.from('otp_mailboxes').select('id, email, host, active, provider, pass_enc').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_api_providers').select('id, name, type, token').eq('tenant_id', t.id).order('created_at'),
-    db.from('otp_accounts').select('id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
+    db.from('otp_accounts').select('id, email, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc, notify_discord').eq('id', t.id).maybeSingle(),
   ]);
   const host = (await headers()).get('host') ?? '';

@@ -1,5 +1,6 @@
 'use client';
 import { SHOP_TEXTS, TEXT_MAX, bgImages, joinBgImages, type ShopTexts } from '@/lib/shop-texts';
+import { ACCESS_LABEL, ACCESS_TYPES, accessBadge, accessProblem, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DiscordGuide } from '@/components/DiscordGuide';
@@ -8,7 +9,7 @@ import { WhatsNew } from '@/components/WhatsNew';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
-export type MAcc = { id: string; email: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
+export type MAcc = { id: string; email: string; access_pin: string; access_type?: AccessType; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
 
@@ -163,7 +164,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         onSaved={(it, isNew) => { setApiList((l) => isNew ? [...l, it] : l.map((x) => x.id === it.id ? it : x)); toast('บันทึก API Key เรียบร้อยแล้ว'); }} onErr={toast} />}
       {guide && <GuideModal onClose={() => setGuide(false)} />}
       {pinModal && <PinModal target={pinModal} onClose={() => setPinModal(null)} onErr={toast}
-        onSaved={(a) => { setAccList((l) => l.some((x) => x.id === a.id) ? l.map((x) => x.id === a.id ? a : x) : [...l, a]); toast(a.access_pin ? 'ตั้งรหัสผ่านเรียบร้อยแล้ว' : 'ลบรหัสผ่านแล้ว (อีเมลนี้จะขอรหัสไม่ได้จนกว่าจะตั้งใหม่)'); }} />}
+        onSaved={(a) => { setAccList((l) => l.some((x) => x.id === a.id) ? l.map((x) => x.id === a.id ? a : x) : [...l, a]); toast(a.access_pin ? `ตั้ง${ACCESS_LABEL[accessTypeOf(a.access_type)]}เรียบร้อยแล้ว` : 'ลบรหัสผ่านแล้ว (อีเมลนี้จะขอรหัสไม่ได้จนกว่าจะตั้งใหม่)'); }} />}
     </div>
   );
 }
@@ -445,9 +446,9 @@ function MailboxTab({ agent, mailLimit, boxes, setBoxes, accs, setAccs, apps: al
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${r.box.has_pin ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
                     <i className="fa-solid fa-lock" /><span>{r.box.has_pin ? 'PIN Maily ✓' : 'ตั้ง PIN Maily'}</span>
                   </button>}
-                  {agent && <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="รหัส 4 หลักที่ลูกค้าต้องกรอกก่อนกดขอรหัส"
+                  {agent && <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="สิ่งที่ลูกค้าต้องกรอกก่อนกดขอรหัส (รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน)"
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
-                    <i className="fa-solid fa-key" /><span>{acc?.access_pin ? `รหัส ${acc.access_pin}` : 'ตั้งรหัส 4 หลัก'}</span>
+                    <i className={`fa-solid ${accessTypeOf(acc?.access_type) === 'pin' ? 'fa-key' : accessTypeOf(acc?.access_type) === 'email' ? 'fa-at' : 'fa-user'}`} /><span className="max-w-[160px] truncate">{acc?.access_pin ? accessBadge(accessTypeOf(acc.access_type), acc.access_pin) : 'ตั้งรหัสยืนยัน'}</span>
                   </button>}
                   {/* หมวดแอป — ทุกแพ็กเกจ (เว็บปกติยังไม่มีแถวตั้งค่า → สร้างให้ตอนเลือก) */}
                   {(acc || !agent) && !mailLimit && (
@@ -488,7 +489,7 @@ function MailboxTab({ agent, mailLimit, boxes, setBoxes, accs, setAccs, apps: al
               <div key={a.id} className="border border-gray-200/80 rounded-xl p-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-gray-700 truncate" title={a.email}>{a.email}</span>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button type="button" onClick={() => openPin({ email: a.email, acc: a })} className={`text-[10px] font-bold px-2 py-1 rounded-lg border ${a.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'}`}><i className="fa-solid fa-key mr-1" />{a.access_pin || 'ไม่มีรหัส'}</button>
+                  <button type="button" onClick={() => openPin({ email: a.email, acc: a })} className={`text-[10px] font-bold px-2 py-1 rounded-lg border ${a.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'}`}><i className="fa-solid fa-key mr-1" />{a.access_pin ? accessBadge(accessTypeOf(a.access_type), a.access_pin) : 'ไม่มีรหัส'}</button>
                   <button type="button" title="ลบ" onClick={async () => { if (!confirm(`ลบอีเมล "${a.email}"?`)) return; const res = await fetch(`/api/manage/account?id=${a.id}`, { method: 'DELETE' }); if (res.ok) { setAccs((l) => l.filter((x) => x.id !== a.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
                     className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center"><i className="fa-regular fa-trash-can text-xs" /></button>
                 </div>
@@ -501,19 +502,57 @@ function MailboxTab({ agent, mailLimit, boxes, setBoxes, accs, setAccs, apps: al
   );
 }
 
+/** เลือกวิธียืนยันของอีเมล (รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน) + ช่องกรอกค่า */
+function AccessInput({ type, value, onType, onValue, onEnter, big = false }: {
+  type: AccessType; value: string; onType: (t: AccessType) => void; onValue: (v: string) => void; onEnter?: () => void; big?: boolean;
+}) {
+  const ICON: Record<AccessType, string> = { pin: 'fa-key', username: 'fa-user', email: 'fa-at' };
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-3 gap-1 p-1 bg-gray-100 rounded-xl">
+        {ACCESS_TYPES.map((t) => (
+          <button key={t} type="button" onClick={() => { if (t !== type) { onType(t); onValue(t === 'pin' ? randomPin() : ''); } }}
+            className={`py-1.5 rounded-lg text-[11px] font-bold transition-all ${type === t ? 'bg-white text-purple-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+            <i className={`fa-solid ${ICON[t]} mr-1`} />{ACCESS_LABEL[t]}
+          </button>
+        ))}
+      </div>
+      {type === 'pin' ? (
+        <div className="flex items-center gap-2">
+          <input value={value} inputMode="numeric" maxLength={4} placeholder="••••" autoComplete="off"
+            onChange={(e) => onValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) { e.preventDefault(); onEnter(); } }}
+            className={`flex-1 min-w-0 rounded-xl border border-gray-200 font-mono text-center focus:ring-2 focus:ring-purple-600 outline-none ${big ? 'px-4 py-3 text-2xl tracking-[0.5em]' : 'px-3 py-2 text-sm tracking-[0.3em]'}`} />
+          <button type="button" onClick={() => onValue(randomPin())} className="px-3 py-2 text-[11px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-xl flex-shrink-0">สุ่ม</button>
+        </div>
+      ) : (
+        <input value={value} type={type === 'email' ? 'email' : 'text'} maxLength={type === 'email' ? 120 : 40} autoComplete="off"
+          placeholder={type === 'email' ? 'อีเมลของตัวแทน เช่น agent01@gmail.com' : 'ชื่อยูสของตัวแทน เช่น agent01'}
+          onChange={(e) => onValue(e.target.value.replace(/\s/g, ''))}
+          onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) { e.preventDefault(); onEnter(); } }}
+          className={`w-full rounded-xl border border-gray-200 focus:ring-2 focus:ring-purple-600 outline-none ${big ? 'px-4 py-3 text-sm' : 'px-3 py-2 text-xs'}`} />
+      )}
+      <p className="text-[10px] text-gray-400">{type === 'pin' ? 'ลูกค้ากรอกอีเมลร้าน + รหัส 4 หลักนี้' : `ลูกค้ากรอกอีเมลร้าน + ${ACCESS_LABEL[type]}นี้ (ไม่สนตัวพิมพ์เล็ก-ใหญ่)`}</p>
+    </div>
+  );
+}
+
 function PinModal({ target, onClose, onSaved, onErr }: { target: PinTarget; onClose: () => void; onSaved: (a: MAcc) => void; onErr: (t: string) => void }) {
   const { email, acc } = target;
+  const [type, setType] = useState<AccessType>(accessTypeOf(acc?.access_type));
   const [pin, setPin] = useState(acc?.access_pin ?? '');
   const [busy, setBusy] = useState(false);
   async function save(clear = false) {
-    const v = clear ? '' : pin;
-    if (!clear && !/^\d{4}$/.test(v)) { onErr('รหัสผ่านต้องเป็นตัวเลข 4 หลักค่ะ'); return; }
-    if (clear && !confirm('ลบรหัสผ่านของอีเมลนี้? ลูกค้าจะขอรหัสไม่ได้จนกว่าจะตั้งใหม่')) return;
+    const v = clear ? '' : normalizeAccess(type, pin);
+    const bad = clear ? null : (v ? accessProblem(type, v) : `กรุณากรอก${ACCESS_LABEL[type]}`);
+    if (bad) { onErr(bad); return; }
+    if (clear && !confirm('ลบรหัสยืนยันของอีเมลนี้? ลูกค้าจะขอรหัสไม่ได้จนกว่าจะตั้งใหม่')) return;
     setBusy(true);
     let item: MAcc | undefined; let error: string | undefined;
-    if (acc) ({ item, error } = await patchAcc(acc.id, { access_pin: v }));
+    const body = clear ? { access_pin: '' } : { access_pin: v, access_type: type };
+    if (acc) ({ item, error } = await patchAcc(acc.id, body));
     else {
-      const r = await fetch('/api/manage/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, access_pin: v }) });
+      const r = await fetch('/api/manage/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, ...body }) });
       const j = await r.json().catch(() => ({}));
       if (r.ok) item = j.item as MAcc; else error = j.error ?? 'บันทึกไม่สำเร็จ';
     }
@@ -522,15 +561,11 @@ function PinModal({ target, onClose, onSaved, onErr }: { target: PinTarget; onCl
     onSaved(item); onClose();
   }
   return (
-    <Modal title="รหัสผ่านลูกค้า 4 หลัก" icon="fa-solid fa-key" onClose={onClose}>
+    <Modal title="ลูกค้ายืนยันด้วยอะไร" icon="fa-solid fa-key" onClose={onClose}>
       <p className="text-xs text-gray-500 text-center -mt-2 break-all">{email}</p>
-      <input value={pin} autoFocus inputMode="numeric" maxLength={4} placeholder="••••"
-        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } }}
-        className="w-full px-4 py-3 rounded-2xl border border-gray-200 text-2xl font-mono tracking-[0.5em] text-center focus:ring-2 focus:ring-purple-600 outline-none" />
+      <AccessInput type={type} value={pin} onType={setType} onValue={setPin} onEnter={() => save()} big />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
-          <button type="button" onClick={() => setPin(randomPin())} className="px-3 py-2 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-xl">สุ่มรหัส</button>
           {acc?.access_pin && <button type="button" disabled={busy} onClick={() => save(true)} className="px-3 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl">ลบรหัส</button>}
         </div>
         <div className="flex gap-2">
@@ -919,6 +954,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState(randomPin);
+  const [pinType, setPinType] = useState<AccessType>('pin');
   const [appId, setAppId] = useState('');
   const [mailyPin, setMailyPin] = useState('');
   const [busy, setBusy] = useState(false);
@@ -927,10 +963,11 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
     const maily = kind === 'maily';
     if (maily && mailyPin && mailyPin.length !== 6) { onErr('PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลักค่ะ'); return; }
     if (!email.trim() || (!maily && password.trim().length < 4)) { onErr(maily ? 'กรอกอีเมล' : 'กรอกอีเมลและ App Password'); return; }
-    if (agent && !/^\d{4}$/.test(pin)) { onErr('รหัสผ่านลูกค้าต้องเป็นตัวเลข 4 หลักค่ะ'); return; }
+    const access = normalizeAccess(pinType, pin);
+    if (agent) { const bad = access ? accessProblem(pinType, access) : `กรุณากรอก${ACCESS_LABEL[pinType]}ให้ลูกค้า`; if (bad) { onErr(bad); return; } }
     setBusy(true);
     const r = await fetch('/api/manage/mailbox', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: pin } : {}), app_id: appId || null }) });
+      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: access, access_type: pinType } : {}), app_id: appId || null }) });
     const j = await r.json().catch(() => ({})); setBusy(false);
     if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
     onAdded(j.box as MBox, (j.account as MAcc | null) ?? null); onClose();
@@ -953,12 +990,11 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" autoComplete="new-password" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-purple-600 outline-none" />
           <p className="text-[10px] text-gray-400">* ไม่ใช่รหัสผ่าน Gmail ปกติ — สร้างจากบัญชี Google · <button type="button" onClick={onGuide} className="font-bold text-purple-700 hover:underline"><i className="fa-solid fa-book-open mr-0.5" />ดูวิธีหา App Password (มีภาพ)</button></p>
         </div>}
-        <div className={agent ? 'grid grid-cols-2 gap-3' : ''}>
-          {agent && <div className="space-y-1.5">
-            <label className="text-xs font-bold text-gray-700">รหัส 4 หลักให้ลูกค้า <span className="text-rose-500">*</span></label>
-            <input value={pin} inputMode="numeric" maxLength={4} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="เช่น 1234" className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm font-mono tracking-[0.3em] text-center focus:ring-2 focus:ring-purple-600 outline-none" />
-            <button type="button" onClick={() => setPin(randomPin())} className="text-[10px] font-bold text-purple-700 hover:underline">สุ่มรหัสใหม่</button>
-          </div>}
+        {agent && <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-700">ลูกค้ายืนยันด้วย <span className="text-rose-500">*</span></label>
+          <AccessInput type={pinType} value={pin} onType={setPinType} onValue={setPin} />
+        </div>}
+        <div>
           {apps.length > 0 && <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700">หมวดแอป <span className="text-gray-400 font-medium">— ขอรหัสได้เฉพาะแอปนี้</span></label>
             <select value={appId} onChange={(e) => setAppId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs bg-white focus:ring-2 focus:ring-purple-600 outline-none">
@@ -967,7 +1003,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
             </select>
           </div>}
         </div>
-        <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ' + รหัส 4 หลัก' : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : ''}</p>
+        <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ` + ${ACCESS_LABEL[pinType]}` : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : ''}</p>
         <div className="pt-2 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
           <button type="submit" disabled={busy} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm">{busy ? 'กำลังบันทึก…' : 'บันทึกอีเมล'}</button>

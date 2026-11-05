@@ -7,6 +7,7 @@ import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
 import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
 import { deviceLabel } from '@/lib/device';
+import { ACCESS_LABEL, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -14,7 +15,8 @@ export const maxDuration = 30;
 const schema = z.object({
   appId: z.string().uuid(),
   account: z.string().trim().email().max(120),
-  pin: z.string().trim().max(8).optional(),
+  pin: z.string().trim().max(120).optional(),       // รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน (ตามที่ร้านตั้งให้อีเมลนี้)
+  pinType: z.enum(['pin', 'username', 'email']).optional(),
   poll: z.boolean().optional(),   // หน้ารหัสค้นซ้ำอัตโนมัติ (ไม่นับเป็นการค้นหาของลูกค้า)
   device: z.object({ model: z.string().max(80).optional(), platform: z.string().max(40).optional(), platformVersion: z.string().max(40).optional() }).optional(),
 });
@@ -33,10 +35,10 @@ async function searchStats(db: ReturnType<typeof admin>, tenantId: string, accou
 }
 
 const RATE_PER_MIN = 6;        // ขอรหัสได้ไม่เกิน 6 ครั้ง/นาที ต่อร้าน-ต่ออีเมล
-const PIN_MAX_FAILS = 5;       // กรอกรหัส 4 หลักผิดได้กี่ครั้ง
+const PIN_MAX_FAILS = 5;       // กรอกรหัส/ชื่อยูส/อีเมลยืนยันผิดได้กี่ครั้ง
 const PIN_LOCK_MS = 15 * 60_000;
 
-type Account = { id: string; access_pin: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
+type Account = { id: string; access_pin: string; access_type: string; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 
 export async function POST(req: Request) {
   const started = Date.now();
@@ -48,7 +50,6 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const { appId } = parsed.data;
   const account = parsed.data.account.toLowerCase();
-  const pin = (parsed.data.pin ?? '').replace(/\D/g, '');
 
   const db = admin();
   // ถามฐานข้อมูลพร้อมกัน (แอป + จำนวนครั้งที่ขอใน 1 นาที)
@@ -65,7 +66,7 @@ export async function POST(req: Request) {
   let acc: Account | null = null;
   if (planOf(tenant) === 'agent') {
     const { data } = await db.from('otp_accounts')
-      .select('id, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active')
+      .select('id, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active')
       .eq('tenant_id', tenant.id).eq('email', account).maybeSingle();
     acc = (data as Account | null) ?? null;
     const pinFail = (error: string, extra: Record<string, unknown> = {}) =>
@@ -73,28 +74,33 @@ export async function POST(req: Request) {
 
     if (!acc || !acc.access_pin) return pinFail('อีเมลนี้ยังไม่ได้รับรหัสผ่านจากแอดมิน จึงยังกดขอรหัสไม่ได้ (กรุณาติดต่อแอดมินร้านค่ะ)');
     if (!acc.active) return NextResponse.json({ error: 'อีเมลนี้ถูกปิดล็อกการใช้งานชั่วคราวจากผู้ดูแลระบบ (กรุณาติดต่อแอดมิน)' }, { status: 403 });
-    if (pin.length !== 4) return pinFail('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนกดขอรหัสค่ะ');
+    // ร้านเลือกวิธียืนยันรายอีเมล: รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน
+    const type: AccessType = accessTypeOf(acc.access_type);
+    const label = ACCESS_LABEL[type];
+    if (parsed.data.pinType && parsed.data.pinType !== type) return pinFail(`อีเมลนี้ต้องยืนยันด้วย "${label}" — กรุณาเลือกแท็บ ${label} แล้วกรอกใหม่ค่ะ`, { pin_type: type });
+    const pin = normalizeAccess(type, parsed.data.pin ?? '');
+    if (type === 'pin' ? pin.length !== 4 : !pin) return pinFail(type === 'pin' ? 'กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนกดขอรหัสค่ะ' : `กรุณากรอก${label}ก่อนกดขอรหัสค่ะ`);
 
     const key = createHash('sha256').update(`${tenant.id}|${account}|${ip ?? ''}`).digest('hex');
     const { data: att } = await db.from('otp_pin_attempts').select('fails, locked_until').eq('attempt_key', key).maybeSingle();
     if (att?.locked_until && new Date(att.locked_until).getTime() > Date.now()) {
       const wait = Math.ceil((new Date(att.locked_until).getTime() - Date.now()) / 60_000);
-      return pinFail(`กรอกรหัสผ่านผิดหลายครั้งเกินไป กรุณารอประมาณ ${wait} นาทีแล้วลองใหม่ค่ะ`, { locked: true });
+      return pinFail(`กรอกข้อมูลยืนยันผิดหลายครั้งเกินไป กรุณารอประมาณ ${wait} นาทีแล้วลองใหม่ค่ะ`, { locked: true });
     }
-    const a = Buffer.from(acc.access_pin), b = Buffer.from(pin);
+    const a = Buffer.from(normalizeAccess(type, acc.access_pin)), b = Buffer.from(pin);
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       let fails = (att?.fails ?? 0) + 1;
       let locked: string | null = null;
       if (fails >= PIN_MAX_FAILS) { locked = new Date(Date.now() + PIN_LOCK_MS).toISOString(); fails = 0; }
       await db.from('otp_pin_attempts').upsert({ attempt_key: key, fails, locked_until: locked });
-      if (locked) return pinFail(`กรอกรหัสผ่านผิดครบ ${PIN_MAX_FAILS} ครั้ง ระบบล็อกไว้ 15 นาทีค่ะ`, { locked: true });
-      return pinFail(`รหัสผ่านไม่ถูกต้อง (ลองได้อีก ${PIN_MAX_FAILS - fails} ครั้ง)`);
+      if (locked) return pinFail(`กรอก${label}ผิดครบ ${PIN_MAX_FAILS} ครั้ง ระบบล็อกไว้ 15 นาทีค่ะ`, { locked: true });
+      return pinFail(`${label}ไม่ถูกต้อง (ลองได้อีก ${PIN_MAX_FAILS - fails} ครั้ง)`);
     }
     if (att) await db.from('otp_pin_attempts').delete().eq('attempt_key', key);
   } else {
     // เว็บปกติ: ไม่มีรหัส 4 หลัก แต่ร้านตั้งค่า Netflix 4/6 หลักรายอีเมลได้
     const { data } = await db.from('otp_accounts')
-      .select('id, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active')
+      .select('id, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active')
       .eq('tenant_id', tenant.id).eq('email', account).maybeSingle();
     acc = (data as Account | null) ?? null;
   }

@@ -3,12 +3,21 @@ import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { mailLimitOf } from '@/lib/tenant';
+import { ACCESS_TYPES, accessProblem, normalizeAccess } from '@/lib/access';
 
 export const dynamic = 'force-dynamic';
 
 const UUID = /^[0-9a-f-]{36}$/i;
-const COLS = 'id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active';
-const pin = z.string().trim().regex(/^(\d{4})?$/, 'รหัสผ่านต้องเป็นตัวเลข 4 หลัก');
+const COLS = 'id, email, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active';
+// ค่าที่ลูกค้าต้องกรอก: รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน — ตรวจคู่กับ access_type (ไม่ส่งชนิด = รหัส 4 หลักแบบเดิม)
+const pin = z.string().trim().max(120);
+const accessType = z.enum(ACCESS_TYPES);
+/** จัดรูป + ตรวจค่าตามชนิด → ข้อความผิดพลาด หรือ null */
+function fixAccess(d: { access_pin?: string; access_type?: (typeof ACCESS_TYPES)[number] }): string | null {
+  if (d.access_pin === undefined) return d.access_type ? 'กรอกค่าที่ลูกค้าต้องใช้ยืนยันด้วย' : null;
+  d.access_pin = normalizeAccess(d.access_type ?? 'pin', d.access_pin);
+  return accessProblem(d.access_type ?? 'pin', d.access_pin);
+}
 const appId = z.string().regex(UUID).nullable();
 
 function dbError(e: { code?: string; message: string }) {
@@ -26,6 +35,7 @@ async function appBelongs(tenantId: string, id: string | null | undefined) {
 const addSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(120),
   access_pin: pin.default(''),
+  access_type: accessType.default('pin'),
   app_id: appId.optional(),
 });
 
@@ -36,6 +46,8 @@ export async function POST(req: Request) {
   const parsed = addSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const d = parsed.data;
+  const bad = fixAccess(d);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   if (mailLimitOf(t)) d.app_id = null; // แพ็กเกจจำกัดเมลไม่มีหมวดแอป
   if (!(await appBelongs(t.id, d.app_id))) return NextResponse.json({ error: 'ไม่พบแอปนี้' }, { status: 400 });
 
@@ -46,7 +58,7 @@ export async function POST(req: Request) {
 
   if (existing) {
     const { data, error } = await db.from('otp_accounts').update({
-      access_pin: d.access_pin || existing.access_pin, app_id: d.app_id ?? null,
+      ...(d.access_pin ? { access_pin: d.access_pin, access_type: d.access_type } : {}), app_id: d.app_id ?? null,
     }).eq('id', existing.id).select(COLS).single();
     if (error) return dbError(error);
     return NextResponse.json({ ok: true, item: data, updated: true });
@@ -56,7 +68,7 @@ export async function POST(req: Request) {
   if ((count ?? 0) >= 5000) return NextResponse.json({ error: 'เพิ่มได้สูงสุด 5000 อีเมล' }, { status: 400 });
 
   const { data, error } = await db.from('otp_accounts').insert({
-    tenant_id: t.id, email: d.email, access_pin: d.access_pin, app_id: d.app_id ?? null,
+    tenant_id: t.id, email: d.email, access_pin: d.access_pin, access_type: d.access_type, app_id: d.app_id ?? null,
   }).select(COLS).single();
   if (error) return dbError(error);
   return NextResponse.json({ ok: true, item: data });
@@ -65,6 +77,7 @@ export async function POST(req: Request) {
 const editSchema = z.object({
   id: z.string().regex(UUID),
   access_pin: pin.optional(),
+  access_type: accessType.optional(),
   app_id: appId.optional(),
   active: z.boolean().optional(),
   netflix_4digit: z.boolean().optional(),
@@ -78,6 +91,8 @@ export async function PATCH(req: Request) {
   const parsed = editSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const { id, ...fields } = parsed.data;
+  const bad = fixAccess(fields);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   if (Object.keys(fields).length === 0) return NextResponse.json({ error: 'ไม่มีข้อมูลให้แก้ไข' }, { status: 400 });
   if (fields.app_id !== undefined && mailLimitOf(t)) return NextResponse.json({ error: 'แพ็กเกจจำกัดเมลไม่มีหมวดแอป' }, { status: 403 });
   if (!(await appBelongs(t.id, fields.app_id))) return NextResponse.json({ error: 'ไม่พบแอปนี้' }, { status: 400 });

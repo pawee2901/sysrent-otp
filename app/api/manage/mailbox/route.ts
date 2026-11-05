@@ -5,6 +5,7 @@ import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
 import { canAddMailbox, mailLimitMsg, mailLimitOf, planOf } from '@/lib/tenant';
 import { isMailyEmail, MAILY_DOMAINS } from '@/lib/otp-sources';
+import { ACCESS_TYPES, accessProblem, normalizeAccess } from '@/lib/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,8 @@ const schema = z.object({
   host: z.string().trim().max(120).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   password: z.string().max(200).optional(),  // App Password ของกล่องร้าน (Maily ไม่ต้องใช้ — อ่านด้วย token ในหน้า API)
-  access_pin: z.string().trim().regex(/^(\d{4})?$/, 'รหัสผ่านลูกค้าต้องเป็นตัวเลข 4 หลัก').optional(),
+  access_pin: z.string().trim().max(120).optional(),   // รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน (ตาม access_type)
+  access_type: z.enum(ACCESS_TYPES).default('pin'),
   maily_pin: z.string().trim().regex(/^(\d{6})?$/, 'PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลัก').optional(),  // PIN ของกล่องฝั่ง Maily (ถ้าตั้งไว้)
   app_id: z.string().regex(/^[0-9a-f-]{36}$/i).nullable().optional(),
 });
@@ -42,7 +44,10 @@ export async function POST(req: Request) {
   if (limit) d.app_id = null; // แพ็กเกจจำกัดเมลไม่มีหมวดแอป
   const isMaily = d.provider === 'maily';
   const agent = planOf(t) === 'agent';
-  if (agent && !d.access_pin) return NextResponse.json({ error: 'กรุณาตั้งรหัส 4 หลักให้อีเมลนี้' }, { status: 400 });
+  d.access_pin = normalizeAccess(d.access_type, d.access_pin ?? '');
+  if (agent && !d.access_pin) return NextResponse.json({ error: d.access_type === 'pin' ? 'กรุณาตั้งรหัส 4 หลักให้อีเมลนี้' : 'กรุณากรอกชื่อยูส / อีเมลตัวแทนของอีเมลนี้' }, { status: 400 });
+  const accessErr = accessProblem(d.access_type, d.access_pin);
+  if (agent && accessErr) return NextResponse.json({ error: accessErr }, { status: 400 });
   if (!isMaily && (d.password ?? '').trim().length < 4) return NextResponse.json({ error: 'กรอก App Password ให้ครบ' }, { status: 400 });
   if (isMaily && !isMailyEmail(d.email)) return NextResponse.json({ error: `อีเมล Maily ต้องเป็นโดเมน ${MAILY_DOMAINS.map((x) => '@' + x).join(', ')}` }, { status: 400 });
   const db = admin();
@@ -81,8 +86,8 @@ export async function POST(req: Request) {
   if (!agent && !d.app_id) return NextResponse.json({ ok: true, box, account: null });
 
   // ดัชนี unique เป็น lower(email) จึง upsert ตรง ๆ ไม่ได้ → หาก่อนแล้วค่อยอัปเดต/เพิ่ม
-  const COLS = 'id, email, access_pin, app_id, netflix_4digit, netflix_6digit_allowed, active';
-  const fields = agent ? { access_pin: d.access_pin!, app_id: d.app_id ?? null } : { app_id: d.app_id ?? null };
+  const COLS = 'id, email, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active';
+  const fields = agent ? { access_pin: d.access_pin, access_type: d.access_type, app_id: d.app_id ?? null } : { app_id: d.app_id ?? null };
   const { data: old } = await db.from('otp_accounts').select('id').eq('tenant_id', t.id).eq('email', d.email).maybeSingle();
   const { data: acc, error: accErr } = old
     ? await db.from('otp_accounts').update(fields).eq('id', old.id).select(COLS).single()
