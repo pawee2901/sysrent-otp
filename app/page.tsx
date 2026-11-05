@@ -55,6 +55,12 @@ export default async function Home() {
     shopAddons(tenant.id), // ฟังก์ชันเสริมที่ซื้อจาก SysRent (ตัวการ์ตูนรอโหลด / เพลง / ธีมเทศกาล)
   ]);
 
+  // เว็บตัวแทน: ทุกอีเมลใช้รหัส 4 หลัก → ช่องรหัส 4 ช่องแบบเดิม · มีชื่อยูส/อีเมลตัวแทน → ช่องเดียวรับได้ทุกแบบ (ลูกค้าไม่ต้องเลือก)
+  // ยังไม่รัน 0009 (ไม่มีคอลัมน์ access_type) = รหัส 4 หลักทั้งหมด
+  const agent = planOf(tenant) === 'agent';
+  const { count: nonPin } = agent
+    ? await admin().from('otp_accounts').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).neq('access_type', 'pin').neq('access_pin', '')
+    : { count: 0 };
   // แพ็กเกจจำกัดเมล: ใช้ข้อความ/พื้นหลังมาตรฐาน (ค่าที่ค้างจากแพ็กเกจเดิมไม่แสดง)
   const limited = !!mailLimitOf(tenant);
   return (
@@ -62,7 +68,8 @@ export default async function Home() {
       shopName={tenant.shop_name}
       logo={tenant.logo_path}
       apps={(apps ?? []) as AppItem[]}
-      needPin={planOf(tenant) === 'agent'} // เว็บ OTP สำหรับตัวแทน: ใส่รหัส 4 หลักเฉพาะเมล
+      needPin={agent} // เว็บ OTP สำหรับตัวแทน: ใส่รหัสยืนยันเฉพาะเมล
+      anyCode={(nonPin ?? 0) > 0}
       texts={textRes.error || limited ? {} : cleanTexts(textRes.data?.texts)}
       bgType={limited ? 'color' : tenant.bg_type}
       bgValue={limited ? '#ffffff' : tenant.bg_value}

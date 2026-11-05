@@ -253,7 +253,7 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 .pin-box.filled { background:#f4f4f5; }
 .pin-eye { background:none; border:0; font:inherit; font-size:11px; font-weight:600; color:#9ca3af; cursor:pointer; }
 .pin-eye:hover { color:#3f3f46; }
-/* เว็บตัวแทน: เลือกยืนยันด้วยรหัส 4 หลัก / ชื่อยูส / อีเมล */.pin-tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; padding:4px; background:#f3f4f6; border-radius:14px; width:100%; }.pin-tab { border:0; background:none; font:inherit; font-size:12px; font-weight:700; color:#6b7280; padding:8px 4px; border-radius:10px; cursor:pointer; white-space:nowrap; }.pin-tab.on { background:#fff; color:#6d28d9; box-shadow:0 1px 3px rgba(0,0,0,.08); }.pin-word { width:100%; text-align:center; }
+/* เว็บตัวแทน: ช่องรหัส / ชื่อยูส / อีเมลตัวแทน (ช่องเดียว) */.pin-word { width:100%; text-align:center; }
 
 /* ===== ชิปแยกดูอีเมลตามแอป (หลังบ้าน) ===== */
 .adm .app-chip { display:inline-flex; align-items:center; gap:.35rem; font-size:11px; font-weight:700; padding:.35rem .7rem; border-radius:999px; background:#fff; border:1px solid #E9D5FF; color:#6B21A8; cursor:pointer; transition:all .2s; }
