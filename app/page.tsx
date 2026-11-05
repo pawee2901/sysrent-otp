@@ -4,6 +4,7 @@ import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, mailLimitOf, planOf } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
 import { cleanTexts } from '@/lib/shop-texts';
+import { shopAddons } from '@/lib/addons';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,12 +46,13 @@ export default async function Home() {
     return <Center title="เว็บนี้ถูกระงับชั่วคราว" body="ร้านยังไม่ได้ต่ออายุการใช้งาน กรุณาติดต่อร้านค้าที่คุณใช้บริการ" />;
   }
 
-  const [{ data: apps }, textRes] = await Promise.all([
+  const [{ data: apps }, textRes, addons] = await Promise.all([
     admin().from('otp_apps')
       .select('id, name, code, logo_path, bg_color, border_color')
       .eq('tenant_id', tenant.id).eq('active', true).order('sort'),
     // ยังไม่รัน 0007 = ไม่มีคอลัมน์ texts → ใช้ข้อความเดิม
     admin().from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle(),
+    shopAddons(tenant.id), // ฟังก์ชันเสริมที่ซื้อจาก SysRent (ตัวการ์ตูนรอโหลด / เพลง / ธีมเทศกาล)
   ]);
 
   // แพ็กเกจจำกัดเมล: ใช้ข้อความ/พื้นหลังมาตรฐาน (ค่าที่ค้างจากแพ็กเกจเดิมไม่แสดง)
@@ -64,6 +66,7 @@ export default async function Home() {
       texts={textRes.error || limited ? {} : cleanTexts(textRes.data?.texts)}
       bgType={limited ? 'color' : tenant.bg_type}
       bgValue={limited ? '#ffffff' : tenant.bg_value}
+      addons={addons.live}
     />
   );
 }

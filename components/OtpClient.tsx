@@ -1,5 +1,7 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { EffectLayer, LoaderArt, resolveTheme } from '@/components/addons/AddonArt';
+import { MusicPlayer } from '@/components/addons/MusicPlayer';
 import { SHOP_TEXTS, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
 import { ACCESS_LABEL, ACCESS_TYPES, type AccessType } from '@/lib/access';
 
@@ -33,9 +35,21 @@ function deviceHints() {
   return hintsCache;
 }
 
-export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, bgType = 'color', bgValue = '' }: {
-  shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean; texts?: ShopTexts; bgType?: string; bgValue?: string;
+/** ฟังก์ชันเสริมที่ร้านซื้อแล้ว (ซื้อที่ SysRent) */
+export type LiveAddons = {
+  loader: { code: string; image_url: string; name: string } | null;
+  music: { url: string; title: string } | null;
+  theme: { code: string; image_url: string; effect: string; name: string } | null;
+};
+
+export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, bgType = 'color', bgValue = '', addons }: {
+  shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean; texts?: ShopTexts; bgType?: string; bgValue?: string; addons?: LiveAddons;
 }) {
+  const theme = useMemo(() => (addons?.theme ? resolveTheme(addons.theme.code, addons.theme) : null), [addons?.theme]);
+  const loader = addons?.loader;
+  const spinner = (px: number, big: number) => loader
+    ? <LoaderArt code={loader.code} imageUrl={loader.image_url} size={big} label="กำลังโหลด" />
+    : <span className="spin" style={{ width: px, height: px }} />;
   // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความเดิมของระบบ)
   const tx = (k: TextKey) => texts[k] || SHOP_TEXTS.find((t) => t.key === k)!.def;
   const [screen, setScreen] = useState<'apps' | 'search' | 'result'>('apps');
@@ -132,8 +146,10 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
   }
 
   return (
-    <div className="otp-wrap" style={shopBackground(bgType, bgValue)}>
-      {shopBgLayer(bgType, bgValue) && <div className="shop-bg" style={shopBgLayer(bgType, bgValue)} aria-hidden="true" />}
+    <div className={`otp-wrap${theme?.dark ? ' theme-dark' : ''}`} style={theme ? { background: theme.bg, backgroundAttachment: 'fixed' } : shopBackground(bgType, bgValue)}>
+      {!theme && shopBgLayer(bgType, bgValue) && <div className="shop-bg" style={shopBgLayer(bgType, bgValue)} aria-hidden="true" />}
+      {theme && <EffectLayer theme={theme} />}
+      {addons?.music && <MusicPlayer url={addons.music.url} title={addons.music.title} />}
       {toast && <div className="toast">{toast}</div>}
       <div className="otp-inner">
         <div className="otp-head">
@@ -209,7 +225,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
               )}
               <button type="submit" className="otp-btn" disabled={status === 'loading'}>{tx('button')}</button>
             </form>
-            {status === 'loading' && <div className="loadbox"><span className="spin" style={{ width: 32, height: 32 }} /><p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
+            {status === 'loading' && <div className="loadbox">{spinner(32, 92)}<p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
             {status === 'error' && <div className="errbox"><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</div>}
           </div>
         )}
@@ -229,7 +245,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, texts = {}, b
                 <div className="maillist">
                   {emails.length === 0 ? (
                     <div className="waitbox">
-                      <span className="spin" style={{ width: 44, height: 44 }} />
+                      {spinner(44, 84)}
                       <div><p className="t1">⏳ กำลังรอรับข้อความ OTP ล่าสุด...</p><p className="t2">ระบบจะดึงอีเมลอัตโนมัติทุก 5 วินาที<br />กรุณากดส่งรหัสยืนยันจากหน้าแอปปลายทางค่ะ</p></div>
                     </div>
                   ) : emails.map((m, i) => (

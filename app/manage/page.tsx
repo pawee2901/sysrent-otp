@@ -9,6 +9,7 @@ import { msApp, redirectUri } from '@/lib/msgraph';
 import { headers } from 'next/headers';
 import { maskToken } from '@/lib/mask';
 import { cleanTexts } from '@/lib/shop-texts';
+import { addonCatalog, shopAddons } from '@/lib/addons';
 
 export const dynamic = 'force-dynamic';
 /** ไอคอนแท็บ = โลโก้ร้าน (เหมือนหน้าลูกค้า) */
@@ -47,6 +48,7 @@ export default async function ManagePage() {
     db.from('otp_accounts').select('id, email, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active').eq('tenant_id', t.id).order('created_at'),
     db.from('otp_tenants').select('ms_client_id, ms_client_secret_enc, notify_discord').eq('id', t.id).maybeSingle(),
   ]);
+  const [addonData, catalog] = await Promise.all([shopAddons(t.id), addonCatalog()]);
   const host = (await headers()).get('host') ?? '';
   const textRes = await db.from('otp_tenants').select('texts').eq('id', t.id).maybeSingle();
   const ownMs = { client_id: (msRes.data?.ms_client_id as string | null) ?? '', has_secret: !!msRes.data?.ms_client_secret_enc };
@@ -63,6 +65,7 @@ export default async function ManagePage() {
   return (
     <ManageClient
       demo={isDemoSlug(slug)}
+      addons={{ catalog, owned: addonData.owned, settings: addonData.settings, buyUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/addons/${t.id}` }}
       tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username, texts: textRes.error ? {} : cleanTexts(textRes.data?.texts) }}
       apps={(apps ?? []) as MApp[]}
       // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง
