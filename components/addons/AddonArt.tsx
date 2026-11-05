@@ -260,7 +260,7 @@ type Scene = 'galaxy' | 'ocean' | 'aurora' | 'autumn' | 'forest' | 'pastel' | 'g
 type Motion = 'fall' | 'rise' | 'drift' | 'twinkle' | 'water' | 'hang' | 'bob';
 type Layer = { sprite: Sprite; count: number; motion: Motion; size: [number, number]; speed: [number, number]; sway?: number; colors?: string[] };
 /** image = รูปพื้นหลังแนวตั้ง (มือถือ) · imageWide = รูปแนวนอน (คอม — ไม่มี = ใช้รูปแนวตั้งเน้นช่วงกลางภาพ) · bg = สีพื้นรองรูป/พื้นหลังของธีมที่ไม่มีรูป */
-export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean; scene?: Scene; image?: string; imageWide?: string };
+export type ThemeDef = { name: string; emoji: string; bg: string; dark: boolean; layers: Layer[]; moon?: string; fireworks?: boolean; water?: boolean; scene?: Scene; image?: string; imageWide?: string; imageFocus?: string };
 
 export const BUILTIN_THEMES: Record<string, ThemeDef> = {
   loykrathong: {
@@ -283,11 +283,13 @@ export const BUILTIN_THEMES: Record<string, ThemeDef> = {
     ],
   },
   christmas: {
-    name: 'คริสต์มาส หิมะ', emoji: '🎄', dark: true,
-    bg: 'linear-gradient(180deg,#0b3326 0%,#13532f 60%,#1d6b3a 100%)',
+    // รูปวาด (ต้นคริสต์มาส ตุ๊กตาหิมะ บ้าน ภูเขา) + หิมะตก + ไฟประดับกะพริบ · รูปสว่าง → ตัวหนังสือสีเข้ม (dark: false)
+    // จอคอมเน้นช่วง 52% ของภาพ (บ้าน ต้นคริสต์มาส ภูเขา) · ไฟล์ public/addons/christmas.jpg ทั้งเว็บ OTP และ SysRent
+    name: 'คริสต์มาส หิมะ', emoji: '🎄', dark: false, image: '/addons/christmas.jpg', imageFocus: '52%',
+    bg: 'linear-gradient(180deg,#a5c8f0 0%,#d6e4f5 55%,#f4f7fb 100%)',
     layers: [
-      { sprite: 'star', count: 24, motion: 'twinkle', size: [1.6, 3.2], speed: [0, 0], colors: ['#ffd43b', '#ff6b6b', '#ffffff', '#74c0fc'] },
-      { sprite: 'snow', count: 90, motion: 'fall', size: [1.6, 5], speed: [0.4, 1.2], sway: 0.8 },
+      { sprite: 'firefly', count: 18, motion: 'twinkle', size: [2, 4], speed: [0, 0], colors: ['#ffd43b', '#ffe066', '#ff8787'] },
+      { sprite: 'snow', count: 110, motion: 'fall', size: [1.6, 5.5], speed: [0.4, 1.2], sway: 0.8 },
     ],
   },
   chinese: {
@@ -417,7 +419,7 @@ const BACKDROP_CSS = `.tb{inset:0;overflow:hidden;container-type:size;pointer-ev
 
 /**
  * รูปพื้นหลังของธีม เต็มจอเสมอ — จอแนวตั้ง (มือถือ) ใช้รูปแนวตั้ง
- * จอแนวนอน (คอม): มีรูปแนวนอน = ใช้รูปนั้น · ไม่มี = รูปแนวตั้งเน้นช่วงกลางภาพ (วัด/แม่น้ำ) ไม่ใช่ขอบบน
+ * จอแนวนอน (คอม): มีรูปแนวนอน = ใช้รูปนั้น · ไม่มี = รูปแนวตั้งเน้นช่วง imageFocus (ความสูงของภาพ เช่น 32% = วัด/แม่น้ำของลอยกระทง)
  * contained = เต็มกล่องแม่ (ตัวอย่าง) · ไม่ใส่ = เต็มจอ · วางก่อน EffectLayer (เอฟเฟกต์ขยับทับรูป)
  */
 export function ThemeBackdrop({ theme, contained = false }: { theme: ThemeDef | null | undefined; contained?: boolean }) {
@@ -427,7 +429,7 @@ export function ThemeBackdrop({ theme, contained = false }: { theme: ThemeDef | 
   return (
     <div className="tb" aria-hidden="true" style={{
       position: contained ? 'absolute' : 'fixed', ['--tb-img' as string]: cssUrl(img),
-      ...(wide ? { ['--tb-wide' as string]: cssUrl(wide) } : {}), ['--tb-pos' as string]: wide ? 'center' : 'center 32%',
+      ...(wide ? { ['--tb-wide' as string]: cssUrl(wide) } : {}), ['--tb-pos' as string]: wide ? 'center' : `center ${theme?.imageFocus ?? '32%'}`,
     }}>
       <style>{BACKDROP_CSS}</style>
       <i />
