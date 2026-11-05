@@ -42,12 +42,13 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, mailLimit = null, ms, discordWebhook = '', demo = false, addons }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, mailLimit = null, buyMailsUrl = '', ms, discordWebhook = '', demo = false, addons }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
   agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
+  buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('imap');
@@ -152,7 +153,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <span>ฐานข้อมูลยังไม่มีตารางรหัส 4 หลัก — รันไฟล์ supabase/migrations/0006_customer_accounts.sql ใน Supabase SQL Editor ก่อนใช้งาน</span>
           </div>
         )}
-        {tab === 'imap' && <MailboxTab agent={agent} mailLimit={mailLimit} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
+        {tab === 'imap' && <MailboxTab agent={agent} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
@@ -183,8 +184,8 @@ async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAc
 type Row = { box: MBox; acc: MAcc | null };
 
 /* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
-function MailboxTab({ agent, mailLimit, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
-  agent: boolean; mailLimit: number | null; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
+function MailboxTab({ agent, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
+  agent: boolean; mailLimit: number | null; buyMailsUrl: string; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
   apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void;
   router: ReturnType<typeof useRouter>;
 }) {
@@ -313,8 +314,14 @@ function MailboxTab({ agent, mailLimit, boxes, setBoxes, accs, setAccs, apps: al
               <div className="h-2 rounded-full bg-white border border-gray-100 overflow-hidden">
                 <div className={`h-full rounded-full ${full ? 'bg-amber-500' : 'bg-purple-500'}`} style={{ width: `${Math.min(100, (boxes.length / mailLimit) * 100)}%` }} />
               </div>
-              {full && <p className="text-[11px] text-amber-800">ครบจำนวนแล้ว — ซื้อเมลเพิ่มได้ที่เว็บ SysRent หรือลบอีเมลที่ไม่ใช้ก่อนเพิ่มใหม่</p>}
+              {full && <p className="text-[11px] text-amber-800">ครบจำนวนแล้ว — กดซื้อเมลเพิ่ม หรือลบอีเมลที่ไม่ใช้ก่อนเพิ่มใหม่</p>}
             </div>
+            {buyMailsUrl && (
+              <a href={buyMailsUrl} target="_blank" rel="noreferrer"
+                className={`flex-shrink-0 inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl ${full ? 'bg-amber-500 hover:bg-amber-600 text-white' : 'bg-white hover:bg-purple-50 text-purple-700 border border-purple-200'}`}>
+                <i className="fa-solid fa-cart-plus" />ซื้อเมลเพิ่ม
+              </a>
+            )}
           </div>
         )}
 

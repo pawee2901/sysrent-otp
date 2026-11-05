@@ -85,6 +85,7 @@ export default async function ManagePage() {
       discordWebhook={msRes.data?.notify_discord ? 'set' : ''} // ส่งแค่สถานะ ไม่ส่งลิงก์ Webhook
       agent={planOf(t) === 'agent'}
       mailLimit={mailLimitOf(t)}
+      buyMailsUrl={`${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/mails/${t.id}`}
     />
   );
 }
