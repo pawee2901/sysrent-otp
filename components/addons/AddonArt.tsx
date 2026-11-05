@@ -391,6 +391,8 @@ export const BUILTIN_THEMES: Record<string, ThemeDef> = {
 /** ธีมที่ใช้จริง: ธีมในระบบ หรือธีมที่แอดมินเพิ่ม (รูปพื้นหลัง + ยืมเอฟเฟกต์ของธีมในระบบ) */
 export function resolveTheme(code: string, custom?: { image_url?: string; effect?: string; name?: string } | null): ThemeDef | null {
   const b = BUILTIN_THEMES[code];
+  // ธีมในระบบที่แอดมินอัปรูปพื้นหลังไว้ = ใช้รูปนั้นแทนพื้นหลัง/ฉากที่วาด (โคม ดาว ฯลฯ ยังขยับเหมือนเดิม)
+  if (b && custom?.image_url) return { ...b, scene: undefined, moon: undefined, water: false, bg: `url("${custom.image_url.replace(/"/g, '')}") center top / cover no-repeat, ${b.bg}` };
   if (b) return b;
   if (!custom) return null;
   const fx = BUILTIN_THEMES[custom.effect ?? ''] ?? null;
