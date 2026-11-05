@@ -167,7 +167,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
             <div className="appgrid">
               {apps.map((a) => (
                 <div key={a.id} className="appcard" style={{ background: a.bg_color, borderColor: a.border_color }} onClick={() => selectApp(a)}>
-                  <div className="ic">{a.logo_path /* eslint-disable-next-line @next/next/no-img-element */
+                  <div className={`ic${a.logo_path ? ' has-img' : ''}`}>{a.logo_path /* eslint-disable-next-line @next/next/no-img-element */
                     ? <img src={a.logo_path} alt="" /> : <span>{(a.code || a.name).slice(0, 6)}</span>}</div>
                   <div className="nm">{a.name}</div>
                 </div>
