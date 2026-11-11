@@ -86,12 +86,11 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   }
 
   const tabBtn = (t: (typeof TABS)[number], compact: boolean) => (
-    <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-      className={`tab-btn ${tab === t.id ? 'active' : 'inactive'} border rounded-xl flex items-center justify-center gap-1.5 font-semibold ${compact ? 'flex-col py-2 px-1 text-[11px]' : 'px-3.5 py-2 text-sm'}`}>
+    // ชื่อสั้นเสมอ (ชื่อเต็มอยู่ใน title) — 4 แท็บชื่อยาวล้นจนปุ่มกระดิ่ง/ออกจากระบบหลุดขอบจอ
+    <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} title={t.long}
+      className={`tab-btn ${tab === t.id ? 'active' : 'inactive'} border rounded-xl flex items-center justify-center gap-1.5 font-semibold flex-shrink-0 ${compact ? 'flex-col py-2 px-1 text-[11px]' : 'px-3.5 py-2 text-sm'}`}>
       <i className={`${t.icon} ${compact ? 'text-sm' : ''}`} />
-      {compact
-        ? <span className="font-bold">{t.short}</span>
-        : <><span className="xl:hidden whitespace-nowrap">{t.short}</span><span className="hidden xl:inline whitespace-nowrap">{t.long}</span></>}
+      <span className={`whitespace-nowrap ${compact ? 'font-bold' : ''}`}>{t.short}</span>
     </button>
   );
 
@@ -117,7 +116,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </div>
           </div>
 
-          <nav className="hidden md:flex flex-1 justify-center gap-1.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, false))}</nav>
+          <nav className="hidden md:flex flex-1 min-w-0 justify-center gap-1.5 overflow-x-auto" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, false))}</nav>
 
           <div className="flex items-center gap-2 flex-shrink-0">
             <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
@@ -130,7 +129,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </button>
           </div>
         </div>
-        <nav className="md:hidden grid grid-cols-3 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
+        <nav className="md:hidden grid grid-cols-4 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
