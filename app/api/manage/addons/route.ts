@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
-import { ownsTheme, shopAddons } from '@/lib/addons';
+import { ownsAddon, shopAddons } from '@/lib/addons';
 import { MUSIC_HINT, parseMusic } from '@/lib/music';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +15,7 @@ const schema = z.object({
   music_title: z.string().trim().max(60).optional(),
 });
 
-/** ร้านเลือกใช้ฟังก์ชันเสริมที่ซื้อแล้ว (ของที่ยังไม่ได้ซื้อ / หมดอายุ เลือกไม่ได้) */
+/** ร้านเลือกใช้ฟังก์ชันเสริม (ตัวการ์ตูน / เพลง / ธีม ฟรี) */
 export async function POST(req: Request) {
   const t = await requireManager();
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
@@ -24,10 +24,10 @@ export async function POST(req: Request) {
   const d = parsed.data;
 
   const { owned } = await shopAddons(t.id);
-  const has = (kind: string, code = '') => owned.some((o) => o.kind === kind && o.item_code === code);
-  if (d.loader && !has('loader', d.loader)) return NextResponse.json({ error: 'ยังไม่ได้ซื้อตัวการ์ตูนนี้ หรือหมดอายุแล้ว' }, { status: 403 });
-  if (d.theme && !ownsTheme(owned, d.theme)) return NextResponse.json({ error: 'ยังไม่ได้ซื้อธีมนี้ หรือหมดอายุแล้ว' }, { status: 403 });
-  if (d.music_url && !has('music')) return NextResponse.json({ error: 'ยังไม่ได้ซื้อฟังก์ชันเพลง หรือหมดอายุแล้ว' }, { status: 403 });
+  // ตัวการ์ตูน / เพลง / ธีม ฟรีทุกร้าน (ownsAddon ตอบ true เสมอ) — เช็กไว้เผื่อกลับมาเก็บเงินอีก
+  if (d.loader && !ownsAddon(owned, 'loader', d.loader)) return NextResponse.json({ error: 'ยังไม่ได้ซื้อตัวการ์ตูนนี้ หรือหมดอายุแล้ว' }, { status: 403 });
+  if (d.theme && !ownsAddon(owned, 'theme', d.theme)) return NextResponse.json({ error: 'ยังไม่ได้ซื้อธีมนี้ หรือหมดอายุแล้ว' }, { status: 403 });
+  if (d.music_url && !ownsAddon(owned, 'music')) return NextResponse.json({ error: 'ยังไม่ได้ซื้อฟังก์ชันเพลง หรือหมดอายุแล้ว' }, { status: 403 });
   if (d.music_url && !parseMusic(d.music_url)) return NextResponse.json({ error: 'ลิงก์เพลงไม่ถูกต้อง — ' + MUSIC_HINT }, { status: 400 });
 
   const update = Object.fromEntries(Object.entries({

@@ -3,8 +3,8 @@ import { admin } from '@/lib/supabase';
 import { parseMusic } from '@/lib/music';
 
 /**
- * ฟังก์ชันเสริมของร้าน (ซื้อที่ SysRent · หักกระเป๋าเงิน · นับอายุแยกรายเดือน)
- *   loader = ตัวการ์ตูนรอโหลด (ซื้อรายตัว) · music = เพลงในเว็บ · theme = พื้นหลัง+เอฟเฟกต์ (ซื้อรายธีม)
+ * ฟังก์ชันเสริมของร้าน
+ *   loader = ตัวการ์ตูนรอโหลด · music = เพลงในเว็บ · theme = พื้นหลัง+เอฟเฟกต์ → ใช้ฟรีทุกร้าน (FREE_KINDS · ไม่ต้องมีแถวใน tenant_addons)
  *   iconpack = ชุดรูปแอปพรีเมียม (ซื้อรายชุด) — ร้านเลือกรูปให้แต่ละแอป (otp_apps.premium_icon) ใช้ได้เฉพาะตอนชุดยังไม่หมดอายุ
  *   theme ที่ item_code = '' = แบบเดิม "ใช้ได้ทุกธีม" (ยังใช้ได้จนหมดอายุ)
  * ยังไม่รัน 0027_addons.sql (SysRent) = ไม่มีฟังก์ชันเสริม ไม่พัง
@@ -12,6 +12,14 @@ import { parseMusic } from '@/lib/music';
 export type PackImage = { name: string; url: string };
 export type AddonItem = { code: string; kind: 'loader' | 'theme' | 'track' | 'iconpack'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean; images?: PackImage[] };
 export type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack'; item_code: string; expires_at: string };
+/** ตัวการ์ตูน / เพลง / ธีม ใช้ฟรีทุกร้าน (SysRent เลิกคิดเงินแล้ว) — มีแค่ชุดรูปแอป (iconpack) ที่ต้องซื้อ */
+export const FREE_KINDS = ['loader', 'music', 'theme'] as const;
+export const isFreeKind = (kind: string) => (FREE_KINDS as readonly string[]).includes(kind);
+
+/** ใช้รายการนี้ได้ไหม — ของฟรีใช้ได้เสมอ · ชุดรูปแอปต้องซื้อและยังไม่หมดอายุ (owned = ของที่ยังไม่หมดอายุ) */
+export const ownsAddon = (owned: Pick<Owned, 'kind' | 'item_code'>[], kind: Owned['kind'], code = '') =>
+  kind === 'theme' ? ownsTheme(owned, code) : isFreeKind(kind) || owned.some((o) => o.kind === kind && o.item_code === code);
+
 export type AddonSettings = { loader: string; music_url: string; music_title: string; theme: string };
 
 export type ShopAddons = {
@@ -39,7 +47,7 @@ export async function shopAddons(tenantId: string): Promise<ShopAddons> {
   const s = set.data as { addon_loader: string; addon_music_url: string; addon_music_title: string; addon_theme: string } | null;
   const settings: AddonSettings = { loader: s?.addon_loader ?? '', music_url: s?.addon_music_url ?? '', music_title: s?.addon_music_title ?? '', theme: s?.addon_theme ?? '' };
 
-  const has = (kind: Owned['kind'], code = '') => owned.some((o) => o.kind === kind && o.item_code === code);
+  const has = (kind: Owned['kind'], code = '') => ownsAddon(owned, kind, code);
   const packs = owned.filter((o) => o.kind === 'iconpack').map((o) => o.item_code);
   const codes = [has('loader', settings.loader) ? settings.loader : '', ownsTheme(owned, settings.theme) ? settings.theme : '', ...packs].filter(Boolean);
   const items = codes.length ? await itemsByCode(codes) : [];
@@ -68,9 +76,9 @@ async function itemsByCode(codes: string[]): Promise<AddonItem[]> {
 export const appLogo = (app: { logo_path: string | null; premium_icon?: string | null }, icons: PackImage[]) =>
   app.premium_icon && icons.some((i) => i.url === app.premium_icon) ? app.premium_icon : app.logo_path;
 
-/** ใช้ธีมนี้ได้ไหม: ซื้อธีมนี้ไว้ หรือมีแบบเดิม "ทุกธีม" (item_code = '') ที่ยังไม่หมดอายุ — owned ต้องเป็นของที่ยังไม่หมดอายุ */
+/** ใช้ธีมนี้ได้ไหม: ธีมฟรีทุกร้าน (เดิม: ซื้อธีมนี้ไว้ หรือมีแบบ "ทุกธีม" item_code = '' ที่ยังไม่หมดอายุ) */
 export const ownsTheme = (owned: Pick<Owned, 'kind' | 'item_code'>[], code: string) =>
-  !!code && owned.some((o) => o.kind === 'theme' && (o.item_code === code || o.item_code === ''));
+  !!code && (isFreeKind('theme') || owned.some((o) => o.kind === 'theme' && (o.item_code === code || o.item_code === '')));
 
 /** รายการทั้งหมดที่เปิดขาย (ใช้ในหลังบ้านเว็บ OTP ตอนเลือก) */
 export async function addonCatalog(): Promise<AddonItem[]> {
