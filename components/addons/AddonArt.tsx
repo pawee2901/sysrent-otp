@@ -222,7 +222,8 @@ const KRATHONG = (
   </>
 );
 
-export const BUILTIN_LOADERS: Record<string, { name: string; art: React.ReactNode }> = {
+/** art = ตัวการ์ตูนที่วาดด้วย SVG · image = รูป/GIF เคลื่อนไหวในระบบ (public/addons — ต้องมีทั้งเว็บ OTP และ SysRent) */
+export const BUILTIN_LOADERS: Record<string, { name: string; art?: React.ReactNode; image?: string }> = {
   cat: { name: 'ส้มจี๊ด แมวส้มกระโดด', art: CAT },
   bunny: { name: 'ปุยฝ้าย กระต่ายหูตั้ง', art: BUNNY },
   penguin: { name: 'ป๊อก เพนกวินเดินเตาะแตะ', art: PENGUIN },
@@ -231,14 +232,18 @@ export const BUILTIN_LOADERS: Record<string, { name: string; art: React.ReactNod
   chick: { name: 'เจี๊ยบ ลูกเจี๊ยบในเปลือกไข่', art: CHICK },
   bear: { name: 'โกโก้ หมีน้อยโบกมือ', art: BEAR },
   krathong: { name: 'กระทงน้อย ลอยน้ำ', art: KRATHONG },
+  sleigh: { name: 'ซานต้าขี่เลื่อนกวางเรนเดียร์', image: '/addons/sleigh.webp' },
 };
 
 /** ตัวการ์ตูนรอโหลด: ตัวที่วาดในระบบ (code) หรือรูป/GIF ที่แอดมินอัป (imageUrl) */
 export function LoaderArt({ code, imageUrl, size = 96, label }: { code?: string; imageUrl?: string; size?: number; label?: string }) {
   const b = code ? BUILTIN_LOADERS[code] : undefined;
-  if (!b && imageUrl) {
+  const img = b?.image ?? (!b ? imageUrl : undefined);
+  if (img) {
+    // รูปแนวนอน (เช่นซานต้าขี่เลื่อน) กว้างกว่าช่องสี่เหลี่ยม — ให้กว้างได้ 1.6 เท่า
+    const w = b?.image ? Math.round(size * 1.6) : size;
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={imageUrl} alt={label ?? ''} width={size} height={size} style={{ width: size, height: size, objectFit: 'contain' }} />;
+    return <img src={img} alt={label ?? b?.name ?? ''} width={w} height={size} style={{ width: w, height: size, objectFit: 'contain' }} />;
   }
   if (!b) return null;
   return (
@@ -289,6 +294,16 @@ export const BUILTIN_THEMES: Record<string, ThemeDef> = {
     bg: 'linear-gradient(180deg,#a5c8f0 0%,#d6e4f5 55%,#f4f7fb 100%)',
     layers: [
       { sprite: 'firefly', count: 18, motion: 'twinkle', size: [2, 4], speed: [0, 0], colors: ['#ffd43b', '#ffe066', '#ff8787'] },
+      { sprite: 'snow', count: 110, motion: 'fall', size: [1.6, 5.5], speed: [0.4, 1.2], sway: 0.8 },
+    ],
+  },
+  xmasnight: {
+    // ฉากหมู่บ้านหิมะยามค่ำ (บ้าน ตุ๊กตาหิมะ กวาง พระจันทร์ ซานต้า) — รูปเดียวกับพื้นหลังเว็บหลักช่วงคริสต์มาส
+    // รูปแนวนอนรูปเดียว: มือถือตัดตรงกลางภาพ · ท้องฟ้าด้านบนเข้ม → ตัวหนังสือสีขาว (dark: true)
+    name: 'คริสต์มาส คืนหิมะ', emoji: '🎅', dark: true, image: '/addons/xmas-night.webp', imageWide: '/addons/xmas-night.webp',
+    bg: 'linear-gradient(180deg,#3b46b8 0%,#6d74d6 50%,#e9ecff 100%)',
+    layers: [
+      { sprite: 'firefly', count: 14, motion: 'twinkle', size: [2, 4], speed: [0, 0], colors: ['#ffd43b', '#ffe066', '#ff8787'] },
       { sprite: 'snow', count: 110, motion: 'fall', size: [1.6, 5.5], speed: [0.4, 1.2], sway: 0.8 },
     ],
   },
