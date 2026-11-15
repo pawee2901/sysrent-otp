@@ -25,13 +25,19 @@ const schema = z.object({
 const lastPoll = new Map<string, number>();
 const POLL_MIN_MS = 4_000;
 
-/** จำนวนครั้งที่ค้นหาอีเมลนี้ (วันนี้ตามเวลาไทย / ทั้งหมด) — นับจาก otp_requests ไม่รวมการค้นซ้ำอัตโนมัติ */
-async function searchStats(db: ReturnType<typeof admin>, tenantId: string, account: string) {
-  const bkk = 7 * 3_600_000;
-  const dayStart = new Date(Math.floor((Date.now() + bkk) / 86_400_000) * 86_400_000 - bkk).toISOString();
-  const q = () => db.from('otp_requests').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('account', account);
-  const [today, total] = await Promise.all([q().gte('created_at', dayStart), q()]);
-  return { today: today.count ?? 0, total: total.count ?? 0 };
+/**
+ * กันค้นถี่: ไม่เกิน RATE_PER_MIN ครั้ง/นาที ต่อร้าน-ต่ออีเมล — นับในหน่วยความจำ (เว็บ OTP รันตัวเดียวบนเซิร์ฟเวอร์)
+ * ไม่เก็บประวัติการค้นลงฐานข้อมูลแล้ว (otp_requests) — แจ้ง Discord ของร้านอย่างเดียว
+ */
+const recentSearch = new Map<string, number[]>();
+function tooManySearches(key: string): boolean {
+  const now = Date.now();
+  const list = (recentSearch.get(key) ?? []).filter((t) => now - t < 60_000);
+  if (list.length >= RATE_PER_MIN) { recentSearch.set(key, list); return true; }
+  list.push(now);
+  recentSearch.set(key, list);
+  if (recentSearch.size > 5000) recentSearch.clear();
+  return false;
 }
 
 const RATE_PER_MIN = 6;        // ขอรหัสได้ไม่เกิน 6 ครั้ง/นาที ต่อร้าน-ต่ออีเมล
@@ -52,12 +58,7 @@ export async function POST(req: Request) {
   const account = parsed.data.account.toLowerCase();
 
   const db = admin();
-  // ถามฐานข้อมูลพร้อมกัน (แอป + จำนวนครั้งที่ขอใน 1 นาที)
-  const minAgo = new Date(Date.now() - 60_000).toISOString();
-  const [{ data: app }, { count }] = await Promise.all([
-    db.from('otp_apps').select('id, name, code, keywords, active').eq('id', appId).eq('tenant_id', tenant.id).maybeSingle(),
-    db.from('otp_requests').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('account', account).gte('created_at', minAgo),
-  ]);
+  const { data: app } = await db.from('otp_apps').select('id, name, code, keywords, active').eq('id', appId).eq('tenant_id', tenant.id).maybeSingle();
   if (!app || !app.active) return NextResponse.json({ error: 'ไม่พบบริการนี้' }, { status: 404 });
 
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
@@ -122,11 +123,10 @@ export async function POST(req: Request) {
     if (Date.now() - (lastPoll.get(k) ?? 0) < POLL_MIN_MS) return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
     lastPoll.set(k, Date.now());
     if (lastPoll.size > 5000) lastPoll.clear();
-  } else if ((count ?? 0) >= RATE_PER_MIN) {
+  } else if (tooManySearches(`${tenant.id}|${account}`)) {
     return NextResponse.json({ error: 'ขอรหัสถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
   }
   const device = deviceLabel(req.headers.get('user-agent') ?? '', parsed.data.device);
-  const stats = () => searchStats(db, tenant.id, account);
 
   // Netflix: ปุ่ม "4" = หารหัส 4 หลักก่อน · ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
   const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
@@ -152,7 +152,7 @@ export async function POST(req: Request) {
         : e.kind === 'maily'
           ? `อ่านกล่อง Maily ไม่ได้ (${e.mailbox}) — ตรวจ Token ในแท็บ "ตั้งค่า API" (วางเฉพาะตัว Token ไม่ต้องมีคำว่า Bearer)`
           : `อ่านกล่อง Gmail ไม่ได้ (${e.mailbox}) — ตรวจ App Password ในหลังบ้าน`) + `
-สาเหตุจากระบบ: ${why}`, device, stats }).catch(() => {});
+สาเหตุจากระบบ: ${why}`, device }).catch(() => {});
       return NextResponse.json({
         error: e.kind === 'graph'
           ? 'ร้านต้องเชื่อมต่อกล่อง Hotmail ใหม่ (การเชื่อมต่อหมดอายุ) — กรุณาแจ้งแอดมินร้านค่ะ'
@@ -166,11 +166,10 @@ export async function POST(req: Request) {
   }
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
 
-  // บันทึก + แจ้ง Discord ร้าน ทำเบื้องหลัง ไม่ให้ลูกค้ารอ
+  // แจ้ง Discord ร้าน ทำเบื้องหลัง ไม่ให้ลูกค้ารอ
   void (async () => {
-    // บันทึกก่อน แล้วค่อยนับ (จำนวนครั้งในแจ้งเตือนจะรวมครั้งนี้ด้วย) · ค้นซ้ำอัตโนมัติไม่บันทึก
-    if (!poll) await db.from('otp_requests').insert({ tenant_id: tenant.id, account, app_id: appId, ok: hits.length > 0, ip }).then(() => {}, () => {});
-    await notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length, latest: hits[0]?.date, device, stats });
+    // ไม่เก็บประวัติลงฐานข้อมูล — แจ้ง Discord ของร้านอย่างเดียว
+    await notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length, latest: hits[0]?.date, device });
   })().catch(() => {});
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
