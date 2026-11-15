@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
-import { canAddMailbox, mailLimitMsg, mailLimitOf, planOf } from '@/lib/tenant';
+import { canAddMailbox, mailLimitMsg, mailLimitOf, needsPin } from '@/lib/tenant';
 import { isMailyEmail, MAILY_DOMAINS } from '@/lib/otp-sources';
 import { ACCESS_TYPES, accessProblem, normalizeAccess } from '@/lib/access';
 
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
   if (!(await canAddMailbox(t))) return NextResponse.json({ error: mailLimitMsg(limit!) }, { status: 403 });
   if (limit) d.app_id = null; // แพ็กเกจจำกัดเมลไม่มีหมวดแอป
   const isMaily = d.provider === 'maily';
-  const agent = planOf(t) === 'agent';
+  const agent = await needsPin(t);   // เว็บตัวแทน หรือซื้อฟังก์ชันตั้ง PIN
   d.access_pin = normalizeAccess(d.access_type, d.access_pin ?? '');
   if (agent && !d.access_pin) return NextResponse.json({ error: d.access_type === 'pin' ? 'กรุณาตั้งรหัส 4 หลักให้อีเมลนี้' : 'กรุณากรอกชื่อยูส / อีเมลตัวแทนของอีเมลนี้' }, { status: 400 });
   const accessErr = accessProblem(d.access_type, d.access_pin);

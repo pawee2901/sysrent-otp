@@ -41,6 +41,17 @@ export async function canAddMailbox(t: { id: string; mail_limit?: number | null 
   return (count ?? 0) < limit;
 }
 
+/**
+ * ต้องกรอกรหัสยืนยันเฉพาะเมล (รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน) ไหม:
+ * เว็บตัวแทน หรือเว็บที่ซื้อฟังก์ชันเสริม "ตั้งรหัส PIN" ที่ SysRent (tenant_addons kind 'pin' ที่ยังไม่หมดอายุ — ขายให้เว็บเริ่มต้น)
+ */
+export async function needsPin(t: { id: string; plan?: string | null }): Promise<boolean> {
+  if (planOf(t) === 'agent') return true;
+  const { data } = await admin().from('tenant_addons').select('kind').eq('tenant_id', t.id).eq('kind', 'pin')
+    .gt('expires_at', new Date().toISOString()).limit(1);
+  return !!data?.length;
+}
+
 /** select ร้าน โดยลองดึงคอลัมน์ plan / mail_limit ก่อน ถ้าฐานข้อมูลยังไม่มีคอลัมน์ไหนให้ถอยทีละขั้น */
 export async function selectTenant<T>(cols: string, slug: string): Promise<T | null> {
   const q = (c: string) => admin().from('otp_tenants').select(c).eq('slug', slug).maybeSingle();

@@ -11,7 +11,7 @@ import { parseMusic } from '@/lib/music';
  */
 export type PackImage = { name: string; url: string };
 export type AddonItem = { code: string; kind: 'loader' | 'theme' | 'track' | 'iconpack'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean; images?: PackImage[] };
-export type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack'; item_code: string; expires_at: string };
+export type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack' | 'pin'; item_code: string; expires_at: string };
 /** ตัวการ์ตูน / เพลง / ธีม ใช้ฟรีทุกร้าน (SysRent เลิกคิดเงินแล้ว) — มีแค่ชุดรูปแอป (iconpack) ที่ต้องซื้อ */
 export const FREE_KINDS = ['loader', 'music', 'theme'] as const;
 export const isFreeKind = (kind: string) => (FREE_KINDS as readonly string[]).includes(kind);

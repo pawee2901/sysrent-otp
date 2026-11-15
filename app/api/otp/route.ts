@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { admin } from '@/lib/supabase';
-import { getTenant, isExpired, mailLimitOf, planOf } from '@/lib/tenant';
+import { getTenant, isExpired, mailLimitOf, needsPin } from '@/lib/tenant';
 import { fetchOtps, plain, MailboxError, type OtpHit } from '@/lib/imap';
 import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from '@/lib/otp-sources';
 import { notifyShopOtp } from '@/lib/notify';
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
 
   // ---- เว็บ OTP สำหรับตัวแทน: ใส่รหัส 4 หลักเฉพาะเมล (บังคับทุกอีเมล) · เว็บปกติ: กรอกอีเมลอย่างเดียว ----
   let acc: Account | null = null;
-  if (planOf(tenant) === 'agent') {
+  if (await needsPin(tenant)) {   // เว็บตัวแทน หรือเว็บที่ซื้อฟังก์ชันตั้ง PIN
     const { data } = await db.from('otp_accounts')
       .select('id, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active')
       .eq('tenant_id', tenant.id).eq('email', account).maybeSingle();

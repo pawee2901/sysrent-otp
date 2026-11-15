@@ -42,11 +42,12 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, mailLimit = null, buyMailsUrl = '', ms, discordWebhook = '', demo = false, addons }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, buyMailsUrl = '', ms, discordWebhook = '', demo = false, addons }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
-  agent?: boolean; // เว็บ OTP สำหรับตัวแทน = มีรหัส 4 หลักเฉพาะเมล
+  agent?: boolean; // มีรหัสยืนยันเฉพาะเมล (เว็บตัวแทน หรือเว็บเริ่มต้นที่ซื้อฟังก์ชันตั้ง PIN)
+  agentPlan?: boolean; // เป็นแพ็กเกจตัวแทนจริง (ป้าย "ตัวแทน")
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
 }) {
@@ -109,7 +110,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <div className="min-w-0">
               <h1 className="text-base font-extrabold text-gray-900 leading-tight truncate">{tenant.shop_name}</h1>
               <p className="text-[11px] text-gray-400 font-medium truncate">
-                {agent && <span className="inline-block align-middle mr-1.5 bg-purple-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">ตัวแทน</span>}
+                {agentPlan ? <span className="inline-block align-middle mr-1.5 bg-purple-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">ตัวแทน</span>
+                  : agent && <span className="inline-block align-middle mr-1.5 bg-emerald-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">🔑 PIN</span>}
                 {mailLimit && <span className="inline-block align-middle mr-1.5 bg-amber-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded">{mailLimit} เมล</span>}
                 ระบบหลังบ้าน (Admin Dashboard)
               </p>

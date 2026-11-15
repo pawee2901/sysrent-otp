@@ -5,7 +5,7 @@ import { MUSIC_HINT, parseMusic } from '@/lib/music';
 
 type PackImage = { name: string; url: string };
 type Item = { code: string; kind: 'loader' | 'theme' | 'track' | 'iconpack'; name: string; image_url: string; media_url: string; effect: string; builtin: boolean; images?: PackImage[] };
-type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack'; item_code: string; expires_at: string };
+type Owned = { kind: 'loader' | 'music' | 'theme' | 'iconpack' | 'pin'; item_code: string; expires_at: string };
 type ShopApp = { id: string; name: string; logo_path: string | null; premium_icon: string };
 type Settings = { loader: string; music_url: string; music_title: string; theme: string };
 

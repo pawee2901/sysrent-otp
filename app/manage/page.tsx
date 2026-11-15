@@ -1,6 +1,6 @@
 import { admin } from '@/lib/supabase';
 import type { Metadata } from 'next';
-import { tenantSlug, planOf, getTenant, mailLimitOf } from '@/lib/tenant';
+import { tenantSlug, planOf, getTenant, mailLimitOf, needsPin } from '@/lib/tenant';
 import { isManager, tenantWithKey } from '@/lib/manage';
 import { KeyGate } from '@/components/KeyGate';
 import { DEMO_ADMIN, isDemoSlug } from '@/lib/demo';
@@ -83,7 +83,8 @@ export default async function ManagePage() {
       msReady={(!!ownMs.client_id && ownMs.has_secret) || platformMs}
       ms={{ ...ownMs, platform: platformMs, redirect_uri: redirectUri(host) }}
       discordWebhook={msRes.data?.notify_discord ? 'set' : ''} // ส่งแค่สถานะ ไม่ส่งลิงก์ Webhook
-      agent={planOf(t) === 'agent'}
+      agent={await needsPin(t)}   // เว็บตัวแทน หรือซื้อฟังก์ชันตั้ง PIN → มีช่องรหัสยืนยันเฉพาะเมล
+      agentPlan={planOf(t) === 'agent'}
       mailLimit={mailLimitOf(t)}
       buyMailsUrl={`${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/mails/${t.id}`}
     />
