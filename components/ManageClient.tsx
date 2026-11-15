@@ -898,7 +898,7 @@ function ApiTab({ tenant, limited, apiList, setApiList, toast, upload, openApi, 
                 </div>
               ))}
             </div>
-            <p className="text-[10px] text-gray-400 leading-relaxed"><i className="fa-solid fa-circle-info mr-1" />รูปจะขยายเต็มจอและตัดส่วนเกินอัตโนมัติ · ตรงกลางจอมีกล่องเมนูบังอยู่ ส่วนสำคัญของรูปควรอยู่ขอบบน/ล่าง · ไฟล์ JPG/PNG/WEBP ไม่เกิน 3 MB · กด &quot;บันทึกการตั้งค่าทั้งหมด&quot; หลังเอารูปแนวนอนออก</p>
+            <p className="text-[10px] text-gray-400 leading-relaxed"><i className="fa-solid fa-circle-info mr-1" />รูปจะขยายเต็มจอและตัดส่วนเกินอัตโนมัติ · ตรงกลางจอมีกล่องเมนูบังอยู่ ส่วนสำคัญของรูปควรอยู่ขอบบน/ล่าง · ไฟล์ JPG/PNG/WEBP ไม่เกิน 8 MB (ระบบย่อให้อัตโนมัติ) · กด &quot;บันทึกการตั้งค่าทั้งหมด&quot; หลังเอารูปแนวนอนออก</p>
           </div>
         )}
       </div>
