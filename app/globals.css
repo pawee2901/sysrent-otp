@@ -246,6 +246,13 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 .adm .tab-btn.inactive { background-color: #fff; color: #4B5563; border-color: #E5E7EB; }
 .adm .tab-btn.inactive:hover { background-color: #F9FAFB; color: #111827; }
 .adm .toggle-track { transition: background .2s; }
+/* แถบเมนูหลังบ้าน (กลุ่มเดียว): พื้นเทาอ่อน · แท็บที่เลือก = การ์ดขาวยกขึ้น ตัวม่วง */
+.adm .nav-tabs { background: #F3F4F6; box-shadow: inset 0 0 0 1px #EEF0F3; scrollbar-width: none; }
+.adm .nav-tabs::-webkit-scrollbar { display: none; }
+.adm .nav-tab { color: #6B7280; transition: background-color .2s, color .2s, box-shadow .2s; }
+.adm .nav-tab:hover { color: #111827; background: rgba(255,255,255,.6); }
+.adm .nav-tab.on { background: #fff; color: #7E22CE; font-weight: 700; box-shadow: 0 1px 3px rgba(17,24,39,.08), 0 0 0 1px #EDE9FE; }
+.adm .nav-tab.on i { color: #9333EA; }
 
 /* ===== ช่องรหัสผ่าน 4 หลัก (หน้าลูกค้า) ===== */
 .pin-wrap { margin-top:16px; display:flex; flex-direction:column; align-items:center; gap:8px; }

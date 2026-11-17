@@ -88,12 +88,12 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
     return j.url as string;
   }
 
+  // แถบเมนูแบบกลุ่มเดียว (segmented) — จอกลาง (md) แสดงแค่ไอคอน ชื่อเต็มอยู่ใน title · จอใหญ่ (lg+) มีชื่อสั้น
   const tabBtn = (t: (typeof TABS)[number], compact: boolean) => (
-    // ชื่อสั้นเสมอ (ชื่อเต็มอยู่ใน title) — 4 แท็บชื่อยาวล้นจนปุ่มกระดิ่ง/ออกจากระบบหลุดขอบจอ
-    <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} title={t.long}
-      className={`tab-btn ${tab === t.id ? 'active' : 'inactive'} border rounded-xl flex items-center justify-center gap-1.5 font-semibold flex-shrink-0 ${compact ? 'flex-col py-2 px-1 text-[11px]' : 'px-3.5 py-2 text-sm'}`}>
-      <i className={`${t.icon} ${compact ? 'text-sm' : ''}`} />
-      <span className={`whitespace-nowrap ${compact ? 'font-bold' : ''}`}>{t.short}</span>
+    <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} title={t.long} aria-label={t.long}
+      className={`nav-tab ${tab === t.id ? 'on' : ''} rounded-xl flex items-center justify-center gap-1.5 font-semibold flex-shrink-0 ${compact ? 'flex-col py-1.5 px-0.5 text-[10.5px] min-w-0' : 'px-3 lg:px-3.5 py-2 text-[13px]'}`}>
+      <i className={`${t.icon} ${compact ? 'text-[15px]' : 'text-sm'}`} />
+      <span className={`whitespace-nowrap ${compact ? 'font-bold truncate max-w-full' : 'hidden lg:inline'}`}>{t.short}</span>
     </button>
   );
 
@@ -120,10 +120,12 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </div>
           </div>
 
-          <nav className="hidden md:flex flex-1 min-w-0 justify-center gap-1.5 overflow-x-auto" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, false))}</nav>
+          <div className="hidden md:flex flex-1 min-w-0 justify-center">
+            <nav className="nav-tabs flex gap-0.5 p-1 rounded-2xl overflow-x-auto max-w-full" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, false))}</nav>
+          </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
+            <span className="hidden xl:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Online
             </span>
             <WhatsNew agent={agent} />
@@ -133,7 +135,9 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </button>
           </div>
         </div>
-        <nav className="md:hidden grid grid-cols-5 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
+        <div className="md:hidden px-3 pb-2.5">
+          <nav className="nav-tabs grid grid-cols-5 gap-0.5 p-1 rounded-2xl" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
+        </div>
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
