@@ -15,6 +15,7 @@
     "imapflow": "^1.0.164",
     "mailparser": "^3.7.1",
     "next": "^15.0.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "server-only": "^0.0.1",
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@types/mailparser": "^3.4.4",
     "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "autoprefixer": "^10.4.20",

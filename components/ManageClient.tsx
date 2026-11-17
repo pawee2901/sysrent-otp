@@ -7,6 +7,7 @@ import { DiscordGuide } from '@/components/DiscordGuide';
 import { GmailGuide, HotmailGuide, MsAppGuide } from '@/components/MailGuides';
 import { WhatsNew } from '@/components/WhatsNew';
 import { AddonsTab, type AddonsData } from '@/components/addons/AddonsTab';
+import { RenewTab } from '@/components/renew/RenewTab';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
@@ -15,7 +16,7 @@ export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
 
 const HEX = /^#[0-9a-f]{6}$/i;
-type Tab = 'imap' | 'apps' | 'api' | 'addons';
+type Tab = 'imap' | 'apps' | 'api' | 'addons' | 'renew';
 const isGraph = (b: MBox) => b.provider === 'graph';
 const isHotmail = (b: MBox) => isGraph(b) || /office365|outlook|hotmail|live/i.test(b.host);
 const isMaily = (b: MBox) => b.provider === 'maily';
@@ -36,6 +37,7 @@ const TABS: { id: Tab; icon: string; short: string; long: string }[] = [
   { id: 'apps', icon: 'fa-solid fa-mobile-screen-button', short: 'แอปพลิเคชัน', long: 'ตั้งค่าแอปพลิเคชัน (OTP Apps)' },
   { id: 'api', icon: 'fa-solid fa-key', short: 'ตั้งค่า API', long: 'ตั้งค่า API (OTP Providers)' },
   { id: 'addons', icon: 'fa-solid fa-wand-magic-sparkles', short: 'ฟังก์ชันเสริม', long: 'ฟังก์ชันเสริม (การ์ตูน / เพลง / ธีม)' },
+  { id: 'renew', icon: 'fa-solid fa-rotate', short: 'แจ้งต่อเมล', long: 'ระบบแจ้งต่อเมล (LINE)' },
 ];
 
 type PinTarget = { email: string; acc: MAcc | null };
@@ -131,7 +133,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             </button>
           </div>
         </div>
-        <nav className="md:hidden grid grid-cols-4 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
+        <nav className="md:hidden grid grid-cols-5 gap-1.5 px-3 pb-2.5" aria-label="เมนูหลังบ้าน">{TABS.map((t) => tabBtn(t, true))}</nav>
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
@@ -157,6 +159,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         {tab === 'imap' && <MailboxTab agent={agent} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
+        {tab === 'renew' && <RenewTab toast={toast} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
         {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><MicrosoftAppCard ms={ms} toast={toast} onReady={setMsReady} /><ApiTab tenant={tenant} limited={!!mailLimit} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>

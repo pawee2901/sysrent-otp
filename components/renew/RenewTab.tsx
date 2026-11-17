@@ -1,0 +1,458 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+/** แท็บ "แจ้งต่อเมล" ในหลังบ้านเว็บ OTP — ฟังก์ชันเสริมที่ซื้อจาก SysRent (API: /api/manage/renew) */
+
+type Pkg = { id: string; name: string; price: number; days: number; active: boolean; sort: number };
+type Cust = {
+  id: string; customer_email: string; shop_email: string; package_id: string | null; line_user_id: string | null; line_name: string;
+  link_code: string; expires_on: string; note: string; status: 'active' | 'cancelled'; reminded_for: string | null; removed_at: string | null; renewed_count: number;
+};
+type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null };
+type Settings = {
+  has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'api'; slip2go_url: string;
+  promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
+  remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number; admin_code: string; last_cron: string | null;
+};
+type Data = {
+  ready: boolean; owned: boolean; expires_at: string | null; buyUrl: string; error?: string; today?: string; webhookUrl?: string;
+  settings?: Settings; admins?: string[]; packages?: Pkg[]; customers?: Cust[]; payments?: Pay[]; logs?: { id: number; created_at: string; title: string; body: string }[];
+};
+type Sub = 'customers' | 'packages' | 'settings' | 'log';
+
+const card = 'main-card rounded-3xl border border-gray-100 p-5 md:p-6 space-y-4';
+const inp = 'w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none bg-white';
+const lbl = 'text-xs font-bold text-gray-700';
+const btn = 'bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm inline-flex items-center justify-center gap-1.5';
+const btnSm = 'text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 inline-flex items-center gap-1 disabled:opacity-50';
+const TH_M = ['', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const dTh = (ymd: string) => { const [y, m, d] = ymd.slice(0, 10).split('-').map(Number); return y ? `${d} ${TH_M[m]} ${(y + 543) % 100}` : ymd; };
+const tTh = (iso: string) => new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const baht = (n: number) => '฿' + n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
+const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+async function call(body: Record<string, unknown>) {
+  const r = await fetch('/api/manage/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, ...j } as { ok: boolean; error?: string; [k: string]: unknown };
+}
+
+export function RenewTab({ toast }: { toast: (t: string) => void }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [sub, setSub] = useState<Sub>('customers');
+  const load = useCallback(async () => {
+    const r = await fetch('/api/manage/renew', { cache: 'no-store' });
+    setData(await r.json().catch(() => ({ ready: false, owned: false, expires_at: null, buyUrl: '', error: 'โหลดข้อมูลไม่สำเร็จ' })));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  if (!data) return <div className={card}><p className="text-xs text-gray-400"><i className="fa-solid fa-spinner fa-spin mr-1" />กำลังโหลด…</p></div>;
+
+  const head = (
+    <div className="main-card rounded-3xl border border-pink-100 p-5 md:p-6 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-pink-50 to-purple-50">
+      <div>
+        <h2 className="text-base font-extrabold text-gray-900"><i className="fa-solid fa-rotate text-pink-600 mr-1.5" />ระบบแจ้งต่อเมล (LINE)</h2>
+        <p className="text-xs text-gray-500 mt-1">เตือนลูกค้าต่ออายุเมล fam ผ่าน LINE OA ของร้าน · QR พร้อมเพย์ยอดพอดี · ส่งสลิปในแชทแล้วต่อวันให้ · เลยกำหนดแจ้งให้ลบเมล</p>
+      </div>
+      <div className="flex items-center gap-2">
+        {data.expires_at && <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg ${data.owned ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
+          {data.owned ? 'ใช้ได้ถึง' : 'หมดอายุ'} {new Date(data.expires_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+        <a href={data.buyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 bg-white hover:bg-purple-100 px-2.5 py-1 rounded-lg border border-purple-100">
+          <i className="fa-solid fa-cart-shopping" />{data.owned ? 'ต่ออายุ' : 'ซื้อ ฿49/เดือน'}</a>
+      </div>
+    </div>
+  );
+
+  if (!data.ready) return <div className="space-y-5">{head}<div className={card}><p className="text-xs text-red-600">{data.error}</p></div></div>;
+  if (!data.owned) return (
+    <div className="space-y-5">{head}
+      <div className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900">ใช้งานอย่างไร</h3>
+        <ol className="text-xs text-gray-600 space-y-1.5 list-decimal pl-5">
+          <li>เพิ่มแพ็กเกจ (เช่น YouTube 1 เดือน ฿59 / 30 วัน) และเพิ่มลูกค้า (เมลลูกค้า · เมลร้าน fam · วันหมดอายุ) → ได้รหัสผูกแชท เช่น R33568</li>
+          <li>ลูกค้าพิมพ์รหัสในแชท LINE OA ของร้าน เพื่อผูกบัญชี</li>
+          <li>ก่อนหมดอายุ ระบบส่งการ์ดเตือนพร้อมปุ่มต่ออายุ → ลูกค้าได้ QR พร้อมเพย์ยอดพอดี → ส่งสลิปในแชท</li>
+          <li>แอดมินกด &quot;ยืนยันรับเงิน&quot; (หรือให้ระบบตรวจสลิปเองผ่าน Slip2Go API) → วันหมดอายุเลื่อนให้อัตโนมัติ</li>
+          <li>เลยกำหนดแล้วไม่ต่อ ระบบแจ้งแอดมินทาง LINE / Discord ให้ลบเมลออกจาก fam</li>
+        </ol>
+        <a href={data.buyUrl} target="_blank" rel="noreferrer" className={btn}><i className="fa-solid fa-cart-shopping" />ซื้อที่เว็บ SysRent</a>
+      </div>
+    </div>
+  );
+
+  const s = data.settings!;
+  const notReady = !s.has_token || !s.has_secret;
+  const subs: { id: Sub; label: string; icon: string }[] = [
+    { id: 'customers', label: `ลูกค้า (${data.customers!.length})`, icon: 'fa-solid fa-users' },
+    { id: 'packages', label: 'แพ็กเกจ', icon: 'fa-solid fa-box' },
+    { id: 'settings', label: 'ตั้งค่า LINE / รับเงิน', icon: 'fa-solid fa-gear' },
+    { id: 'log', label: 'แจ้งเตือนล่าสุด', icon: 'fa-solid fa-bell' },
+  ];
+  return (
+    <div className="space-y-5">
+      {head}
+      {notReady && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800"><i className="fa-solid fa-triangle-exclamation mr-1" />ยังไม่ได้เชื่อม LINE OA — ไปที่ <button type="button" className="underline font-bold" onClick={() => setSub('settings')}>ตั้งค่า LINE / รับเงิน</button> ใส่ Channel access token และ Channel secret แล้วตั้ง Webhook</div>}
+      <div className="flex gap-2 overflow-x-auto">
+        {subs.map((x) => <button key={x.id} type="button" onClick={() => setSub(x.id)} className={`tab-btn ${sub === x.id ? 'active' : 'inactive'} border rounded-xl px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 flex-shrink-0`}><i className={x.icon} />{x.label}</button>)}
+      </div>
+      {sub === 'customers' && <Customers data={data} reload={load} toast={toast} />}
+      {sub === 'packages' && <Packages pkgs={data.packages!} reload={load} toast={toast} />}
+      {sub === 'settings' && <SettingsCard data={data} reload={load} toast={toast} />}
+      {sub === 'log' && <div className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900">แจ้งเตือนล่าสุด</h3>
+        {!data.logs!.length && <p className="text-xs text-gray-400">ยังไม่มี</p>}
+        <ul className="divide-y divide-gray-100">{data.logs!.map((l) => (
+          <li key={l.id} className="py-2.5"><div className="flex justify-between gap-2"><b className="text-xs text-gray-800">{l.title}</b><span className="text-[10px] text-gray-400 flex-shrink-0">{tTh(l.created_at)}</span></div>
+            {l.body && <p className="text-[11px] text-gray-500 whitespace-pre-line mt-0.5">{l.body}</p>}</li>))}</ul>
+      </div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- ลูกค้า
+function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<void>; toast: (t: string) => void }) {
+  const pkgs = data.packages!, list = data.customers!, pays = data.payments!, s = data.settings!, today = data.today!;
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState<'all' | 'soon' | 'late' | 'unlinked' | 'stopped'>('all');
+  const [edit, setEdit] = useState<Cust | 'new' | null>(null);
+  const [share, setShare] = useState<string | null>(null);
+  const [renewing, setRenewing] = useState<Cust | null>(null);
+  const [busy, setBusy] = useState('');
+  const pkgName = (id: string | null) => pkgs.find((p) => p.id === id)?.name ?? '—';
+  const byId = useMemo(() => new Map(list.map((c) => [c.id, c])), [list]);
+  const famUse = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of list) if (c.status === 'active' && c.shop_email) m.set(c.shop_email, (m.get(c.shop_email) ?? 0) + 1);
+    return m;
+  }, [list]);
+
+  const shown = list.filter((c) => {
+    const left = daysBetween(today, c.expires_on);
+    if (q && !`${c.customer_email} ${c.shop_email} ${c.line_name} ${c.link_code} ${c.note}`.toLowerCase().includes(q.toLowerCase())) return false;
+    if (filter === 'soon') return c.status === 'active' && left >= 0 && left <= s.remind_days;
+    if (filter === 'late') return c.status === 'active' && left < 0;
+    if (filter === 'unlinked') return !c.line_user_id;
+    if (filter === 'stopped') return c.status !== 'active';
+    return true;
+  });
+
+  async function op(c: Cust, o: string, confirmMsg?: string) {
+    if (confirmMsg && !confirm(confirmMsg)) return;
+    setBusy(c.id + o);
+    const r = await call({ action: 'cust_op', id: c.id, op: o });
+    setBusy('');
+    toast(r.ok ? 'เรียบร้อย' : r.error ?? 'ไม่สำเร็จ');
+    if (r.ok) reload();
+  }
+  async function pay(p: Pay, ok: boolean) {
+    if (!ok && !confirm('ยืนยันว่าสลิปไม่ผ่าน? ระบบจะแจ้งลูกค้าทาง LINE')) return;
+    setBusy(p.id);
+    const r = await call({ action: ok ? 'pay_confirm' : 'pay_reject', id: p.id });
+    setBusy('');
+    toast(r.ok ? (ok ? `ต่ออายุแล้ว ใช้ได้ถึง ${dTh(String(r.until))} — แจ้งลูกค้าแล้ว` : 'แจ้งลูกค้าแล้ว') : r.error ?? 'ไม่สำเร็จ');
+    if (r.ok) reload();
+  }
+
+  const slips = pays.filter((p) => p.status === 'slip');
+  return (
+    <>
+      {slips.length > 0 && (
+        <div className="main-card rounded-3xl border-2 border-sky-200 bg-sky-50/50 p-5 space-y-3">
+          <h3 className="text-sm font-extrabold text-sky-900"><i className="fa-solid fa-receipt mr-1" />ลูกค้าส่งสลิปแล้ว รอยืนยัน ({slips.length})</h3>
+          <p className="text-[11px] text-sky-800">ดูผลตรวจสลิปในแชท LINE (Slip2Go ในแชท) หรือเช็กยอดในบัญชี แล้วกดยืนยัน — ระบบต่อวันและแจ้งลูกค้าให้เอง</p>
+          {slips.map((p) => { const c = byId.get(p.customer_id); return (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-sky-100 p-3">
+              <div className="text-xs"><b>{c?.customer_email ?? '—'}</b> <span className="text-gray-500">· {pkgName(p.package_id)} · {baht(p.amount)}{p.fee > 0 ? ` (รวมค่าธรรมเนียม ${baht(p.fee)})` : ''}{p.readd ? ' · ต้องเชิญเมลกลับ' : ''} · {tTh(p.created_at)}</span>
+                {p.last_error && <div className="text-[10px] text-red-500">{p.last_error}</div>}</div>
+              <div className="flex gap-1.5">
+                <button type="button" disabled={busy === p.id} onClick={() => pay(p, true)} className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">ยืนยันรับเงิน</button>
+                <button type="button" disabled={busy === p.id} onClick={() => pay(p, false)} className={btnSm}>สลิปไม่ผ่าน</button>
+              </div>
+            </div>); })}
+        </div>
+      )}
+
+      <div className={card}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input className={inp + ' flex-1 min-w-[180px]'} placeholder="ค้นหา เมล / ชื่อ LINE / รหัส" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className={inp + ' w-auto'} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+            <option value="all">ทั้งหมด</option><option value="soon">ใกล้หมด ({s.remind_days} วัน)</option><option value="late">หมดอายุแล้ว</option>
+            <option value="unlinked">ยังไม่ผูก LINE</option><option value="stopped">หยุดต่อ</option>
+          </select>
+          <button type="button" className={btn} onClick={() => pkgs.length ? setEdit('new') : toast('เพิ่มแพ็กเกจก่อน (แท็บย่อย "แพ็กเกจ")')}><i className="fa-solid fa-plus" />เพิ่มลูกค้า</button>
+        </div>
+
+        {!shown.length && <p className="text-xs text-gray-400 text-center py-6">{list.length ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีลูกค้า — กด "เพิ่มลูกค้า"'}</p>}
+        <div className="space-y-2.5">
+          {shown.map((c) => {
+            const left = daysBetween(today, c.expires_on);
+            const waiting = pays.find((p) => p.customer_id === c.id && p.status === 'pending');
+            const late = left < -s.grace_days;
+            return (
+              <div key={c.id} className={`rounded-2xl border p-3.5 ${c.status !== 'active' ? 'border-gray-100 bg-gray-50 opacity-75' : left < 0 ? 'border-red-200 bg-red-50/40' : left <= s.remind_days ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'}`}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-gray-900 break-all">{c.customer_email}</div>
+                    <div className="text-[11px] text-gray-500 mt-0.5">fam: {c.shop_email || '—'} · {pkgName(c.package_id)} · ต่อแล้ว {c.renewed_count} ครั้ง{c.note ? ` · ${c.note}` : ''}</div>
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${left < 0 ? 'bg-red-100 text-red-700' : left <= s.remind_days ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
+                        {left > 0 ? `หมด ${dTh(c.expires_on)} (อีก ${left} วัน)` : left === 0 ? 'หมดวันนี้' : `หมดแล้ว ${dTh(c.expires_on)} (${-left} วัน)`}</span>
+                      {c.line_user_id ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700"><i className="fa-brands fa-line" /> ผูกแล้ว {c.line_name}</span>
+                        : <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-600">ยังไม่ผูก · รหัส {c.link_code}</span>}
+                      {c.reminded_for === c.expires_on && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-700">เตือนแล้ว</span>}
+                      {waiting && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700">รอโอน {baht(waiting.amount)}</span>}
+                      {c.removed_at && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-100 text-red-700">ลบเมลแล้ว</span>}
+                      {!c.removed_at && c.status === 'active' && late && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-600 text-white">เลยกำหนด — ลบเมลได้</span>}
+                      {c.status !== 'active' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-200 text-gray-700">หยุดแล้ว</span>}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-2.5">
+                  <button type="button" className={btnSm} onClick={() => setRenewing(c)}><i className="fa-solid fa-rotate" />ต่อเอง</button>
+                  {c.status === 'active' && <button type="button" className={btnSm} disabled={!!busy || !c.line_user_id} title={c.line_user_id ? '' : 'ลูกค้ายังไม่ผูก LINE'} onClick={() => op(c, 'remind')}><i className="fa-solid fa-paper-plane" />ส่งเตือนตอนนี้</button>}
+                  {!c.line_user_id && <button type="button" className={btnSm} onClick={() => setShare(shareText(s, c))}><i className="fa-solid fa-copy" />ส่งรหัส</button>}
+                  <button type="button" className={btnSm} onClick={() => setEdit(c)}><i className="fa-solid fa-pen" />แก้ไข</button>
+                  {c.removed_at ? <button type="button" className={btnSm} onClick={() => op(c, 'unremove')}>ยกเลิก &quot;ลบเมลแล้ว&quot;</button>
+                    : <button type="button" className={btnSm} onClick={() => op(c, 'removed', `ยืนยันว่าลบ ${c.customer_email} ออกจาก fam แล้ว? (ถ้ามาต่อทีหลังคิด +${baht(s.removed_fee)})`)}><i className="fa-solid fa-user-minus" />ลบเมลแล้ว</button>}
+                  {c.line_user_id && <button type="button" className={btnSm} onClick={() => op(c, 'unbind', 'ยกเลิกการผูก LINE? ระบบจะออกรหัสผูกใหม่')}><i className="fa-solid fa-link-slash" />ยกเลิกผูก LINE</button>}
+                  {c.status === 'active' ? <button type="button" className={btnSm} onClick={() => op(c, 'stop', 'หยุดต่อรายการนี้? ระบบจะไม่ส่งเตือนอีก')}><i className="fa-solid fa-ban" />หยุดต่อ</button>
+                    : <button type="button" className={btnSm} onClick={() => op(c, 'resume')}><i className="fa-solid fa-play" />เปิดต่อ</button>}
+                  <button type="button" className={btnSm + ' text-red-600'} onClick={async () => { if (!confirm(`ลบลูกค้า ${c.customer_email} ทิ้งถาวร?`)) return; const r = await call({ action: 'cust_delete', id: c.id }); toast(r.ok ? 'ลบแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload(); }}><i className="fa-solid fa-trash" /></button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {edit && <CustomerModal c={edit === 'new' ? null : edit} pkgs={pkgs} famUse={famUse} famSize={s.fam_size} today={today}
+        onClose={() => setEdit(null)} onSaved={(shareMsg) => { setEdit(null); reload(); if (shareMsg) setShare(shareMsg); else toast('บันทึกแล้ว'); }} toast={toast} />}
+      {share && <Modal title="ส่งรหัสผูกแชทให้ลูกค้า" onClose={() => setShare(null)}>
+        <p className="text-[11px] text-gray-500">คัดลอกข้อความนี้ไปส่งให้ลูกค้าในแชท LINE ร้าน — ลูกค้าพิมพ์รหัสตอบกลับ ระบบจะผูกบัญชีให้</p>
+        <textarea readOnly className={inp + ' h-28'} value={share} />
+        <button type="button" className={btn + ' w-full'} onClick={async () => { await navigator.clipboard.writeText(share).catch(() => {}); toast('คัดลอกแล้ว'); setShare(null); }}><i className="fa-solid fa-copy" />คัดลอกข้อความ</button>
+      </Modal>}
+      {renewing && <RenewModal c={renewing} pkgs={pkgs} today={today} onClose={() => setRenewing(null)} onDone={(until) => { setRenewing(null); toast(`ต่อแล้ว ใช้ได้ถึง ${dTh(until)}`); reload(); }} toast={toast} />}
+    </>
+  );
+}
+
+function shareText(s: Settings, c: Cust) {
+  const oa = s.line_oa_id.trim();
+  const add = oa ? `\nแอดไลน์ร้าน: https://line.me/R/ti/p/${encodeURIComponent(oa.startsWith('@') ? oa : '@' + oa)}` : '';
+  return `พิมพ์รหัส ${c.link_code} ในแชท LINE ร้าน เพื่อรับแจ้งเตือนและต่อเมล ${c.customer_email} อัตโนมัติก่อนหมดอายุค่ะ${add}`;
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" style={{ backdropFilter: 'blur(2px)' }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white w-full max-w-md rounded-3xl shadow-xl border border-gray-100 p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <h3 className="text-base font-extrabold text-gray-900">{title}</h3>
+          <button type="button" onClick={onClose} aria-label="ปิด" className="text-gray-400 hover:text-gray-600 w-8 h-8 rounded-full flex items-center justify-center"><i className="fa-solid fa-xmark" /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toast }: {
+  c: Cust | null; pkgs: Pkg[]; famUse: Map<string, number>; famSize: number; today: string;
+  onClose: () => void; onSaved: (share?: string) => void; toast: (t: string) => void;
+}) {
+  const first = pkgs.find((p) => p.active) ?? pkgs[0];
+  const [f, setF] = useState({
+    customer_email: c?.customer_email ?? '', shop_email: c?.shop_email ?? '', package_id: (c?.package_id ?? first?.id ?? null) as string | null,
+    expires_on: c?.expires_on ?? addDays(today, first?.days ?? 30), note: c?.note ?? '',
+  });
+  const [busy, setBusy] = useState(false);
+  const fams = [...famUse.entries()].sort((a, b) => a[1] - b[1]);
+  const used = famUse.get(f.shop_email.trim().toLowerCase()) ?? 0;
+  const full = !c && used >= famSize;
+  async function save() {
+    setBusy(true);
+    const r = await call({ action: 'cust_save', ...(c ? { id: c.id } : {}), ...f });
+    setBusy(false);
+    if (!r.ok) { toast(r.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    onSaved(typeof r.share === 'string' ? r.share : undefined);
+  }
+  return (
+    <Modal title={c ? 'แก้ไขลูกค้า' : 'เพิ่มลูกค้าต่อเมล'} onClose={onClose}>
+      <div className="space-y-1.5"><label className={lbl}>เมลลูกค้า</label><input className={inp} type="email" value={f.customer_email} onChange={(e) => setF({ ...f, customer_email: e.target.value })} placeholder="customer@gmail.com" /></div>
+      <div className="space-y-1.5"><label className={lbl}>เมลร้าน (fam) ที่เชิญลูกค้าเข้า</label>
+        <input className={inp} list="renew-fams" value={f.shop_email} onChange={(e) => setF({ ...f, shop_email: e.target.value })} placeholder="fam01@gmail.com" />
+        <datalist id="renew-fams">{fams.map(([e, n]) => <option key={e} value={e}>{`${n}/${famSize}${n >= famSize ? ' เต็ม' : ''}`}</option>)}</datalist>
+        {f.shop_email && <p className={`text-[10px] ${full ? 'text-red-600 font-bold' : 'text-gray-400'}`}>fam นี้มีลูกค้าอยู่ {used}/{famSize}{full ? ' — เต็มแล้ว' : ''}</p>}
+        {!f.shop_email && fams.length > 0 && <p className="text-[10px] text-gray-400">ว่างที่สุด: {fams.filter(([, n]) => n < famSize).slice(0, 3).map(([e, n]) => `${e} (${n}/${famSize})`).join(' · ') || 'ทุก fam เต็มแล้ว'}</p>}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5"><label className={lbl}>แพ็กเกจ</label>
+          <select className={inp} value={f.package_id ?? ''} onChange={(e) => setF({ ...f, package_id: e.target.value || null })}>
+            {pkgs.map((p) => <option key={p.id} value={p.id}>{p.name} {baht(p.price)}{p.active ? '' : ' (ปิด)'}</option>)}
+          </select></div>
+        <div className="space-y-1.5"><label className={lbl}>วันหมดอายุ</label><input className={inp} type="date" value={f.expires_on} onChange={(e) => setF({ ...f, expires_on: e.target.value })} /></div>
+      </div>
+      <div className="space-y-1.5"><label className={lbl}>หมายเหตุ</label><input className={inp} value={f.note} maxLength={500} onChange={(e) => setF({ ...f, note: e.target.value })} /></div>
+      <button type="button" disabled={busy || full || !f.customer_email || !f.expires_on} onClick={save} className={btn + ' w-full'}>{busy ? 'กำลังบันทึก…' : c ? 'บันทึก' : 'เพิ่มลูกค้า'}</button>
+    </Modal>
+  );
+}
+
+function RenewModal({ c, pkgs, today, onClose, onDone, toast }: { c: Cust; pkgs: Pkg[]; today: string; onClose: () => void; onDone: (until: string) => void; toast: (t: string) => void }) {
+  const [pid, setPid] = useState(c.package_id ?? pkgs[0]?.id ?? '');
+  const [notify, setNotify] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const p = pkgs.find((x) => x.id === pid);
+  const base = c.expires_on > today ? c.expires_on : today;
+  return (
+    <Modal title={`ต่อเอง — ${c.customer_email}`} onClose={onClose}>
+      <p className="text-[11px] text-gray-500">ใช้เมื่อลูกค้าโอนนอกระบบ หรือแอดมินตรวจสลิปเอง · นับต่อจากวันหมดอายุ หรือนับจากวันนี้ถ้าหมดไปแล้ว</p>
+      <select className={inp} value={pid} onChange={(e) => setPid(e.target.value)}>{pkgs.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.days} วัน · {baht(x.price)}</option>)}</select>
+      {p && <p className="text-xs text-gray-700">ใช้ได้ถึง <b>{dTh(addDays(base, p.days))}</b></p>}
+      {c.line_user_id && <label className="flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />แจ้งลูกค้าทาง LINE</label>}
+      <button type="button" disabled={busy || !p} className={btn + ' w-full'} onClick={async () => {
+        setBusy(true);
+        const r = await call({ action: 'cust_op', id: c.id, op: 'renew', package_id: pid, notify });
+        setBusy(false);
+        if (r.ok) onDone(String(r.until)); else toast(r.error ?? 'ไม่สำเร็จ');
+      }}>ต่ออายุ</button>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- แพ็กเกจ
+function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<void>; toast: (t: string) => void }) {
+  const blank = { name: '', price: 59, days: 30, active: true, sort: 100 };
+  const [nw, setNw] = useState(blank);
+  const [rows, setRows] = useState(pkgs);
+  useEffect(() => setRows(pkgs), [pkgs]);
+  async function save(p: Partial<Pkg> & typeof blank) {
+    const r = await call({ action: 'pkg_save', ...p });
+    toast(r.ok ? 'บันทึกแพ็กเกจแล้ว' : r.error ?? 'ไม่สำเร็จ');
+    if (r.ok) { reload(); if (!p.id) setNw(blank); }
+  }
+  const row = (p: typeof blank & { id?: string }, set: (v: typeof p) => void) => (
+    <div className="grid grid-cols-12 gap-2 items-center">
+      <input className={inp + ' col-span-12 sm:col-span-4'} placeholder="ชื่อแพ็กเกจ (ขึ้นบนปุ่มใน LINE)" maxLength={40} value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} />
+      <label className="col-span-4 sm:col-span-2 text-[10px] text-gray-400">ราคา ฿<input className={inp} inputMode="decimal" value={p.price} onChange={(e) => set({ ...p, price: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-4 sm:col-span-2 text-[10px] text-gray-400">จำนวนวัน<input className={inp} inputMode="numeric" value={p.days} onChange={(e) => set({ ...p, days: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-4 sm:col-span-1 text-[10px] text-gray-400">ลำดับ<input className={inp} inputMode="numeric" value={p.sort} onChange={(e) => set({ ...p, sort: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-6 sm:col-span-1 flex items-center gap-1 text-[11px] text-gray-600 pt-3"><input type="checkbox" checked={p.active} onChange={(e) => set({ ...p, active: e.target.checked })} />เปิด</label>
+      <div className="col-span-6 sm:col-span-2 flex gap-1.5 justify-end pt-3">
+        <button type="button" className={btnSm} onClick={() => save(p)}>{p.id ? 'บันทึก' : <><i className="fa-solid fa-plus" />เพิ่ม</>}</button>
+        {p.id && <button type="button" className={btnSm + ' text-red-600'} onClick={async () => { if (!confirm(`ลบแพ็กเกจ ${p.name}? (ลูกค้าที่ใช้แพ็กนี้จะไม่มีแพ็กเกจ)`)) return; const r = await call({ action: 'pkg_delete', id: p.id }); toast(r.ok ? 'ลบแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload(); }}><i className="fa-solid fa-trash" /></button>}
+      </div>
+    </div>
+  );
+  return (
+    <div className={card}>
+      <h3 className="text-sm font-extrabold text-gray-900">แพ็กเกจต่อเมล</h3>
+      <p className="text-[11px] text-gray-500">การ์ดเตือนแสดงแพ็กเดิมของลูกค้าก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม) · ตั้งชื่อสั้น ๆ เพราะขึ้นบนปุ่มใน LINE</p>
+      <div className="space-y-3">{rows.map((p, i) => <div key={p.id} className="border-b border-gray-100 pb-3">{row(p, (v) => setRows(rows.map((x, j) => j === i ? { ...x, ...v } : x)))}</div>)}</div>
+      <div className="rounded-2xl bg-gray-50 p-3">{row(nw, setNw)}</div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- ตั้งค่า
+function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promise<void>; toast: (t: string) => void }) {
+  const s = data.settings!;
+  const [f, setF] = useState({ ...s, line_token: '', line_secret: '', slip2go_secret: '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+    setF({ ...f, [k]: typeof s[k as keyof Settings] === 'number' ? Number(e.target.value) || 0 : e.target.value });
+  const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast('คัดลอกแล้ว'), () => {});
+
+  async function save() {
+    setBusy(true);
+    const { has_token: _1, has_secret: _2, has_slip2go: _3, admin_code: _4, last_cron: _5, ...body } = f;
+    const r = await call({ action: 'settings', ...body });
+    setBusy(false);
+    toast(r.ok ? 'บันทึกการตั้งค่าแล้ว' : r.error ?? 'บันทึกไม่สำเร็จ');
+    if (r.ok) { setF({ ...f, line_token: '', line_secret: '', slip2go_secret: '' }); reload(); }
+  }
+  const field = (k: keyof typeof f, label: string, o: { ph?: string; hint?: string; type?: string; secret?: boolean } = {}) => (
+    <div className="space-y-1.5">
+      <label className={lbl}>{label}</label>
+      <input className={inp} type={o.type ?? 'text'} autoComplete="off" placeholder={o.ph} value={String(f[k] ?? '')} onChange={set(k)} />
+      {o.hint && <p className="text-[10px] text-gray-400">{o.hint}</p>}
+    </div>
+  );
+  const ok = (b: boolean) => b ? <span className="text-emerald-600">✓ ตั้งแล้ว (เว้นว่าง = ใช้ค่าเดิม)</span> : <span className="text-red-500">ยังไม่ได้ตั้ง</span>;
+
+  return (
+    <div className="space-y-5">
+      <section className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900"><i className="fa-brands fa-line text-emerald-500 mr-1" />LINE Messaging API</h3>
+        <ol className="text-[11px] text-gray-500 list-decimal pl-5 space-y-0.5">
+          <li><a className="underline" href="https://developers.line.biz/console/" target="_blank" rel="noreferrer">LINE Developers</a> → Channel ของ OA ร้าน → แท็บ Basic settings คัดลอก <b>Channel secret</b> · แท็บ Messaging API กด Issue <b>Channel access token</b></li>
+          <li>วางสองค่านี้ด้านล่าง กดบันทึก แล้วกด &quot;ทดสอบ LINE&quot;</li>
+          <li>คัดลอก <b>Webhook URL</b> ไปวางที่ Messaging API → Webhook settings → Verify → เปิด Use webhook</li>
+          <li><a className="underline" href="https://manager.line.biz/" target="_blank" rel="noreferrer">LINE OA Manager</a> → ตั้งค่า → การตอบกลับ: เปิด Webhook และปิด &quot;ข้อความตอบกลับอัตโนมัติ&quot;</li>
+        </ol>
+        <div className="space-y-1.5">
+          <label className={lbl}>Webhook URL (วางใน LINE Developers)</label>
+          <div className="flex gap-2"><input readOnly className={inp + ' font-mono'} value={data.webhookUrl} /><button type="button" className={btnSm} onClick={() => copy(data.webhookUrl!)}><i className="fa-solid fa-copy" /></button></div>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5"><label className={lbl}>Channel access token <span className="text-[10px] font-normal">{ok(s.has_token)}</span></label><input className={inp} type="password" autoComplete="off" value={f.line_token} onChange={set('line_token')} /></div>
+          <div className="space-y-1.5"><label className={lbl}>Channel secret <span className="text-[10px] font-normal">{ok(s.has_secret)}</span></label><input className={inp} type="password" autoComplete="off" value={f.line_secret} onChange={set('line_secret')} /></div>
+          {field('line_oa_id', 'LINE OA ID ของร้าน', { ph: '@myshop', hint: 'ใช้ทำลิงก์แอดเพื่อนในข้อความส่งรหัส' })}
+          {field('forward_webhook', 'Webhook เดิม (ส่งต่อ)', { ph: 'https://…', hint: 'ถ้า OA ใช้บริการอื่นอยู่แล้ว (เช่น Slip2Go ตรวจสลิปในแชท) วางลิงก์เดิมไว้ที่นี่ ข้อความที่ไม่เกี่ยวกับต่อเมลจะถูกส่งต่อให้ตามเดิม' })}
+        </div>
+        <button type="button" className={btnSm} onClick={async () => { const r = await call({ action: 'test_line' }); toast(r.ok ? `เชื่อมต่อสำเร็จ: ${r.name}` : r.error ?? 'ไม่สำเร็จ'); }}><i className="fa-solid fa-plug" />ทดสอบ LINE</button>
+      </section>
+
+      <section className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900"><i className="fa-solid fa-bell text-pink-500 mr-1" />แอดมินรับแจ้งเตือน</h3>
+        <p className="text-[11px] text-gray-500">ใช้ LINE ส่วนตัวพิมพ์รหัสนี้ในแชท LINE ร้าน เพื่อรับแจ้งเตือน (ลูกค้าผูกแชท / ส่งสลิป / ต่อแล้ว / เลยกำหนด / เตือนไม่ได้) · ถ้าตั้ง Discord ไว้ในแท็บ &quot;ตั้งค่า API&quot; จะแจ้งที่ Discord ด้วย</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="text-sm font-bold bg-gray-100 px-3 py-1.5 rounded-lg">{s.admin_code}</code>
+          <button type="button" className={btnSm} onClick={() => copy(s.admin_code)}><i className="fa-solid fa-copy" />คัดลอก</button>
+          <button type="button" className={btnSm} onClick={async () => { if (!confirm('ออกรหัสแอดมินใหม่? (รหัสเดิมใช้ไม่ได้ แอดมินที่ลงทะเบียนแล้วยังได้รับแจ้งเตือน)')) return; const r = await call({ action: 'new_admin_code' }); if (r.ok) reload(); }}>ออกรหัสใหม่</button>
+          {(data.admins ?? []).length > 0 && <button type="button" className={btnSm + ' text-red-600'} onClick={async () => { if (!confirm('ยกเลิกแอดมินรับแจ้งเตือนทั้งหมด?')) return; const r = await call({ action: 'clear_admins' }); if (r.ok) reload(); }}>ยกเลิกแอดมินทั้งหมด</button>}
+        </div>
+        <p className="text-[11px] text-gray-600">แอดมินที่ลงทะเบียนแล้ว: {(data.admins ?? []).length ? data.admins!.join(', ') : 'ยังไม่มี'}</p>
+        <p className="text-[10px] text-gray-400">ระบบส่งเตือนอัตโนมัติทำงานล่าสุด: {s.last_cron ? tTh(s.last_cron) : 'ยังไม่เคย'}</p>
+      </section>
+
+      <section className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900"><i className="fa-solid fa-qrcode text-purple-600 mr-1" />รับเงิน / ตรวจสลิป</h3>
+        <div className="grid sm:grid-cols-2 gap-3">
+          {field('promptpay_id', 'พร้อมเพย์รับเงิน', { ph: '0812345678', hint: 'เบอร์ 10 หลัก / เลข 13 หลัก / e-Wallet 15 หลัก — ใส่แล้วลูกค้าได้ QR ยอดพอดี (ใช้ได้ 15 นาที)' })}
+          {field('pay_name', 'ชื่อบัญชีผู้รับ', { hint: 'ลูกค้าเห็นใต้ยอดโอน' })}
+        </div>
+        <div className="space-y-1.5"><label className={lbl}>ช่องทางโอน (กรณีไม่ใส่พร้อมเพย์)</label>
+          <textarea className={inp + ' h-16'} maxLength={500} value={f.pay_note} onChange={set('pay_note')} placeholder="เช่น กสิกร 123-4-56789-0 ชื่อ ร้านของฉัน" /></div>
+        <div className="space-y-1.5"><label className={lbl}>วิธีตรวจสลิปค่าต่อเมล</label>
+          <select className={inp} value={f.slip_mode} onChange={set('slip_mode')}>
+            <option value="chat">แอดมินกดยืนยันเอง (ให้ Slip2Go ในแชทของร้านตรวจ — ใส่ Webhook เดิมด้านบน)</option>
+            <option value="api">อัตโนมัติ: ระบบตรวจผ่าน Slip2Go API แล้วต่อวันให้เลย</option>
+          </select></div>
+        {f.slip_mode === 'api' && <div className="grid sm:grid-cols-2 gap-3">
+          {field('slip2go_url', 'Slip2Go API URL', { ph: 'https://…', hint: 'Slip2Go → API Connect → API URL (ปิด IP Whitelist)' })}
+          <div className="space-y-1.5"><label className={lbl}>Slip2Go Secret Key <span className="text-[10px] font-normal">{ok(s.has_slip2go)}</span></label><input className={inp} type="password" autoComplete="off" value={f.slip2go_secret} onChange={set('slip2go_secret')} /></div>
+          {field('receiver_account', 'ตรวจบัญชีผู้รับ (แนะนำ)', { ph: '01004:1848641592, 04000:0813154812', hint: 'ประเภท:เลข คั่นด้วย , — สลิปที่โอนเข้าบัญชีอื่นจะไม่ผ่าน' })}
+          {field('amount_extra', 'รับยอดเกินได้ (บาท)', { type: 'number', hint: 'เช่น โอนผ่าน Wallet +5 · ยอดน้อยกว่าที่ต้องโอนไม่ผ่านเสมอ' })}
+        </div>}
+      </section>
+
+      <section className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900"><i className="fa-solid fa-clock text-amber-500 mr-1" />รอบเตือน / ค่าต่อช้า</h3>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {field('remind_days', 'เตือนก่อนหมด (วัน)', { type: 'number' })}
+          {field('remind_time', 'เวลาส่งเตือน (เวลาไทย)', { type: 'time' })}
+          {field('grace_days', 'ต่อราคาปกติได้ถึง หมดอายุ + (วัน)', { type: 'number' })}
+          {field('late_fee', 'ต่อช้า บวก (บาท)', { type: 'number' })}
+          {field('removed_fee', 'ต่อหลังลบเมล บวก (บาท)', { type: 'number' })}
+          {field('fam_size', '1 fam ใส่ได้กี่เมล', { type: 'number' })}
+        </div>
+        <p className="text-[10px] text-gray-400">ระบบส่งการ์ดเตือนครั้งเดียวต่อรอบหมดอายุ ภายใน 30 นาทีหลังเวลาที่ตั้ง · ลูกค้าที่เข้ารอบหลังเวลานั้นจะได้การ์ดเวลาเดียวกันของวันถัดไป · กด &quot;ส่งเตือนตอนนี้&quot; ที่ลูกค้าเพื่อส่งทันที</p>
+      </section>
+
+      <button type="button" disabled={busy} onClick={save} className={btn + ' w-full py-3.5 text-sm'}>{busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า'}</button>
+    </div>
+  );
+}

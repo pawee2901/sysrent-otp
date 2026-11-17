@@ -1,0 +1,621 @@
+import 'server-only';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { admin } from '@/lib/supabase';
+import { decryptSecret } from '@/lib/crypto';
+import { postDiscord } from '@/lib/notify';
+
+/**
+ * ฟังก์ชันเสริม "ระบบแจ้งต่อเมล" (ซื้อที่ SysRent · tenant_addons kind 'renew') — ตาราง 0041_renew_addon.sql ของ SysRent
+ *
+ *   ร้านเพิ่มลูกค้าในหลังบ้าน (เมลลูกค้า · เมลร้าน fam · แพ็กเกจ · วันหมดอายุ) → ได้รหัสผูกแชท เช่น R48213
+ *   ลูกค้าพิมพ์รหัสในแชท LINE OA ของร้าน → ผูกบัญชี LINE กับรายการ (webhook: /api/renew/line บนโดเมนร้าน)
+ *   ก่อนหมดอายุ N วัน (sweep ทุกไม่กี่นาทีจาก /api/internal/renew-cron) ส่งการ์ดเตือนพร้อมปุ่มแพ็กเกจ
+ *   ลูกค้ากดแพ็กเกจ → QR พร้อมเพย์ยอดพอดี → ส่งรูปสลิปในแชท
+ *     chat = ให้ Slip2Go ในแชทของร้านตรวจ (ส่งต่อ webhook เดิม) แล้วแอดมินกด "ยืนยันรับเงิน"
+ *     api  = ระบบตรวจผ่าน Slip2Go API แล้วต่อวันให้เอง
+ *   เลยกำหนดแล้วไม่ต่อ → แจ้งร้านให้ลบเมลออกจาก fam
+ * แจ้งเตือนร้าน: LINE ของแอดมินที่พิมพ์รหัสแอดมินในแชท + Discord ของร้าน (ถ้าตั้งไว้) + บันทึกในหลังบ้าน
+ */
+
+export const QR_TTL_MS = 15 * 60_000;      // QR ใช้ได้ 15 นาที
+export const SLIP_GRACE_MS = 15 * 60_000;  // ส่งสลิปได้ถึง 15 นาทีหลัง QR หมดอายุ (โอนทันแต่ส่งช้า)
+export const NOQR_TTL_MS = 24 * 3_600_000; // ไม่มีพร้อมเพย์ (โอนตามช่องทางของร้าน) รอสลิปได้ 24 ชม.
+const MAX_ATTEMPT = 5;                     // ส่งสลิปผิดได้กี่ครั้งต่อ 1 รายการ
+
+// ---------------------------------------------------------------- types
+export type RenewSettings = {
+  tenant_id: string;
+  line_token: string; line_secret: string; line_oa_id: string; forward_webhook: string;
+  slip_mode: 'chat' | 'api'; slip2go_url: string; slip2go_secret: string;
+  promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
+  remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number;
+  admin_code: string; last_cron: string | null;
+};
+export type Pkg = { id: string; name: string; price: number; days: number; active: boolean; sort: number };
+export type Customer = {
+  id: string; tenant_id: string; customer_email: string; shop_email: string; package_id: string | null;
+  line_user_id: string | null; line_name: string; link_code: string; expires_on: string; note: string;
+  status: 'active' | 'cancelled'; reminded_for: string | null; lapsed_for: string | null; removed_at: string | null;
+  renewed_count: number; created_at: string; updated_at: string;
+};
+export type Payment = {
+  id: string; tenant_id: string; customer_id: string; package_id: string | null; line_user_id: string;
+  amount: number; fee: number; readd: boolean; status: 'pending' | 'slip' | 'paid' | 'cancelled' | 'expired' | 'rejected';
+  attempts: number; created_at: string; expires_at: string; paid_at: string | null; trans_ref: string | null; last_error: string | null;
+};
+export type Shop = { id: string; slug: string; shop_name: string };
+/** บริบทของร้านที่ใช้ทุกฟังก์ชันในไฟล์นี้ */
+export type Ctx = { shop: Shop; s: RenewSettings };
+export type LineMsg = Record<string, unknown>;
+
+const SETTING_COLS = 'tenant_id, line_token_enc, line_secret_enc, line_oa_id, forward_webhook, slip_mode, slip2go_url, slip2go_secret_enc, promptpay_id, pay_name, pay_note, receiver_account, amount_extra, remind_days, remind_time, grace_days, late_fee, removed_fee, fam_size, admin_code, last_cron';
+export const CUSTOMER_COLS = 'id, tenant_id, customer_email, shop_email, package_id, line_user_id, line_name, link_code, expires_on, note, status, reminded_for, lapsed_for, removed_at, renewed_count, created_at, updated_at';
+
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+const dec = (v: unknown) => { if (typeof v !== 'string' || !v) return ''; try { return decryptSecret(v); } catch { return ''; } };
+export const newAdminCode = () => 'ADMIN-' + randomBytes(3).toString('hex').toUpperCase();
+
+// ---------------------------------------------------------------- สิทธิ์ / ตั้งค่า
+/** ร้านนี้มีฟังก์ชันแจ้งต่อเมลที่ยังไม่หมดอายุไหม · คืนวันหมดอายุ (null = ไม่มี/หมดแล้ว) */
+export async function renewAddon(tenantId: string): Promise<{ live: boolean; expires_at: string | null }> {
+  const { data } = await admin().from('tenant_addons').select('expires_at').eq('tenant_id', tenantId).eq('kind', 'renew').eq('item_code', '').maybeSingle();
+  const exp = (data?.expires_at as string | undefined) ?? null;
+  return { live: !!exp && new Date(exp).getTime() > Date.now(), expires_at: exp };
+}
+
+/** ตั้งค่าของร้าน (ยังไม่มีแถว = สร้างค่าเริ่มต้นให้) · null = ยังไม่รัน 0041 */
+export async function loadSettings(tenantId: string): Promise<RenewSettings | null> {
+  const db = admin();
+  let { data, error } = await db.from('renew_settings').select(SETTING_COLS).eq('tenant_id', tenantId).maybeSingle();
+  if (error) return null;
+  if (!data) {
+    await db.from('renew_settings').upsert({ tenant_id: tenantId, admin_code: newAdminCode() }, { onConflict: 'tenant_id', ignoreDuplicates: true });
+    ({ data } = await db.from('renew_settings').select(SETTING_COLS).eq('tenant_id', tenantId).maybeSingle());
+    if (!data) return null;
+  }
+  const r = data as Record<string, unknown>;
+  return {
+    tenant_id: tenantId,
+    line_token: dec(r.line_token_enc), line_secret: dec(r.line_secret_enc), line_oa_id: String(r.line_oa_id ?? ''),
+    forward_webhook: String(r.forward_webhook ?? ''), slip_mode: r.slip_mode === 'api' ? 'api' : 'chat',
+    slip2go_url: String(r.slip2go_url ?? ''), slip2go_secret: dec(r.slip2go_secret_enc),
+    promptpay_id: String(r.promptpay_id ?? ''), pay_name: String(r.pay_name ?? ''), pay_note: String(r.pay_note ?? ''),
+    receiver_account: String(r.receiver_account ?? ''), amount_extra: num(r.amount_extra),
+    remind_days: Math.round(num(r.remind_days)), remind_time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(r.remind_time)) ? String(r.remind_time) : '09:00',
+    grace_days: Math.round(num(r.grace_days)), late_fee: num(r.late_fee), removed_fee: num(r.removed_fee), fam_size: Math.max(1, Math.round(num(r.fam_size)) || 5),
+    admin_code: String(r.admin_code ?? ''), last_cron: (r.last_cron as string | null) ?? null,
+  };
+}
+
+export async function loadCtx(shop: Shop): Promise<Ctx | null> {
+  const s = await loadSettings(shop.id);
+  return s ? { shop, s } : null;
+}
+
+/** โดเมนของร้าน (ใช้ทำลิงก์รูป QR ที่ LINE ต้องโหลดจากภายนอก) */
+export function shopUrl(shop: Shop): string {
+  const root = process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? '';
+  return root ? `https://${shop.slug}.${root}` : '';
+}
+
+// ---------------------------------------------------------------- วันที่ (เวลาไทย) / เงิน
+const TZ = 'Asia/Bangkok';
+const ymdOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+export const todayTh = (offset = 0) => addDays(ymdOf(new Date()), offset);
+export function addDays(ymd: string, days: number): string {
+  const d = new Date(ymd + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+export const daysLeft = (ymd: string) => Math.round((Date.parse(ymd + 'T00:00:00Z') - Date.parse(todayTh() + 'T00:00:00Z')) / 86_400_000);
+const TH_MONTHS = ['', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+export function dateTh(ymd: string, withYear = true): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return y ? `${d} ${TH_MONTHS[m]}${withYear ? ' ' + (y + 543) : ''}` : ymd;
+}
+export const baht = (n: number) => '฿' + (Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+/** นาทีของวันตามเวลาไทย */
+const nowMinutesTh = () => {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).split(':').map(Number);
+  return p[0] * 60 + p[1];
+};
+/** อยู่ในช่วงส่งแจ้งเตือนไหม: [เวลาที่ตั้ง, +30 นาที) — cron เรียกทุกไม่กี่นาที ทุกช่วงมีอย่างน้อย 1 รอบ (ข้ามเที่ยงคืนได้) */
+export function inRemindWindow(s: RenewSettings): boolean {
+  const [h, m] = s.remind_time.split(':').map(Number);
+  return ((nowMinutesTh() - (h * 60 + m) + 1440) % 1440) < 30;
+}
+
+// ---------------------------------------------------------------- บันทึก + แจ้งแอดมิน
+export async function log(ctx: Ctx, title: string, lines: string[] = []) {
+  const db = admin();
+  const { error } = await db.from('renew_log').insert({ tenant_id: ctx.shop.id, title: title.slice(0, 190), body: lines.join('\n').slice(0, 4000) });
+  if (error) console.error('[renew] log failed', error.message);
+  // เก็บแค่ 300 รายการล่าสุดต่อร้าน
+  if (randomInt(20) === 0) {
+    const { data } = await db.from('renew_log').select('id').eq('tenant_id', ctx.shop.id).order('id', { ascending: false }).range(300, 300);
+    if (data?.[0]) await db.from('renew_log').delete().eq('tenant_id', ctx.shop.id).lte('id', data[0].id);
+  }
+}
+
+/** แจ้งร้าน: บันทึกในหลังบ้าน + LINE หาแอดมินทุกคนที่ลงทะเบียน + Discord ของร้าน (ถ้าตั้งไว้) */
+export async function notifyAdmin(ctx: Ctx, title: string, lines: string[] = []) {
+  await log(ctx, title, lines);
+  const db = admin();
+  const [{ data: admins }, { data: t }] = await Promise.all([
+    db.from('renew_contacts').select('line_user_id').eq('tenant_id', ctx.shop.id).eq('is_admin', true),
+    db.from('otp_tenants').select('notify_discord').eq('id', ctx.shop.id).maybeSingle(),
+  ]);
+  const text = `🔔 ${title}\n${lines.join('\n')}`.slice(0, 4900);
+  await Promise.all([
+    ...(admins ?? []).map((a) => linePush(ctx, a.line_user_id as string, [lineText(text)])),
+    t?.notify_discord ? postDiscord(t.notify_discord as string, { title: `🔁 แจ้งต่อเมล — ${title}`.slice(0, 250), description: lines.join('\n').slice(0, 3900), color: 0xec4899 }) : null,
+  ]);
+}
+
+// ---------------------------------------------------------------- LINE Messaging API
+async function lineApi(ctx: Ctx, method: string, path: string, body?: unknown, host = 'api.line.me') {
+  if (!ctx.s.line_token) return { status: 0, json: null as Record<string, unknown> | null, buf: null as ArrayBuffer | null };
+  try {
+    const r = await fetch(`https://${host}/v2/bot/${path}`, {
+      method, signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${ctx.s.line_token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (host === 'api-data.line.me' && r.ok) return { status: r.status, json: null, buf: await r.arrayBuffer() };
+    const json = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!r.ok) console.error(`[line] ${ctx.shop.slug} ${method} ${path} HTTP ${r.status}: ${JSON.stringify(json).slice(0, 300)}`);
+    return { status: r.status, json, buf: null };
+  } catch (e) {
+    console.error('[line] request failed', (e as Error).message);
+    return { status: 0, json: null, buf: null };
+  }
+}
+
+export const lineText = (t: string): LineMsg => ({ type: 'text', text: t.slice(0, 4900) });
+
+export async function lineReply(ctx: Ctx, replyToken: string, messages: LineMsg[]) {
+  if (!replyToken || !messages.length) return false;
+  return (await lineApi(ctx, 'POST', 'message/reply', { replyToken, messages: messages.slice(0, 5) })).status === 200;
+}
+
+/** ส่งหาลูกค้า/แอดมิน · คืน error ไว้แสดงเหตุผลตอนส่งไม่ได้ */
+export async function linePush(ctx: Ctx, to: string, messages: LineMsg[]): Promise<{ ok: boolean; error?: string }> {
+  if (!to || !messages.length) return { ok: false, error: 'ไม่มีผู้รับ' };
+  if (!ctx.s.line_token) return { ok: false, error: 'ยังไม่ได้ใส่ Channel access token' };
+  const r = await lineApi(ctx, 'POST', 'message/push', { to, messages: messages.slice(0, 5) });
+  return r.status === 200 ? { ok: true } : { ok: false, error: `HTTP ${r.status} ${String(r.json?.message ?? '').slice(0, 150)}` };
+}
+
+export async function lineProfileName(ctx: Ctx, uid: string): Promise<string> {
+  const r = await lineApi(ctx, 'GET', 'profile/' + encodeURIComponent(uid));
+  return r.status === 200 ? String(r.json?.displayName ?? '') : '';
+}
+
+/** ชื่อ LINE OA (ใช้ปุ่ม "ทดสอบ LINE") */
+export async function lineBotInfo(ctx: Ctx): Promise<{ ok: boolean; name?: string; error?: string }> {
+  if (!ctx.s.line_token) return { ok: false, error: 'ยังไม่ได้ใส่ Channel access token' };
+  const r = await lineApi(ctx, 'GET', 'info');
+  return r.status === 200 ? { ok: true, name: String(r.json?.displayName ?? '') } : { ok: false, error: r.status === 401 ? 'Channel access token ไม่ถูกต้อง' : `LINE ตอบ HTTP ${r.status}` };
+}
+
+/** ดาวน์โหลดรูปที่ลูกค้าส่งมาในแชท (สลิป) ไม่เกิน 10MB */
+export async function lineContent(ctx: Ctx, messageId: string): Promise<Buffer | null> {
+  const r = await lineApi(ctx, 'GET', `message/${encodeURIComponent(messageId)}/content`, undefined, 'api-data.line.me');
+  return r.buf && r.buf.byteLength > 0 && r.buf.byteLength <= 10 * 1024 * 1024 ? Buffer.from(r.buf) : null;
+}
+
+export const lineSign = (raw: string, secret: string) => createHmac('sha256', secret).update(raw).digest('base64');
+export function lineSignatureOk(raw: string, sig: string, secret: string): boolean {
+  if (!secret || !sig) return false;
+  const a = Buffer.from(lineSign(raw, secret)), b = Buffer.from(sig);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---------------------------------------------------------------- แพ็กเกจ / รายการ
+export async function packages(tenantId: string, onlyActive = false): Promise<Pkg[]> {
+  let q = admin().from('renew_packages').select('id, name, price, days, active, sort').eq('tenant_id', tenantId);
+  if (onlyActive) q = q.eq('active', true);
+  const { data } = await q.order('sort').order('created_at');
+  return ((data ?? []) as Pkg[]).map((p) => ({ ...p, price: Number(p.price) }));
+}
+
+export async function getCustomer(tenantId: string, id: string): Promise<Customer | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const { data } = await admin().from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', tenantId).eq('id', id).maybeSingle();
+  return (data as Customer | null) ?? null;
+}
+
+export async function newLinkCode(tenantId: string): Promise<string> {
+  for (let i = 0; i < 20; i++) {
+    const code = 'R' + randomInt(10000, 100000);
+    const { data } = await admin().from('renew_customers').select('id').eq('tenant_id', tenantId).eq('link_code', code).maybeSingle();
+    if (!data) return code;
+  }
+  return 'R' + randomInt(100000, 1000000);
+}
+
+/** วันสุดท้ายที่ต่อราคาปกติ = วันหมดอายุ + grace */
+export const deadline = (ctx: Ctx, c: Customer) => addDays(c.expires_on, ctx.s.grace_days);
+
+/** ค่าธรรมเนียมตามสถานะตอนนี้ */
+export function feeOf(ctx: Ctx, c: Customer): { fee: number; why: string; readd: boolean } {
+  if (c.removed_at) return { fee: ctx.s.removed_fee, why: 'ต่อหลังลบเมล', readd: true };
+  if (todayTh() > deadline(ctx, c)) return { fee: ctx.s.late_fee, why: 'ต่อช้า', readd: false };
+  return { fee: 0, why: '', readd: false };
+}
+
+/** แพ็กเกจที่ลูกค้าเลือกต่อได้: แพ็กเดิมก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม) */
+export function choices(c: Customer, pkgs: Pkg[]): (Pkg & { current: boolean })[] {
+  const act = pkgs.filter((p) => p.active);
+  return [...act.filter((p) => p.id === c.package_id).map((p) => ({ ...p, current: true })),
+    ...act.filter((p) => p.id !== c.package_id).map((p) => ({ ...p, current: false }))].slice(0, 4);
+}
+
+/** เลื่อนวันหมดอายุ (จ่ายผ่าน LINE / แอดมินกด "ต่อเอง") — นับต่อจากวันหมดอายุ หรือจากวันนี้ถ้าหมดไปแล้ว */
+export async function extend(ctx: Ctx, c: Customer, packageId: string | null, days: number): Promise<string> {
+  const base = c.expires_on > todayTh() ? c.expires_on : todayTh();
+  const exp = addDays(base, days);
+  await admin().from('renew_customers').update({
+    expires_on: exp, package_id: packageId ?? c.package_id, renewed_count: c.renewed_count + 1,
+    reminded_for: null, lapsed_for: null, removed_at: null, status: 'active', updated_at: new Date().toISOString(),
+  }).eq('id', c.id).eq('tenant_id', ctx.shop.id);
+  return exp;
+}
+
+// ---------------------------------------------------------------- ข้อความที่ส่งให้ลูกค้า
+export function linkCodeText(ctx: Ctx, c: Pick<Customer, 'link_code' | 'customer_email'>): string {
+  const oa = ctx.s.line_oa_id.trim();
+  const add = oa ? `\nแอดไลน์ร้าน: https://line.me/R/ti/p/${encodeURIComponent(oa.startsWith('@') ? oa : '@' + oa)}` : '';
+  return `พิมพ์รหัส ${c.link_code} ในแชท LINE ร้าน เพื่อรับแจ้งเตือนและต่อเมล ${c.customer_email} อัตโนมัติก่อนหมดอายุค่ะ${add}`;
+}
+export const renewedText = (c: Customer, exp: string, readd: boolean) =>
+  `✅ ต่ออายุเรียบร้อยค่ะ\nเมล: ${c.customer_email}\nใช้ได้ถึง ${dateTh(exp)}${readd ? '\n\nแอดมินจะเพิ่มเมลกลับเข้า fam ให้เร็ว ๆ นี้นะคะ' : ''}\n\nขอบคุณที่ใช้บริการนะคะ 💖`;
+
+// ---------------------------------------------------------------- การ์ดเตือนต่ออายุ (Flex Message)
+function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
+  const left = daysLeft(c.expires_on);
+  const when = left > 0 ? `หมดอายุ ${dateTh(c.expires_on)} (อีก ${left} วัน)` : left === 0 ? `หมดอายุวันนี้ (${dateTh(c.expires_on)})` : `หมดอายุแล้วเมื่อ ${dateTh(c.expires_on)}`;
+  const f = feeOf(ctx, c);
+  const product = pkgs.find((p) => p.id === c.package_id)?.name ?? 'บริการ';
+  const line = (text: string, o: Record<string, unknown> = {}) => ({ type: 'text', text, size: 'sm', wrap: true, ...o });
+  const dl = dateTh(deadline(ctx, c), false);
+  const { late_fee: late, removed_fee: removed } = ctx.s;
+
+  const terms = c.removed_at
+    ? [line(`เมลถูกลบออกจาก fam แล้ว ต่อตอนนี้ +${baht(removed)} (ร้านเพิ่มเมลกลับให้)`, { color: '#d14343', weight: 'bold' })]
+    : f.fee > 0
+      ? [line(`เลยกำหนดต่อ (${dl}) แล้ว ต่อตอนนี้ +${baht(late)}`, { color: '#d14343', weight: 'bold' }),
+        ...(removed > 0 ? [line(`หากแจ้งหลังจากลบเมลแล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])]
+      : [line(`แจ้งต่อภายใน ${dl} นี้นะคะ`, { weight: 'bold', color: '#ec4899' }),
+        ...(late > 0 ? [line(`หากแจ้งต่อหลังจากนี้ +${baht(late)}`, { size: 'xs', color: '#8a8a8a' })] : []),
+        ...(removed > 0 ? [line(`แจ้งหลังจากลบเมลแล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])];
+
+  const buttons: Record<string, unknown>[] = choices(c, pkgs).map((p) => {
+    const total = p.price + f.fee;
+    return {
+      type: 'button', height: 'sm', style: p.current ? 'primary' : 'secondary', ...(p.current ? { color: '#ec4899' } : {}),
+      action: {
+        type: 'postback', label: `${p.current ? 'ต่อ' : 'เปลี่ยนเป็น'} ${p.name} ${baht(total)}`.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}`,
+        displayText: `ต่ออายุ ${p.name} ${baht(total)}${f.fee ? ` (รวม${f.why} ${baht(f.fee)})` : ''}`,
+      },
+    };
+  });
+  if (!buttons.length) buttons.push({ type: 'text', text: 'ยังไม่มีแพ็กเกจให้เลือก กรุณาทักแอดมินค่ะ', size: 'sm', wrap: true, color: '#8a8a8a' });
+  buttons.push({ type: 'button', height: 'sm', style: 'link', color: '#8a8a8a', action: { type: 'postback', label: 'ไม่ต้องการต่ออายุแล้ว', data: `a=stop&r=${c.id}`, displayText: 'ไม่ต้องการต่ออายุแล้ว' } });
+
+  const body: Record<string, unknown>[] = [
+    { type: 'text', text: title ?? (left < 0 ? `⌛ ${product} หมดอายุแล้ว` : `⏰ ${product} ใกล้หมดอายุ`), weight: 'bold', size: 'lg', wrap: true },
+    ...(c.shop_email ? [line('fam: ' + c.shop_email)] : []),
+    line('เมล: ' + c.customer_email),
+    line(when, { color: left <= ctx.s.remind_days ? '#d14343' : '#8a8a8a' }),
+    { type: 'separator', margin: 'md' },
+    { type: 'box', layout: 'vertical', spacing: 'xs', margin: 'md', contents: terms },
+  ];
+  return { type: 'bubble', size: 'mega', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: body }, footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: buttons } };
+}
+
+export function flexMessage(ctx: Ctx, rows: Customer[], pkgs: Pkg[], title?: string): LineMsg | null {
+  const bubbles = rows.slice(0, 10).map((c) => flexCard(ctx, c, pkgs, title));
+  if (!bubbles.length) return null;
+  const alt = rows.length === 1 ? `ต่ออายุ ${rows[0].customer_email} หมดอายุ ${dateTh(rows[0].expires_on)}` : 'รายการต่อเมลของคุณ';
+  return { type: 'flex', altText: alt, contents: bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles } };
+}
+
+// ---------------------------------------------------------------- QR พร้อมเพย์ (EMVCo)
+export function promptpayPayload(id: string, amount: number): string | null {
+  const target = id.replace(/\D/g, '');
+  const f = (tag: string, v: string) => tag + String(v.length).padStart(2, '0') + v;
+  const acc = target.length === 10 ? f('01', ('0066' + target.slice(1)).padStart(13, '0'))
+    : target.length === 13 ? f('02', target) : target.length === 15 ? f('03', target) : null;
+  if (!acc) return null;
+  const body = f('00', '01') + f('01', '12') + f('29', f('00', 'A000000677010111') + acc) + f('58', 'TH') + f('53', '764') + f('54', amount.toFixed(2)) + '6304';
+  let crc = 0xffff;
+  for (let i = 0; i < body.length; i++) {
+    crc ^= body.charCodeAt(i) << 8;
+    for (let b = 0; b < 8; b++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return body + crc.toString(16).toUpperCase().padStart(4, '0');
+}
+export const hasPromptpay = (s: RenewSettings) => /^(\d{10}|\d{13}|\d{15})$/.test(s.promptpay_id.replace(/\D/g, ''));
+
+/** ลายเซ็นลิงก์รูป QR (กันคนเดา id รายการแล้วดูยอด/เบอร์พร้อมเพย์ร้าน) */
+export function qrSig(paymentId: string): string {
+  const k = createHash('sha256').update('sysrent-renew-qr:' + (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '')).digest();
+  return createHmac('sha256', k).update(paymentId).digest('hex').slice(0, 24);
+}
+
+// ---------------------------------------------------------------- การจ่ายเงิน
+type NewPay = { id: string; amount: number; pkg: Pkg; fee: { fee: number; why: string } };
+
+/** ลูกค้ากดปุ่มแพ็กเกจ → สร้างรายการรอจ่าย (ยกเลิกรายการรอจ่ายเดิมของรายการนี้) */
+export async function createPayment(ctx: Ctx, c: Customer, pkg: Pkg, uid: string): Promise<NewPay | { error: string }> {
+  if (!pkg.active) return { error: 'แพ็กเกจนี้ปิดไปแล้ว กรุณาเลือกแพ็กเกจอื่น หรือติดต่อแอดมิน' };
+  const f = feeOf(ctx, c);
+  const amount = Math.round((pkg.price + f.fee) * 100) / 100;
+  const db = admin();
+  await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).eq('status', 'pending');
+  const ttl = hasPromptpay(ctx.s) ? QR_TTL_MS : NOQR_TTL_MS;
+  const { data, error } = await db.from('renew_payments').insert({
+    tenant_id: ctx.shop.id, customer_id: c.id, package_id: pkg.id, line_user_id: uid, amount, fee: f.fee, readd: f.readd,
+    expires_at: new Date(Date.now() + ttl).toISOString(),
+  }).select('id').single();
+  if (error || !data) return { error: 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้งค่ะ' };
+  return { id: data.id as string, amount, pkg, fee: f };
+}
+
+/** ข้อความชำระเงิน: QR ยอดพอดี (มีพร้อมเพย์) หรือข้อความบอกช่องทางโอนของร้าน */
+export function paymentMessages(ctx: Ctx, pay: NewPay, c: Customer): LineMsg[] {
+  const after = ctx.s.slip_mode === 'api' ? 'ระบบจะต่ออายุให้อัตโนมัติ' : 'ตรวจสลิปแล้วแอดมินจะยืนยันการต่ออายุให้ค่ะ';
+  const feeLine = pay.fee.fee > 0 ? `ค่า${pay.fee.why}: ${baht(pay.fee.fee)}\n` : '';
+  const head = `💳 ต่ออายุ ${c.customer_email}\nแพ็กเกจ: ${pay.pkg.name} (${pay.pkg.days} วัน)\n${feeLine}ยอดโอน: ${baht(pay.amount)}\n\n`;
+  const base = shopUrl(ctx.shop);
+  if (hasPromptpay(ctx.s) && base) {
+    const url = `${base}/api/renew/qr/${pay.id}?t=${qrSig(pay.id)}`;
+    const hint = `สแกน QR ด้านบนจ่ายยอดนี้พอดี${ctx.s.pay_name ? ` (ชื่อบัญชี ${ctx.s.pay_name})` : ''} · QR ใช้ได้ ${QR_TTL_MS / 60_000} นาที`;
+    return [{ type: 'image', originalContentUrl: url, previewImageUrl: url }, lineText(`${head}${hint} แล้ว "ส่งรูปสลิป" ในแชทนี้ได้เลยค่ะ ${after}`)];
+  }
+  const how = ctx.s.pay_note.trim() || (ctx.s.pay_name ? `ชื่อบัญชี ${ctx.s.pay_name}` : 'กรุณาโอนตามช่องทางของร้าน');
+  return [lineText(`${head}ช่องทางโอน:\n${how}\n\nโอนแล้ว "ส่งรูปสลิป" ในแชทนี้ได้เลยค่ะ (ภายใน 24 ชม.) ${after}`)];
+}
+
+const liveSince = () => new Date(Date.now() - SLIP_GRACE_MS).toISOString();
+
+/**
+ * ลูกค้ากดต่ออายุซ้ำ: ส่งสลิปแล้ว / เพิ่งต่อเสร็จ = ตอบตามสถานะ (กันโอนซ้ำ) · ยังรอจ่ายแพ็กเดิม = ส่งช่องทางเดิมอีกครั้ง
+ * null = ทำรายการใหม่ได้
+ */
+export async function busyReply(ctx: Ctx, c: Customer, packageId: string, pkgs: Pkg[]): Promise<LineMsg[] | null> {
+  const db = admin();
+  const { data: p } = await db.from('renew_payments').select('*').eq('customer_id', c.id)
+    .or(`status.eq.slip,and(status.eq.pending,expires_at.gt.${liveSince()})`).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const pay = p as Payment | null;
+  if (pay?.status === 'slip') return [lineText(`ได้รับสลิปของ ${c.customer_email} แล้วค่ะ 🙏\nรอแอดมินอนุมัติการต่ออายุอยู่นะคะ`)];
+  if (pay && pay.package_id === packageId) {
+    const pkg = pkgs.find((x) => x.id === pay.package_id);
+    if (pkg) return paymentMessages(ctx, { id: pay.id, amount: Number(pay.amount), pkg, fee: { fee: Number(pay.fee), why: feeOf(ctx, c).why || 'ค่าธรรมเนียม' } }, c);
+  }
+  const { data: done } = await db.from('renew_payments').select('id').eq('customer_id', c.id).eq('status', 'paid')
+    .gt('paid_at', new Date(Date.now() - 86_400_000).toISOString()).limit(1);
+  if (done?.length) return [lineText(`รายการ ${c.customer_email} ต่ออายุเรียบร้อยแล้วค่ะ ✅\nใช้ได้ถึง ${dateTh(c.expires_on)}`)];
+  return null;
+}
+
+/** รายการรอจ่ายล่าสุดของลูกค้า (ยังส่งสลิปได้) */
+export async function pendingPayment(ctx: Ctx, uid: string): Promise<Payment | null> {
+  const { data } = await admin().from('renew_payments').select('*').eq('tenant_id', ctx.shop.id).eq('line_user_id', uid)
+    .eq('status', 'pending').gt('expires_at', liveSince()).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  return (data as Payment | null) ?? null;
+}
+
+const pkgName = (pkgs: Pkg[], id: string | null) => pkgs.find((p) => p.id === id)?.name ?? '-';
+const famLine = (c: Customer) => 'fam: ' + (c.shop_email || '-');
+
+/** โหมด chat: ลูกค้าส่งสลิป → ทำเครื่องหมาย "ส่งสลิปแล้ว" แล้วแจ้งแอดมินให้กดยืนยัน · false = ทำไปแล้ว */
+export async function markSlipReceived(ctx: Ctx, pay: Payment): Promise<boolean> {
+  const { data } = await admin().from('renew_payments').update({ status: 'slip', last_error: null }).eq('id', pay.id).eq('status', 'pending').select('id');
+  if (!data?.length) return false;
+  const [c, pkgs] = await Promise.all([getCustomer(ctx.shop.id, pay.customer_id), packages(ctx.shop.id)]);
+  await notifyAdmin(ctx, '📩 ลูกค้าส่งสลิปค่าต่อเมล — ตรวจสลิปแล้วกดยืนยัน', [
+    'เมลลูกค้า: ' + (c?.customer_email ?? '-'), c ? famLine(c) : 'fam: -', `แพ็กเกจ: ${pkgName(pkgs, pay.package_id)} · ยอด ${baht(Number(pay.amount))}`,
+    'ถ้าสลิปผ่าน → หลังบ้าน → แจ้งต่อเมล → กด "ยืนยันรับเงิน" ระบบจะต่อวันและแจ้งลูกค้าให้เอง',
+  ]);
+  return true;
+}
+
+/** แอดมินยืนยันว่าได้เงินแล้ว → ปิดรายการ + ต่อวัน + แจ้งลูกค้า */
+export async function confirmPayment(ctx: Ctx, paymentId: string): Promise<{ ok: true; until: string } | { ok: false; error: string }> {
+  const db = admin();
+  const { data } = await db.from('renew_payments').update({ status: 'paid', paid_at: new Date().toISOString() })
+    .eq('id', paymentId).eq('tenant_id', ctx.shop.id).in('status', ['slip', 'pending']).select('*');
+  const pay = (data?.[0] as Payment | undefined);
+  if (!pay) return { ok: false, error: 'รายการนี้ยืนยันไปแล้ว หรือถูกยกเลิกแล้ว' };
+  const [c, pkgs] = await Promise.all([getCustomer(ctx.shop.id, pay.customer_id), packages(ctx.shop.id)]);
+  if (!c) return { ok: false, error: 'ไม่พบลูกค้าของรายการนี้' };
+  const pkg = pkgs.find((p) => p.id === pay.package_id);
+  const until = await extend(ctx, c, pay.package_id, pkg?.days ?? 30);
+  await log(ctx, '🔁 ยืนยันรับเงินค่าต่อเมลแล้ว', [`เมลลูกค้า: ${c.customer_email}`, `แพ็กเกจ: ${pkg?.name ?? '-'} · ยอด ${baht(Number(pay.amount))}`, `ใช้ได้ถึง ${dateTh(until)}`]);
+  if (c.line_user_id) await linePush(ctx, c.line_user_id, [lineText(renewedText(c, until, pay.readd))]);
+  return { ok: true, until };
+}
+
+export async function rejectPayment(ctx: Ctx, paymentId: string): Promise<boolean> {
+  const { data } = await admin().from('renew_payments').update({ status: 'rejected' }).eq('id', paymentId).eq('tenant_id', ctx.shop.id).in('status', ['slip', 'pending']).select('customer_id, line_user_id');
+  const row = data?.[0];
+  if (!row) return false;
+  await linePush(ctx, row.line_user_id as string, [lineText('❌ สลิปค่าต่ออายุยังไม่ผ่านการตรวจค่ะ กรุณาทักแอดมินพร้อมสลิป หรือพิมพ์ "ต่อเมล" เพื่อทำรายการใหม่')]);
+  return true;
+}
+
+// ---------------------------------------------------------------- Slip2Go
+type SlipRes = { ok: true; data: Record<string, unknown> } | { ok: false; config?: boolean; retry?: boolean; message: string };
+const SLIP_CODES: Record<string, [string, boolean]> = {
+  '200401': ['บัญชีผู้รับในสลิปไม่ใช่บัญชีของร้าน', false],
+  '200402': ['ยอดเงินในสลิปไม่ตรง', false],
+  '200403': ['วันที่โอนในสลิปไม่ตรง', false],
+  '200404': ['ยังไม่พบสลิปนี้ในระบบธนาคาร (สลิปเพิ่งโอนอาจต้องรอ 1-2 นาที) กรุณาส่งสลิปอีกครั้ง', true],
+  '200500': ['สลิปไม่ถูกต้อง/ถูกแก้ไข', false],
+  '200501': ['สลิปนี้ถูกใช้ไปแล้ว', false],
+  '200502': ['ธนาคารขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่', true],
+  '400002': ['อ่านรูปสลิปไม่ได้ กรุณาส่งรูปสลิปที่เห็น QR ชัด ๆ', false],
+  '429000': ['ระบบตรวจสลิปไม่ว่าง กรุณาส่งสลิปอีกครั้งในอีกสักครู่', true],
+  '500500': ['ระบบตรวจสลิปขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่', true],
+  '500503': ['ระบบตรวจสลิปปิดปรับปรุงชั่วคราว กรุณาส่งสลิปอีกครั้งภายหลัง', true],
+};
+
+/** บัญชีผู้รับที่ยอมรับ (Slip2Go checkReceiver) จาก "ประเภท:เลข, ประเภท:เลข" */
+function receivers(s: RenewSettings) {
+  return s.receiver_account.split(/[\s,]+/).filter(Boolean).flatMap((item) => {
+    const [type, acc] = item.includes(':') ? item.split(':', 2) : ['', item];
+    const t = type.replace(/\D/g, ''), a = acc.replace(/[^0-9A-Za-z]/g, '');
+    return t && a ? [{ accountType: t, accountNumber: a }] : [];
+  });
+}
+
+async function slip2goCheck(ctx: Ctx, img: Buffer): Promise<SlipRes> {
+  const base = ctx.s.slip2go_url.replace(/\/+$/, '');
+  if (!base || !ctx.s.slip2go_secret) return { ok: false, config: true, message: 'ยังไม่ได้ตั้งค่า Slip2Go API' };
+  const png = img[0] === 0x89 && img[1] === 0x50;
+  const fd = new FormData();
+  fd.append('file', new Blob([new Uint8Array(img)], { type: png ? 'image/png' : 'image/jpeg' }), png ? 'slip.png' : 'slip.jpg');
+  const recv = receivers(ctx.s);
+  fd.append('payload', JSON.stringify({ checkDuplicate: true, ...(recv.length ? { checkReceiver: recv } : {}) }));
+  let j: Record<string, unknown> | null = null;
+  try {
+    const r = await fetch(base + '/api/verify-slip/qr-image/info', { method: 'POST', headers: { Authorization: `Bearer ${ctx.s.slip2go_secret}` }, body: fd, signal: AbortSignal.timeout(25_000) });
+    j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!j) console.error(`[slip2go] HTTP ${r.status}`);
+  } catch (e) {
+    console.error('[slip2go] request failed', (e as Error).message);
+  }
+  if (!j) return { ok: false, retry: true, message: 'ระบบตรวจสลิปขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่' };
+  const code = String(j.code ?? '');
+  if (code === '200000' || code === '200200') return { ok: true, data: (j.data as Record<string, unknown>) ?? {} };
+  if (SLIP_CODES[code]) return { ok: false, retry: SLIP_CODES[code][1], message: SLIP_CODES[code][0] };
+  if (code.startsWith('401')) return { ok: false, config: true, message: 'Slip2Go: ' + String(j.message ?? code) };
+  return { ok: false, retry: false, message: `ตรวจสลิปไม่ผ่าน (${String(j.message ?? code)})` };
+}
+
+/** โหมด api: ลูกค้าส่งรูปสลิป → ตรวจ Slip2Go → ต่ออายุ · คืนข้อความตอบกลับ */
+export async function handleSlip(ctx: Ctx, pay: Payment, img: Buffer): Promise<LineMsg[]> {
+  const db = admin();
+  const amount = Number(pay.amount);
+  const fail = async (msg: string, count = true) => {
+    await db.from('renew_payments').update({ last_error: msg.slice(0, 490), ...(count ? { attempts: pay.attempts + 1 } : {}) }).eq('id', pay.id);
+    return [lineText(`❌ ${msg}\n\nหากโอนแล้วจริง กรุณาทักแอดมินพร้อมสลิปค่ะ`)];
+  };
+  if (pay.attempts >= MAX_ATTEMPT) return [lineText('ส่งสลิปเกินจำนวนครั้งที่กำหนด กรุณาทักแอดมินพร้อมสลิปค่ะ')];
+
+  const res = await slip2goCheck(ctx, img);
+  if (!res.ok) {
+    if (res.config) {
+      await notifyAdmin(ctx, '🚨 ตรวจสลิปไม่ได้ — ตั้งค่า Slip2Go', [res.message, `ลูกค้ารอต่ออายุอยู่ ยอด ${baht(amount)} — ตรวจสลิปเอง แล้วกด "ยืนยันรับเงิน" ในหลังบ้าน`]);
+      await db.from('renew_payments').update({ status: 'slip', last_error: res.message.slice(0, 490) }).eq('id', pay.id).eq('status', 'pending');
+      return [lineText('ได้รับสลิปแล้วค่ะ ระบบตรวจอัตโนมัติขัดข้อง แอดมินจะตรวจและต่ออายุให้เร็วที่สุดนะคะ 🙏')];
+    }
+    return fail(res.message, !res.retry);
+  }
+  const d = res.data;
+  const slipAmount = Number(d.amount ?? 0);
+  const extra = ctx.s.amount_extra;
+  if (slipAmount + 0.005 < amount || slipAmount - amount > extra + 0.005) {
+    return fail(`ยอดในสลิป ${baht(slipAmount)} ไม่ตรงกับยอดที่ต้องโอน ${baht(amount)}${extra > 0 ? ` (เกินได้ไม่เกิน ${baht(extra)})` : ''}`);
+  }
+  const paidTs = Date.parse(String(d.dateTime ?? ''));
+  if (!Number.isFinite(paidTs)) return fail('อ่านเวลาโอนในสลิปไม่ได้');
+  if (paidTs < Date.parse(pay.created_at) - 5 * 60_000) return fail('สลิปนี้โอนก่อนกดเลือกแพ็กเกจ ใช้กับรายการนี้ไม่ได้');
+  const transRef = String(d.transRef ?? '').slice(0, 64);
+  if (!transRef) return fail('อ่านเลขอ้างอิงในสลิปไม่ได้');
+
+  // ปิดรายการ (เปลี่ยนสถานะได้ครั้งเดียว · trans_ref ซ้ำในร้าน = สลิปเคยใช้แล้ว)
+  const { data: claimed, error } = await db.from('renew_payments').update({ status: 'paid', paid_at: new Date().toISOString(), trans_ref: transRef })
+    .eq('id', pay.id).eq('status', 'pending').select('id');
+  if (error) return fail('สลิปนี้ถูกใช้ไปแล้ว');
+  if (!claimed?.length) return [lineText('รายการนี้ชำระเรียบร้อยแล้วค่ะ')];
+
+  const [c, pkgs] = await Promise.all([getCustomer(ctx.shop.id, pay.customer_id), packages(ctx.shop.id)]);
+  if (!c) return [lineText('ชำระเรียบร้อยแล้วค่ะ แอดมินจะตรวจสอบรายการให้นะคะ')];
+  const pkg = pkgs.find((p) => p.id === pay.package_id);
+  const until = await extend(ctx, c, pay.package_id, pkg?.days ?? 30);
+  const info = [`เมลลูกค้า: ${c.customer_email}`, famLine(c), `แพ็กเกจ: ${pkg?.name ?? '-'} · ยอด ${baht(amount)}`, `ใช้ได้ถึง ${dateTh(until)}`];
+  if (pay.readd) await notifyAdmin(ctx, '➕ ลูกค้าต่อหลังลบเมล — เชิญเมลกลับเข้า fam', [...info, '⚠️ ระบบต่อวันให้แล้ว แต่ต้องเชิญเมลลูกค้ากลับเข้า fam เอง']);
+  else await notifyAdmin(ctx, '🔁 ลูกค้าต่อเมลแล้ว (จ่ายผ่าน LINE)', info);
+  return [lineText(renewedText(c, until, pay.readd))];
+}
+
+// ---------------------------------------------------------------- ส่งการ์ดเตือน (cron / ปุ่ม "ส่งเตือนตอนนี้")
+/** ส่งการ์ดเตือนหาลูกค้า · ส่งไม่ได้ = คืนเหตุผล */
+export async function sendReminder(ctx: Ctx, c: Customer, pkgs: Pkg[]): Promise<{ ok: boolean; why?: string }> {
+  if (!c.line_user_id) return { ok: false, why: `ยังไม่ผูกแชท — ส่งรหัส ${c.link_code} ให้ลูกค้าพิมพ์ในแชท LINE ร้าน` };
+  const msg = flexMessage(ctx, [c], pkgs);
+  const r = msg ? await linePush(ctx, c.line_user_id, [msg]) : { ok: false, error: 'สร้างการ์ดไม่ได้' };
+  return r.ok ? { ok: true } : { ok: false, why: `LINE ส่งไม่ผ่าน: ${r.error} (ลูกค้าบล็อก LINE ร้าน หรือโควตาข้อความหมด)` };
+}
+
+/** งานเป็นรอบของ 1 ร้าน: เตือนก่อนหมดอายุ · แจ้งเลยกำหนด · ปิดรายการรอจ่ายที่หมดเวลา */
+export async function sweep(ctx: Ctx) {
+  const db = admin();
+  const out = { reminded: 0, unlinked: 0, lapsed: 0, expired_pay: 0 };
+  const inWindow = inRemindWindow(ctx.s);
+  const pkgs = inWindow ? await packages(ctx.shop.id) : [];
+
+  if (inWindow) {
+    // 1) ใกล้หมด → เตือนครั้งเดียวต่อรอบหมดอายุ (เตือนได้ถึงวันหลังหมดอายุ 1 วัน)
+    const { data } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('status', 'active').is('removed_at', null)
+      .lte('expires_on', todayTh(ctx.s.remind_days)).gte('expires_on', todayTh(-1)).limit(60);
+    for (const c of ((data ?? []) as Customer[]).filter((c) => c.reminded_for !== c.expires_on)) {
+      const { data: claim } = await db.from('renew_customers').update({ reminded_for: c.expires_on }).eq('id', c.id)
+        .or(`reminded_for.is.null,reminded_for.neq.${c.expires_on}`).select('id');
+      if (!claim?.length) continue;
+      const r = await sendReminder(ctx, c, pkgs);
+      if (r.ok) {
+        out.reminded++;
+        await log(ctx, '📨 ส่งการ์ดเตือนแล้ว', [`เมลลูกค้า: ${c.customer_email}${c.line_name ? ` (LINE: ${c.line_name})` : ''}`, 'หมดอายุ ' + dateTh(c.expires_on)]);
+      } else {
+        out.unlinked++;
+        await notifyAdmin(ctx, '📭 เตือนต่อเมลทาง LINE ไม่ได้', [`เมลลูกค้า: ${c.customer_email}`, famLine(c), 'หมดอายุ ' + dateTh(c.expires_on), r.why ?? '']);
+      }
+    }
+
+    // 2) เลยกำหนดต่อแล้ว ยังไม่ต่อ → บอกร้านให้ลบเมลออกจาก fam (ครั้งเดียวต่อรอบ)
+    const { data: late } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('status', 'active').is('removed_at', null)
+      .lt('expires_on', todayTh(-ctx.s.grace_days)).limit(60);
+    for (const c of ((late ?? []) as Customer[]).filter((c) => c.lapsed_for !== c.expires_on)) {
+      const { data: claim } = await db.from('renew_customers').update({ lapsed_for: c.expires_on }).eq('id', c.id)
+        .or(`lapsed_for.is.null,lapsed_for.neq.${c.expires_on}`).select('id');
+      if (!claim?.length) continue;
+      out.lapsed++;
+      await notifyAdmin(ctx, '⌛ เลยกำหนดต่อแล้ว ลูกค้ายังไม่ต่อ — ลบเมลออกได้', [
+        `เมลลูกค้า: ${c.customer_email}`, famLine(c), `หมดเมื่อ ${dateTh(c.expires_on)} · กำหนดต่อ ${dateTh(deadline(ctx, c))}`,
+        `ลบเมลลูกค้าออกจาก fam แล้วกด "ลบเมลแล้ว" ในหลังบ้าน (ถ้ามาต่อทีหลังคิด +${baht(ctx.s.removed_fee)})`,
+      ]);
+    }
+  }
+
+  // 3) รายการรอจ่ายที่หมดเวลาแล้ว
+  const { data: exp } = await db.from('renew_payments').update({ status: 'expired' }).eq('tenant_id', ctx.shop.id).eq('status', 'pending').lt('expires_at', liveSince()).select('id');
+  out.expired_pay = exp?.length ?? 0;
+  await db.from('renew_settings').update({ last_cron: new Date().toISOString() }).eq('tenant_id', ctx.shop.id);
+  return out;
+}
+
+/** ทุกร้านที่มีฟังก์ชันแจ้งต่อเมลที่ยังไม่หมดอายุ (เรียกจาก /api/internal/renew-cron) */
+export async function sweepAll() {
+  const db = admin();
+  const { data: rows } = await db.from('tenant_addons').select('tenant_id').eq('kind', 'renew').gt('expires_at', new Date().toISOString());
+  const ids = [...new Set((rows ?? []).map((r) => r.tenant_id as string))];
+  if (!ids.length) return { shops: 0, reminded: 0, lapsed: 0 };
+  const { data: shops } = await db.from('otp_tenants').select('id, slug, shop_name, active').in('id', ids);
+  const tot = { shops: 0, reminded: 0, lapsed: 0 };
+  for (const shop of (shops ?? []) as (Shop & { active: boolean })[]) {
+    if (!shop.active) continue;
+    try {
+      const ctx = await loadCtx(shop);
+      if (!ctx) continue;
+      const r = await sweep(ctx);
+      tot.shops++; tot.reminded += r.reminded; tot.lapsed += r.lapsed;
+    } catch (e) {
+      console.error('[renew] sweep failed', shop.slug, (e as Error).message);
+    }
+  }
+  return tot;
+}

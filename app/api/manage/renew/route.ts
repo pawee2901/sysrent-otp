@@ -1,0 +1,213 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { headers } from 'next/headers';
+import { admin } from '@/lib/supabase';
+import { requireManager } from '@/lib/manage-guard';
+import { encryptSecret } from '@/lib/crypto';
+import {
+  CUSTOMER_COLS, confirmPayment, dateTh, extend, getCustomer, lineBotInfo, linePush, lineText, linkCodeText, loadCtx, log, newAdminCode,
+  newLinkCode, packages, rejectPayment, renewAddon, renewedText, sendReminder, todayTh, type Ctx,
+} from '@/lib/renew';
+
+export const dynamic = 'force-dynamic';
+
+const SYSRENT = process.env.SYSRENT_URL ?? 'https://sysrent.shop';
+const err = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const MIGRATE = 'ระบบแจ้งต่อเมลยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0041_renew_addon.sql)';
+
+/** ลิงก์ที่เซิร์ฟเวอร์จะ POST ไปหา: https เท่านั้น และห้ามชี้เข้าเครื่องภายใน */
+const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[?::1\]?$|.*\.local$|.*\.internal$)/i;
+const httpsUrl = z.string().trim().max(500).refine((u) => {
+  if (!u) return true;
+  try { const x = new URL(u); return x.protocol === 'https:' && !PRIVATE_HOST.test(x.hostname); } catch { return false; }
+}, 'ลิงก์ต้องขึ้นต้นด้วย https://');
+const money = z.number().min(0).max(100000);
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'วันที่ไม่ถูกต้อง');
+const uuid = z.string().regex(/^[0-9a-f-]{36}$/i);
+
+const schema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('settings'),
+    line_token: z.string().trim().max(400).optional(), line_secret: z.string().trim().max(100).optional(),   // ว่าง/ไม่ส่ง = คงค่าเดิม
+    line_oa_id: z.string().trim().max(60), forward_webhook: httpsUrl,
+    slip_mode: z.enum(['chat', 'api']), slip2go_url: httpsUrl, slip2go_secret: z.string().trim().max(400).optional(),
+    promptpay_id: z.string().trim().max(20).refine((v) => !v || /^(\d{10}|\d{13}|\d{15})$/.test(v.replace(/\D/g, '')), 'พร้อมเพย์ต้องเป็นเบอร์ 10 หลัก / เลข 13 หลัก / e-Wallet 15 หลัก'),
+    pay_name: z.string().trim().max(100), pay_note: z.string().trim().max(500), receiver_account: z.string().trim().max(300),
+    amount_extra: money, remind_days: z.number().int().min(0).max(30), remind_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'เวลาไม่ถูกต้อง'),
+    grace_days: z.number().int().min(0).max(60), late_fee: money, removed_fee: money, fam_size: z.number().int().min(1).max(50),
+  }),
+  z.object({ action: z.literal('test_line') }),
+  z.object({ action: z.literal('new_admin_code') }),
+  z.object({ action: z.literal('clear_admins') }),
+  z.object({ action: z.literal('pkg_save'), id: uuid.optional(), name: z.string().trim().min(1, 'ใส่ชื่อแพ็กเกจ').max(40), price: money, days: z.number().int().min(1).max(3660), active: z.boolean(), sort: z.number().int().min(0).max(9999).default(100) }),
+  z.object({ action: z.literal('pkg_delete'), id: uuid }),
+  z.object({
+    action: z.literal('cust_save'), id: uuid.optional(), customer_email: z.string().trim().toLowerCase().email('อีเมลลูกค้าไม่ถูกต้อง').max(191),
+    shop_email: z.string().trim().toLowerCase().max(191), package_id: uuid.nullable(), expires_on: ymd, note: z.string().trim().max(500),
+  }),
+  z.object({ action: z.literal('cust_delete'), id: uuid }),
+  z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional() }),
+  z.object({ action: z.literal('pay_confirm'), id: uuid }),
+  z.object({ action: z.literal('pay_reject'), id: uuid }),
+]);
+
+async function guard() {
+  const t = await requireManager();
+  if (!t) return { res: err('ไม่มีสิทธิ์', 403) };
+  const addon = await renewAddon(t.id);
+  const ctx = await loadCtx({ id: t.id, slug: t.slug, shop_name: t.shop_name });
+  return { t, addon, ctx };
+}
+
+/** ข้อมูลทั้งหมดของแท็บ "แจ้งต่อเมล" (ค่าลับส่งแค่สถานะว่าตั้งแล้วหรือยัง) */
+export async function GET() {
+  const g = await guard();
+  if ('res' in g) return g.res;
+  const { t, addon, ctx } = g;
+  const buyUrl = `${SYSRENT}/account/addons/${t.id}`;
+  if (!ctx) return NextResponse.json({ ready: false, owned: addon.live, expires_at: addon.expires_at, buyUrl, error: MIGRATE });
+  const db = admin();
+  const [pkgs, cust, pays, logs, admins] = await Promise.all([
+    packages(t.id),
+    db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', t.id).order('expires_on').limit(2000),
+    db.from('renew_payments').select('id, customer_id, package_id, amount, fee, readd, status, created_at, expires_at, last_error').eq('tenant_id', t.id)
+      .in('status', ['slip', 'pending']).gt('expires_at', new Date(Date.now() - 86_400_000).toISOString()).order('created_at', { ascending: false }).limit(200),
+    db.from('renew_log').select('id, created_at, title, body').eq('tenant_id', t.id).order('id', { ascending: false }).limit(60),
+    db.from('renew_contacts').select('display_name').eq('tenant_id', t.id).eq('is_admin', true),
+  ]);
+  const host = (await headers()).get('host') ?? '';
+  const { s } = ctx;
+  return NextResponse.json({
+    ready: true, owned: addon.live, expires_at: addon.expires_at, buyUrl, today: todayTh(),
+    webhookUrl: `https://${host}/api/renew/line`,
+    settings: {
+      has_token: !!s.line_token, has_secret: !!s.line_secret, has_slip2go: !!s.slip2go_secret,
+      line_oa_id: s.line_oa_id, forward_webhook: s.forward_webhook, slip_mode: s.slip_mode, slip2go_url: s.slip2go_url,
+      promptpay_id: s.promptpay_id, pay_name: s.pay_name, pay_note: s.pay_note, receiver_account: s.receiver_account, amount_extra: s.amount_extra,
+      remind_days: s.remind_days, remind_time: s.remind_time, grace_days: s.grace_days, late_fee: s.late_fee, removed_fee: s.removed_fee, fam_size: s.fam_size,
+      admin_code: s.admin_code, last_cron: s.last_cron,
+    },
+    admins: (admins.data ?? []).map((a) => a.display_name as string),
+    packages: pkgs,
+    customers: cust.data ?? [],
+    payments: (pays.data ?? []).map((p) => ({ ...p, amount: Number(p.amount), fee: Number(p.fee) })),
+    logs: logs.data ?? [],
+  });
+}
+
+export async function POST(req: Request) {
+  const g = await guard();
+  if ('res' in g) return g.res;
+  const { t, addon, ctx } = g;
+  if (!ctx) return err(MIGRATE, 500);
+  if (!addon.live) return err('ฟังก์ชันแจ้งต่อเมลยังไม่ได้ซื้อ หรือหมดอายุแล้ว — ซื้อ/ต่ออายุได้ที่เว็บ SysRent', 403);
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return err(parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง');
+  const d = parsed.data;
+  const db = admin();
+  const now = new Date().toISOString();
+
+  switch (d.action) {
+    case 'settings': {
+      const { action: _a, line_token, line_secret, slip2go_secret, ...rest } = d;
+      const upd: Record<string, unknown> = { ...rest, promptpay_id: rest.promptpay_id.replace(/\D/g, ''), updated_at: now };
+      if (line_token) upd.line_token_enc = encryptSecret(line_token);
+      if (line_secret) upd.line_secret_enc = encryptSecret(line_secret);
+      if (slip2go_secret) upd.slip2go_secret_enc = encryptSecret(slip2go_secret);
+      if (rest.forward_webhook && new URL(rest.forward_webhook).pathname.startsWith('/api/renew/line')) return err('Webhook เดิมต้องเป็นลิงก์ของบริการอื่น (ไม่ใช่ลิงก์ของระบบนี้)');
+      const { error } = await db.from('renew_settings').update(upd).eq('tenant_id', t.id);
+      return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+    }
+    case 'test_line': {
+      const r = await lineBotInfo(ctx);
+      return r.ok ? NextResponse.json({ ok: true, name: r.name }) : err(r.error ?? 'เชื่อมต่อ LINE ไม่ได้');
+    }
+    case 'new_admin_code': {
+      const code = newAdminCode();
+      await db.from('renew_settings').update({ admin_code: code }).eq('tenant_id', t.id);
+      return NextResponse.json({ ok: true, admin_code: code });
+    }
+    case 'clear_admins': {
+      await db.from('renew_contacts').update({ is_admin: false }).eq('tenant_id', t.id);
+      return NextResponse.json({ ok: true });
+    }
+    case 'pkg_save': {
+      const row = { name: d.name, price: d.price, days: d.days, active: d.active, sort: d.sort };
+      const { error } = d.id
+        ? await db.from('renew_packages').update(row).eq('id', d.id).eq('tenant_id', t.id)
+        : await db.from('renew_packages').insert({ ...row, tenant_id: t.id });
+      return error ? err('บันทึกแพ็กเกจไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+    }
+    case 'pkg_delete': {
+      const { error } = await db.from('renew_packages').delete().eq('id', d.id).eq('tenant_id', t.id);
+      return error ? err('ลบไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+    }
+    case 'cust_save': {
+      if (d.package_id && !(await packages(t.id)).some((p) => p.id === d.package_id)) return err('ไม่พบแพ็กเกจนี้');
+      const row = { customer_email: d.customer_email, shop_email: d.shop_email, package_id: d.package_id, expires_on: d.expires_on, note: d.note, updated_at: now };
+      if (d.id) {
+        const old = await getCustomer(t.id, d.id);
+        if (!old) return err('ไม่พบลูกค้า', 404);
+        // เปลี่ยนวันหมดอายุ = เริ่มรอบเตือนใหม่
+        const reset = old.expires_on !== d.expires_on ? { reminded_for: null, lapsed_for: null } : {};
+        const { error } = await db.from('renew_customers').update({ ...row, ...reset }).eq('id', d.id).eq('tenant_id', t.id);
+        return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+      }
+      const link_code = await newLinkCode(t.id);
+      const { data, error } = await db.from('renew_customers').insert({ ...row, tenant_id: t.id, link_code }).select('id').single();
+      if (error || !data) return err('เพิ่มลูกค้าไม่สำเร็จ', 500);
+      return NextResponse.json({ ok: true, id: data.id, link_code, share: linkCodeText(ctx, { link_code, customer_email: d.customer_email }) });
+    }
+    case 'cust_delete': {
+      const { error } = await db.from('renew_customers').delete().eq('id', d.id).eq('tenant_id', t.id);
+      return error ? err('ลบไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+    }
+    case 'cust_op': return custOp(ctx, d.id, d.op, d.package_id ?? null, d.notify ?? true);
+    case 'pay_confirm': {
+      const r = await confirmPayment(ctx, d.id);
+      return r.ok ? NextResponse.json({ ok: true, until: r.until }) : err(r.error);
+    }
+    case 'pay_reject': {
+      const ok = await rejectPayment(ctx, d.id);
+      if (ok) await log(ctx, '❌ แอดมินกดสลิปไม่ผ่าน', []);
+      return ok ? NextResponse.json({ ok: true }) : err('รายการนี้ปิดไปแล้ว');
+    }
+  }
+}
+
+async function custOp(ctx: Ctx, id: string, op: string, packageId: string | null, notify: boolean) {
+  const db = admin();
+  const c = await getCustomer(ctx.shop.id, id);
+  if (!c) return err('ไม่พบลูกค้า', 404);
+  const now = new Date().toISOString();
+  const upd = (v: Record<string, unknown>) => db.from('renew_customers').update({ ...v, updated_at: now }).eq('id', c.id).eq('tenant_id', ctx.shop.id);
+
+  if (op === 'renew') {   // แอดมินต่อเอง (ลูกค้าโอนนอกระบบ / ตรวจสลิปเอง)
+    const pkgs = await packages(ctx.shop.id);
+    const pkg = pkgs.find((p) => p.id === (packageId ?? c.package_id));
+    if (!pkg) return err('เลือกแพ็กเกจที่จะต่อก่อน');
+    const until = await extend(ctx, c, pkg.id, pkg.days);
+    await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).in('status', ['pending', 'slip']);
+    await log(ctx, '🔁 แอดมินต่อเอง', [`เมลลูกค้า: ${c.customer_email}`, `แพ็กเกจ: ${pkg.name}`, `ใช้ได้ถึง ${dateTh(until)}`]);
+    if (notify && c.line_user_id) await linePush(ctx, c.line_user_id, [lineText(renewedText(c, until, !!c.removed_at))]);
+    return NextResponse.json({ ok: true, until });
+  }
+  if (op === 'remind') {
+    const r = await sendReminder(ctx, c, await packages(ctx.shop.id));
+    if (!r.ok) return err(r.why ?? 'ส่งไม่สำเร็จ');
+    await upd({ reminded_for: c.expires_on });
+    await log(ctx, '📨 ส่งการ์ดเตือนแล้ว (กดส่งเอง)', [`เมลลูกค้า: ${c.customer_email}`]);
+    return NextResponse.json({ ok: true });
+  }
+  const map: Record<string, Record<string, unknown>> = {
+    removed: { removed_at: now },
+    unremove: { removed_at: null },
+    unbind: { line_user_id: null, line_name: '', link_code: await newLinkCode(ctx.shop.id) },   // ผูกผิดคน → ออกรหัสใหม่
+    stop: { status: 'cancelled' },
+    resume: { status: 'active', reminded_for: null, lapsed_for: null },
+  };
+  const { error } = await upd(map[op]);
+  if (error) return err('บันทึกไม่สำเร็จ', 500);
+  if (op === 'stop' || op === 'unbind') await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).eq('status', 'pending');
+  return NextResponse.json({ ok: true });
+}
