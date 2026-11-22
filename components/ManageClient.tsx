@@ -721,6 +721,9 @@ function DiscordNotifyCard({ initial, toast }: { initial: string; toast: (t: str
 }
 
 /* ---------- ตั้งค่า Microsoft App ของร้าน (สำหรับเชื่อมต่อ Hotmail / Outlook) ---------- */
+/** LINE OA ของ SysRent (ทักแอดมิน) — เปลี่ยนได้ด้วย NEXT_PUBLIC_SUPPORT_LINE_URL */
+const SUPPORT_LINE_URL = process.env.NEXT_PUBLIC_SUPPORT_LINE_URL || 'https://line.me/R/ti/p/@789fmzag';
+
 function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string) => void; onReady: (v: boolean) => void }) {
   const router = useRouter();
   const [clientId, setClientId] = useState(ms?.client_id ?? '');
@@ -763,6 +766,17 @@ function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string)
         <span className={`flex-shrink-0 text-[10px] font-bold px-2 py-1 rounded-lg ${own ? 'bg-emerald-50 text-emerald-700' : ms?.platform ? 'bg-sky-50 text-sky-700' : 'bg-gray-100 text-gray-500'}`}>
           {own ? 'ตั้งค่าแล้ว' : ms?.platform ? 'ใช้ตัวกลางของระบบ' : 'ยังไม่ตั้งค่า'}
         </span>
+      </div>
+
+      {/* เชื่อม Hotmail ยุ่งยาก → ให้ร้านทักแอดมิน SysRent ทาง LINE ให้ช่วยตั้งค่า */}
+      <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-extrabold text-emerald-800"><i className="fa-solid fa-headset mr-1.5" />ต้องการเชื่อม Hotmail / Outlook? ติดต่อแอดมินได้เลย</p>
+          <p className="text-xs text-emerald-700 mt-1">ทักแอดมิน SysRent ทาง LINE แจ้งชื่อเว็บของคุณ แอดมินจะช่วยตั้งค่าการเชื่อม Hotmail ให้</p>
+        </div>
+        <a href={SUPPORT_LINE_URL} target="_blank" rel="noreferrer" className="flex-shrink-0 bg-[#06C755] hover:brightness-95 text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm inline-flex items-center gap-1.5">
+          <i className="fa-brands fa-line text-base" />ติดต่อแอดมินทาง LINE
+        </a>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
