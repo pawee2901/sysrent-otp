@@ -129,6 +129,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <span className="hidden xl:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Online
             </span>
+            {expiry && <ExpiryPill {...expiry} />}
             <WhatsNew agent={agent} />
             <button type="button" title="ออกจากระบบ" onClick={async () => { await fetch('/api/manage/logout', { method: 'POST' }); router.refresh(); }}
               className="text-xs font-bold text-rose-500 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 w-9 h-9 rounded-xl transition-all flex items-center justify-center">
@@ -1224,5 +1225,24 @@ function ExpiryBanner({ expiresAt, renewUrl }: { expiresAt: string | null; renew
         <i className="fa-solid fa-rotate mr-1.5" />ต่ออายุเว็บ
       </a>
     </div>
+  );
+}
+
+/** ป้าย "เหลือ X วัน" ที่หัวหลังบ้าน (เห็นตลอด กดไปต่ออายุได้) — เกิน 7 วัน = เขียว · ≤ 7 วัน = ส้ม · ≤ 1 วัน / หมดแล้ว = แดง */
+function ExpiryPill({ expiresAt, renewUrl }: { expiresAt: string | null; renewUrl: string }) {
+  const [now, setNow] = useState<number | null>(null);   // คำนวณหลังโหลดหน้า (กัน hydration ไม่ตรง)
+  useEffect(() => { setNow(Date.now()); }, []);
+  if (!expiresAt || now === null) return null;
+  const left = new Date(expiresAt).getTime() - now;
+  const DAY = 86_400_000;
+  const days = Math.ceil(left / DAY);
+  const label = left <= 0 ? 'หมดอายุแล้ว' : left <= DAY ? `เหลือ ${Math.max(1, Math.ceil(left / 3_600_000))} ชม.` : `เหลือ ${days} วัน`;
+  const cls = left <= DAY ? 'bg-red-50 text-red-700 border-red-200' : left <= 7 * DAY ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  const until = new Date(expiresAt).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric' });
+  return (
+    <a href={renewUrl} target="_blank" rel="noreferrer" title={`เว็บใช้ได้ถึง ${until} — กดเพื่อต่ออายุ`}
+      className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 h-9 rounded-xl border whitespace-nowrap ${cls}`}>
+      <i className="fa-solid fa-hourglass-half" /><span>{label}</span><span className="hidden sm:inline font-semibold opacity-80">· ต่ออายุ</span>
+    </a>
   );
 }
