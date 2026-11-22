@@ -44,7 +44,7 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, buyMailsUrl = '', ms, discordWebhook = '', demo = false, addons }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, buyMailsUrl = '', expiry, ms, discordWebhook = '', demo = false, addons }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -52,6 +52,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   agentPlan?: boolean; // เป็นแพ็กเกจตัวแทนจริง (ป้าย "ตัวแทน")
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
+  expiry?: { expiresAt: string | null; renewUrl: string };   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('imap');
@@ -141,6 +142,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
+        {expiry && <ExpiryBanner {...expiry} />}
         {demo && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-sm">
             <i className="fa-solid fa-eye text-amber-500 text-base" />
@@ -1172,6 +1174,41 @@ function MsHealthBar({ toast, broken, onShowBroken }: { toast: (m: string) => vo
       <button type="button" onClick={run} disabled={busy} className="flex-shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-60">
         {busy ? <><i className="fa-solid fa-spinner fa-spin mr-1" />กำลังตรวจ…</> : <><i className="fa-solid fa-stethoscope mr-1" />ตรวจ Hotmail ทั้งหมด</>}
       </button>
+    </div>
+  );
+}
+
+/**
+ * แถบเตือนต่ออายุเว็บ (หลังบ้านร้าน) — ลูกค้าแจ้งว่าไม่ได้รับแจ้งเตือน (ไม่ได้ผูก LINE / อีเมลตกสแปม) → เห็นทุกครั้งที่เข้าหลังบ้าน
+ * ก่อนหมด 7 วัน = สีส้ม · เหลือ ≤ 1 วัน หรือหมดแล้ว (ยังใช้ได้อีก 2 วันก่อนระงับ) = สีแดง
+ */
+function ExpiryBanner({ expiresAt, renewUrl }: { expiresAt: string | null; renewUrl: string }) {
+  const [now, setNow] = useState<number | null>(null);   // คำนวณหลังโหลดหน้า (เวลาเซิร์ฟเวอร์กับเครื่องลูกค้าต่างกัน → กัน hydration ไม่ตรง)
+  useEffect(() => { setNow(Date.now()); }, []);
+  if (!expiresAt || now === null) return null;
+  const exp = new Date(expiresAt).getTime();
+  const DAY = 86_400_000;
+  const left = exp - now;
+  if (left > 7 * DAY) return null;
+  const fmt = (t: number) => new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const expired = left <= 0;
+  const urgent = left <= DAY;
+  const days = Math.ceil(left / DAY);
+  const title = expired ? `เว็บหมดอายุแล้วเมื่อ ${fmt(exp)}`
+    : urgent ? `เว็บจะหมดอายุภายใน ${Math.max(1, Math.ceil(left / 3_600_000))} ชั่วโมง (${fmt(exp)})`
+    : `เว็บจะหมดอายุในอีก ${days} วัน (${fmt(exp)})`;
+  const detail = expired
+    ? `ยังใช้ได้ถึง ${fmt(exp + 2 * DAY)} หลังจากนั้นระบบจะระงับเว็บ ลูกค้าจะขอรหัสไม่ได้ — ต่ออายุตอนนี้ ใช้เว็บเดิมต่อได้ทันที ข้อมูลอยู่ครบ`
+    : 'ต่ออายุก่อนวันหมดอายุ เว็บใช้งานต่อได้ทันที ไม่ต้องตั้งค่าใหม่ · ต่อแล้วแถบนี้จะหายไปเอง';
+  return (
+    <div role="alert" className={`rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 ${urgent ? 'border-red-300 bg-red-50' : 'border-amber-300 bg-amber-50'}`}>
+      <div className="min-w-0">
+        <p className={`text-sm font-extrabold ${urgent ? 'text-red-700' : 'text-amber-800'}`}><i className="fa-solid fa-triangle-exclamation mr-1.5" />{title}</p>
+        <p className={`text-xs mt-1 ${urgent ? 'text-red-600' : 'text-amber-700'}`}>{detail}</p>
+      </div>
+      <a href={renewUrl} target="_blank" rel="noreferrer" className={`flex-shrink-0 text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm ${urgent ? 'bg-red-600 hover:bg-red-700' : 'bg-amber-600 hover:bg-amber-700'}`}>
+        <i className="fa-solid fa-rotate mr-1.5" />ต่ออายุเว็บ
+      </a>
     </div>
   );
 }

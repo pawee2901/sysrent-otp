@@ -87,6 +87,7 @@ export default async function ManagePage() {
       agentPlan={planOf(t) === 'agent'}
       mailLimit={mailLimitOf(t)}
       buyMailsUrl={`${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/mails/${t.id}`}
+      expiry={isDemoSlug(slug) ? undefined : { expiresAt: t.expires_at, renewUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account` }}
     />
   );
 }
