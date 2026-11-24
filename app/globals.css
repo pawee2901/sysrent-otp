@@ -43,6 +43,11 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 /* การ์ดที่มีรูปแอป: แสดงแค่รูป + ชื่อ ไม่มีกรอบ พื้น หรือเงา */
 .appcard.img-only { background:transparent; border-color:transparent; box-shadow:none; padding:8px; }
 .appcard.img-only:hover { box-shadow:none; }
+/* ทุกแอปมีรูป: ไอคอนใหญ่ชิดกัน 2 คอลัมน์ ไม่มีชื่อใต้รูป (ชื่ออยู่ใน title / ตัวอ่านหน้าจอ) */
+.appgrid.tight { grid-template-columns:repeat(2, minmax(0, 210px)); justify-content:center; gap:14px; }
+.appgrid.tight .appcard.img-only { padding:0; gap:0; position:relative; }
+.appgrid.tight .appcard .ic.has-img { max-width:none; }
+.appgrid.tight .appcard .nm { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .appcard .ic span { font-size:16px; font-weight:900; color:#7e22ce; text-transform:uppercase; letter-spacing:-.02em; }
 .appcard .nm { font-size:18px; font-weight:800; color:#1f2937; }
 

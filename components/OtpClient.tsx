@@ -170,10 +170,11 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
         {screen === 'apps' && (
           <>
             <h2 className="otp-h2">{tx('apps_title')}</h2>
-            <div className="appgrid">
+            {/* ทุกแอปมีรูป → ไอคอนชิดกันแบบหน้าจอมือถือ (ไม่มีกรอบ ไม่มีชื่อใต้รูป) */}
+            <div className={`appgrid${apps.length && apps.every((a) => a.logo_path && !badImg.has(a.id)) ? ' tight' : ''}`}>
               {apps.map((a) => (
                 // มีรูปแอป → แสดงแค่รูป + ชื่อ ไม่มีกรอบ/พื้นการ์ด · ไม่มีรูป (หรือรูปเสีย) → การ์ดสีตามที่ร้านตั้ง
-                <div key={a.id} className={`appcard${a.logo_path && !badImg.has(a.id) ? ' img-only' : ''}`}
+                <div key={a.id} title={a.name} className={`appcard${a.logo_path && !badImg.has(a.id) ? ' img-only' : ''}`}
                   style={a.logo_path && !badImg.has(a.id) ? undefined : { background: a.bg_color, borderColor: a.border_color }} onClick={() => selectApp(a)}>
                   {/* รูปโหลดไม่ขึ้น → แสดงชื่อย่อแทน (ไม่เหลือกรอบเปล่า + ไอคอนรูปเสีย) */}
                   <div className={`ic${a.logo_path && !badImg.has(a.id) ? ' has-img' : ''}`}>{a.logo_path && !badImg.has(a.id) /* eslint-disable-next-line @next/next/no-img-element */
