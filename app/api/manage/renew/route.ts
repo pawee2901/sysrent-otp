@@ -44,6 +44,7 @@ const schema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('cust_save'), id: uuid.optional(), customer_email: z.string().trim().toLowerCase().email('อีเมลลูกค้าไม่ถูกต้อง').max(191),
     shop_email: z.string().trim().toLowerCase().max(191), package_id: uuid.nullable(), expires_on: ymd, note: z.string().trim().max(500),
+    kind: z.enum(['fam', 'main']).default('fam'),   // fam = อยู่ในเมลร้าน · main = แอคหลัก (0044)
   }),
   z.object({ action: z.literal('cust_delete'), id: uuid }),
   z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional() }),
@@ -70,7 +71,7 @@ export async function GET() {
   const [pkgs, cust, pays, logs, admins] = await Promise.all([
     packages(t.id),
     db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', t.id).order('expires_on').limit(2000),
-    db.from('renew_payments').select('id, customer_id, package_id, amount, fee, readd, status, created_at, expires_at, last_error').eq('tenant_id', t.id)
+    db.from('renew_payments').select('*').eq('tenant_id', t.id)   // * = มี items (ใบแจ้งยอดรวม · 0044) ถ้ารันแล้ว
       .in('status', ['slip', 'pending']).gt('expires_at', new Date(Date.now() - 86_400_000).toISOString()).order('created_at', { ascending: false }).limit(200),
     db.from('renew_log').select('id, created_at, title, body').eq('tenant_id', t.id).order('id', { ascending: false }).limit(60),
     db.from('renew_contacts').select('display_name').eq('tenant_id', t.id).eq('is_admin', true),
@@ -145,17 +146,30 @@ export async function POST(req: Request) {
     }
     case 'cust_save': {
       if (d.package_id && !(await packages(t.id)).some((p) => p.id === d.package_id)) return err('ไม่พบแพ็กเกจนี้');
-      const row = { customer_email: d.customer_email, shop_email: d.shop_email, package_id: d.package_id, expires_on: d.expires_on, note: d.note, updated_at: now };
+      // แอคหลักไม่อยู่ใน fam ของร้าน → ไม่เก็บเมลร้าน
+      const row = { customer_email: d.customer_email, shop_email: d.kind === 'main' ? '' : d.shop_email, package_id: d.package_id, expires_on: d.expires_on, note: d.note, updated_at: now, kind: d.kind };
+      // ยังไม่รัน 0044 (ไม่มีคอลัมน์ kind): แฟม = บันทึกแบบเดิมได้ · แอคหลัก = บอกให้รัน
+      const noKind = (e: { message: string } | null) => !!e && /kind/.test(e.message);
+      const KIND_MSG = 'ประเภท "แอคหลัก" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0044_renew_kind_bill.sql) — เลือกแฟมไปก่อน';
+      const { kind: _k, ...rowNoKind } = row;
       if (d.id) {
         const old = await getCustomer(t.id, d.id);
         if (!old) return err('ไม่พบลูกค้า', 404);
         // เปลี่ยนวันหมดอายุ = เริ่มรอบเตือนใหม่
         const reset = old.expires_on !== d.expires_on ? { reminded_for: null, lapsed_for: null } : {};
-        const { error } = await db.from('renew_customers').update({ ...row, ...reset }).eq('id', d.id).eq('tenant_id', t.id);
+        let { error } = await db.from('renew_customers').update({ ...row, ...reset }).eq('id', d.id).eq('tenant_id', t.id);
+        if (noKind(error)) {
+          if (d.kind === 'main') return err(KIND_MSG, 500);
+          ({ error } = await db.from('renew_customers').update({ ...rowNoKind, ...reset }).eq('id', d.id).eq('tenant_id', t.id));
+        }
         return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
       }
       const link_code = await newLinkCode(t.id);
-      const { data, error } = await db.from('renew_customers').insert({ ...row, tenant_id: t.id, link_code }).select('id').single();
+      let { data, error } = await db.from('renew_customers').insert({ ...row, tenant_id: t.id, link_code }).select('id').single();
+      if (noKind(error)) {
+        if (d.kind === 'main') return err(KIND_MSG, 500);
+        ({ data, error } = await db.from('renew_customers').insert({ ...rowNoKind, tenant_id: t.id, link_code }).select('id').single());
+      }
       if (error || !data) return err('เพิ่มลูกค้าไม่สำเร็จ', 500);
       return NextResponse.json({ ok: true, id: data.id, link_code, share: linkCodeText(ctx, { link_code, customer_email: d.customer_email }) });
     }

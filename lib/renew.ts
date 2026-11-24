@@ -14,7 +14,8 @@ import { postDiscord } from '@/lib/notify';
  *     chat = ให้ Slip2Go ในแชทของร้านตรวจ (ส่งต่อ webhook เดิม) แล้วแอดมินกด "ยืนยันรับเงิน"
  *     api  = ระบบตรวจผ่าน Slip2Go API ของร้าน แล้วต่อวันให้เอง
  *     sysrent = SysRent ตรวจให้ (SlipOK ของ SysRent ผ่าน /api/internal/slip-check ของเว็บหลัก) แล้วต่อวันให้เอง — ร้านไม่ต้องสมัครอะไร
- *   เลยกำหนดแล้วไม่ต่อ → แจ้งร้านให้ลบเมลออกจาก fam
+ *   เลยกำหนดแล้วไม่ต่อ → แจ้งร้านให้ลบเมลออกจาก fam (แอคหลัก = ระงับแอค)
+ *   ลูกค้า 1 LINE หลายเมลที่ถึงกำหนดพร้อมกัน → ใบแจ้งยอดรวม จ่าย QR เดียว (แบบเว็บ mymuay · 0044)
  * แจ้งเตือนร้าน: LINE ของแอดมินที่พิมพ์รหัสแอดมินในแชท + Discord ของร้าน (ถ้าตั้งไว้) + บันทึกในหลังบ้าน
  */
 
@@ -38,11 +39,15 @@ export type Customer = {
   line_user_id: string | null; line_name: string; link_code: string; expires_on: string; note: string;
   status: 'active' | 'cancelled'; reminded_for: string | null; lapsed_for: string | null; removed_at: string | null;
   renewed_count: number; created_at: string; updated_at: string;
+  kind?: 'fam' | 'main';   // fam = อยู่ในเมลร้าน · main = แอคหลัก (ลูกค้าได้ทั้งบัญชี) · ยังไม่รัน 0044 = fam
 };
+/** รายการต่อในใบแจ้งยอดรวม (renew_payments.items · 0044) */
+export type PayItem = { customer_id: string; package_id: string | null; price: number; fee: number; readd: boolean };
 export type Payment = {
   id: string; tenant_id: string; customer_id: string; package_id: string | null; line_user_id: string;
   amount: number; fee: number; readd: boolean; status: 'pending' | 'slip' | 'paid' | 'cancelled' | 'expired' | 'rejected';
   attempts: number; created_at: string; expires_at: string; paid_at: string | null; trans_ref: string | null; last_error: string | null;
+  items?: PayItem[] | null;   // ใบแจ้งยอดรวมหลายเมล · null = รายการเดียว (customer_id / package_id)
 };
 export type Shop = { id: string; slug: string; shop_name: string };
 /** บริบทของร้านที่ใช้ทุกฟังก์ชันในไฟล์นี้ */
@@ -50,7 +55,8 @@ export type Ctx = { shop: Shop; s: RenewSettings };
 export type LineMsg = Record<string, unknown>;
 
 const SETTING_COLS = 'tenant_id, line_token_enc, line_secret_enc, line_oa_id, forward_webhook, slip_mode, slip2go_url, slip2go_secret_enc, promptpay_id, pay_name, pay_note, receiver_account, amount_extra, remind_days, remind_time, grace_days, late_fee, removed_fee, fam_size, admin_code, last_cron';
-export const CUSTOMER_COLS = 'id, tenant_id, customer_email, shop_email, package_id, line_user_id, line_name, link_code, expires_on, note, status, reminded_for, lapsed_for, removed_at, renewed_count, created_at, updated_at';
+/** '*' = ได้คอลัมน์ kind ด้วยถ้ารัน 0044 แล้ว (ยังไม่รันก็ไม่พัง) */
+export const CUSTOMER_COLS = '*';
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
 const dec = (v: unknown) => { if (typeof v !== 'string' || !v) return ''; try { return decryptSecret(v); } catch { return ''; } };
@@ -120,10 +126,17 @@ const nowMinutesTh = () => {
   const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).split(':').map(Number);
   return p[0] * 60 + p[1];
 };
-/** อยู่ในช่วงส่งแจ้งเตือนไหม: [เวลาที่ตั้ง, +30 นาที) — cron เรียกทุกไม่กี่นาที ทุกช่วงมีอย่างน้อย 1 รอบ (ข้ามเที่ยงคืนได้) */
+/**
+ * อยู่ในช่วงส่งแจ้งเตือนไหม (แบบเว็บ mymuay): ตั้งแต่เวลาที่ตั้ง ถึง 21:00 น. — ไม่ปลุกลูกค้ากลางคืน
+ * ลูกค้าที่เข้ารอบเตือนระหว่างวัน (เช่น เพิ่มตอนบ่าย) ได้การ์ดในรอบ cron ถัดไปเลย ไม่ต้องรอพรุ่งนี้ · เตือนครั้งเดียวต่อรอบหมดอายุ (reminded_for)
+ * ตั้งเวลาหลัง 21:00 = ส่งภายใน 30 นาทีหลังเวลานั้น
+ */
+export const REMIND_END_MIN = 21 * 60;
 export function inRemindWindow(s: RenewSettings): boolean {
   const [h, m] = s.remind_time.split(':').map(Number);
-  return ((nowMinutesTh() - (h * 60 + m) + 1440) % 1440) < 30;
+  const start = h * 60 + m, cur = nowMinutesTh();
+  if (start < REMIND_END_MIN) return cur >= start && cur < REMIND_END_MIN;
+  return ((cur - start + 1440) % 1440) < 30;
 }
 
 // ---------------------------------------------------------------- บันทึก + แจ้งแอดมิน
@@ -238,9 +251,15 @@ export async function newLinkCode(tenantId: string): Promise<string> {
 /** วันสุดท้ายที่ต่อราคาปกติ = วันหมดอายุ + grace */
 export const deadline = (ctx: Ctx, c: Customer) => addDays(c.expires_on, ctx.s.grace_days);
 
+/** แฟม / แอคหลัก — คำที่ใช้ต่างกัน (แบบเว็บ mymuay) */
+export const isMain = (c: Pick<Customer, 'kind'>) => c.kind === 'main';
+export const wordsOf = (c: Pick<Customer, 'kind'>) => isMain(c)
+  ? { acct: 'แอค', remove: 'ระงับแอค', removed: 'แอคถูกระงับแล้ว', back: 'ร้านเปิดแอคคืนให้', readd: 'แอดมินจะเปิดแอคคืนให้เร็ว ๆ นี้นะคะ', doneBtn: 'ระงับแอคแล้ว' }
+  : { acct: 'เมล', remove: 'ลบเมล', removed: 'เมลถูกลบออกจาก fam แล้ว', back: 'ร้านเพิ่มเมลกลับให้', readd: 'แอดมินจะเพิ่มเมลกลับเข้า fam ให้เร็ว ๆ นี้นะคะ', doneBtn: 'ลบเมลแล้ว' };
+
 /** ค่าธรรมเนียมตามสถานะตอนนี้ */
 export function feeOf(ctx: Ctx, c: Customer): { fee: number; why: string; readd: boolean } {
-  if (c.removed_at) return { fee: ctx.s.removed_fee, why: 'ต่อหลังลบเมล', readd: true };
+  if (c.removed_at) return { fee: ctx.s.removed_fee, why: `ต่อหลัง${wordsOf(c).remove}`, readd: true };
   if (todayTh() > deadline(ctx, c)) return { fee: ctx.s.late_fee, why: 'ต่อช้า', readd: false };
   return { fee: 0, why: '', readd: false };
 }
@@ -270,7 +289,12 @@ export function linkCodeText(ctx: Ctx, c: Pick<Customer, 'link_code' | 'customer
   return `พิมพ์รหัส ${c.link_code} ในแชท LINE ร้าน เพื่อรับแจ้งเตือนและต่อเมล ${c.customer_email} อัตโนมัติก่อนหมดอายุค่ะ${add}`;
 }
 export const renewedText = (c: Customer, exp: string, readd: boolean) =>
-  `✅ ต่ออายุเรียบร้อยค่ะ\nเมล: ${c.customer_email}\nใช้ได้ถึง ${dateTh(exp)}${readd ? '\n\nแอดมินจะเพิ่มเมลกลับเข้า fam ให้เร็ว ๆ นี้นะคะ' : ''}\n\nขอบคุณที่ใช้บริการนะคะ 💖`;
+  `✅ ต่ออายุเรียบร้อยค่ะ\n${wordsOf(c).acct}: ${c.customer_email}\nใช้ได้ถึง ${dateTh(exp)}${readd ? `\n\n${wordsOf(c).readd}` : ''}\n\nขอบคุณที่ใช้บริการนะคะ 💖`;
+/** ต่อหลายเมลในรายการเดียว (ใบแจ้งยอดรวม) */
+const renewedManyText = (done: { c: Customer; until: string; readd: boolean }[]) =>
+  done.length === 1 ? renewedText(done[0].c, done[0].until, done[0].readd)
+    : `✅ ต่ออายุเรียบร้อย ${done.length} รายการค่ะ\n${done.map((d) => `• ${d.c.customer_email} ใช้ได้ถึง ${dateTh(d.until)}`).join('\n')}`
+      + `${done.some((d) => d.readd) ? '\n\nรายการที่ต่อหลังหมดสิทธิ์ แอดมินจะเพิ่มกลับให้เร็ว ๆ นี้นะคะ' : ''}\n\nขอบคุณที่ใช้บริการนะคะ 💖`;
 
 // ---------------------------------------------------------------- การ์ดเตือนต่ออายุ (Flex Message)
 function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
@@ -282,21 +306,22 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
   const dl = dateTh(deadline(ctx, c), false);
   const { late_fee: late, removed_fee: removed } = ctx.s;
 
+  const w = wordsOf(c);
   const terms = c.removed_at
-    ? [line(`เมลถูกลบออกจาก fam แล้ว ต่อตอนนี้ +${baht(removed)} (ร้านเพิ่มเมลกลับให้)`, { color: '#d14343', weight: 'bold' })]
+    ? [line(`${w.removed} ต่อตอนนี้ +${baht(removed)} (${w.back})`, { color: '#d14343', weight: 'bold' })]
     : f.fee > 0
       ? [line(`เลยกำหนดต่อ (${dl}) แล้ว ต่อตอนนี้ +${baht(late)}`, { color: '#d14343', weight: 'bold' }),
-        ...(removed > 0 ? [line(`หากแจ้งหลังจากลบเมลแล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])]
+        ...(removed > 0 ? [line(`หากแจ้งหลังจาก${w.remove}แล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])]
       : [line(`แจ้งต่อภายใน ${dl} นี้นะคะ`, { weight: 'bold', color: '#ec4899' }),
         ...(late > 0 ? [line(`หากแจ้งต่อหลังจากนี้ +${baht(late)}`, { size: 'xs', color: '#8a8a8a' })] : []),
-        ...(removed > 0 ? [line(`แจ้งหลังจากลบเมลแล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])];
+        ...(removed > 0 ? [line(`แจ้งหลังจาก${w.remove}แล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])];
 
   const buttons: Record<string, unknown>[] = choices(c, pkgs).map((p) => {
     const total = p.price + f.fee;
     return {
       type: 'button', height: 'sm', style: p.current ? 'primary' : 'secondary', ...(p.current ? { color: '#ec4899' } : {}),
       action: {
-        type: 'postback', label: `${p.current ? 'ต่อ' : 'เปลี่ยนเป็น'} ${p.name} ${baht(total)}`.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}`,
+        type: 'postback', label: `${p.current ? 'ต่อแพ็กเดิม' : 'เปลี่ยนเป็น'} ${p.name} ${baht(total)}`.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}`,
         displayText: `ต่ออายุ ${p.name} ${baht(total)}${f.fee ? ` (รวม${f.why} ${baht(f.fee)})` : ''}`,
       },
     };
@@ -306,8 +331,8 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
 
   const body: Record<string, unknown>[] = [
     { type: 'text', text: title ?? (left < 0 ? `⌛ ${product} หมดอายุแล้ว` : `⏰ ${product} ใกล้หมดอายุ`), weight: 'bold', size: 'lg', wrap: true },
-    ...(c.shop_email ? [line('fam: ' + c.shop_email)] : []),
-    line('เมล: ' + c.customer_email),
+    ...(isMain(c) ? [line('ประเภท: แอคหลัก')] : c.shop_email ? [line('fam: ' + c.shop_email)] : []),
+    line(`${w.acct}: ${c.customer_email}`),
     line(when, { color: left <= ctx.s.remind_days ? '#d14343' : '#8a8a8a' }),
     { type: 'separator', margin: 'md' },
     { type: 'box', layout: 'vertical', spacing: 'xs', margin: 'md', contents: terms },
@@ -320,6 +345,63 @@ export function flexMessage(ctx: Ctx, rows: Customer[], pkgs: Pkg[], title?: str
   if (!bubbles.length) return null;
   const alt = rows.length === 1 ? `ต่ออายุ ${rows[0].customer_email} หมดอายุ ${dateTh(rows[0].expires_on)}` : 'รายการต่อเมลของคุณ';
   return { type: 'flex', altText: alt, contents: bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles } };
+}
+
+// ---------------------------------------------------------------- ใบแจ้งยอดรวม (1 LINE หลายเมล → จ่าย QR เดียว · แบบเว็บ mymuay)
+/** เมลที่ถึงกำหนดแจ้งต่อแล้ว (เหลือ ≤ remind_days วัน / หมดแล้ว / ลบเมลแล้ว) */
+export const isDue = (ctx: Ctx, c: Customer) => c.status === 'active' && c.expires_on <= todayTh(ctx.s.remind_days);
+/** postback ยาวได้ 300 ตัว → ใส่ 8 ตัวแรกของ id (เทียบเฉพาะรายการของลูกค้าคนนั้น) */
+export const shortIds = (rows: Pick<Customer, 'id'>[]) => rows.map((r) => r.id.slice(0, 8)).join('.');
+export const matchShortIds = <T extends Pick<Customer, 'id'>>(rows: T[], s: string) => {
+  const want = new Set(s.split('.').filter((x) => /^[0-9a-f]{8}$/i.test(x)).map((x) => x.toLowerCase()));
+  return rows.filter((r) => want.has(r.id.slice(0, 8).toLowerCase()));
+};
+/** แต่ละเมลต่อด้วยแพ็กเดิม (ถ้ายังเปิดขาย ไม่งั้นแพ็กแรกที่เปิดอยู่) + ค่าธรรมเนียม · ไม่มีแพ็กเกจ = ข้าม */
+export function billLines(ctx: Ctx, rows: Customer[], pkgs: Pkg[]) {
+  return rows.flatMap((c) => {
+    const pkg = choices(c, pkgs)[0];
+    if (!pkg) return [];
+    const f = feeOf(ctx, c);
+    return [{ c, pkg, fee: f, price: Math.round((pkg.price + f.fee) * 100) / 100 }];
+  });
+}
+
+export function billMessage(ctx: Ctx, rows: Customer[], pkgs: Pkg[], title = '🧾 แจ้งต่อเมล'): LineMsg | null {
+  const lines = billLines(ctx, rows, pkgs);
+  if (!lines.length) return null;
+  const total = lines.reduce((a, l) => a + l.price, 0);
+  const t = (text: string, o: Record<string, unknown> = {}) => ({ type: 'text', text, size: 'sm', wrap: true, ...o });
+  const earliest = lines.reduce((a, l) => (l.c.expires_on < a ? l.c.expires_on : a), lines[0].c.expires_on);
+  const items = lines.map(({ c, pkg, fee, price }) => {
+    const left = daysLeft(c.expires_on);
+    const when = c.removed_at ? wordsOf(c).removed : left > 0 ? `หมด ${dateTh(c.expires_on, false)}` : left === 0 ? 'หมดวันนี้' : `หมดแล้ว ${dateTh(c.expires_on, false)}`;
+    return { type: 'box', layout: 'vertical', margin: 'md', contents: [
+      { type: 'box', layout: 'horizontal', contents: [t(c.customer_email, { weight: 'bold', flex: 5 }), t(baht(price), { align: 'end', flex: 2, weight: 'bold' })] },
+      t([pkg.name, isMain(c) ? 'แอคหลัก' : '', when, fee.fee ? `รวม${fee.why} ${baht(fee.fee)}` : ''].filter(Boolean).join(' · '), { size: 'xs', color: left <= 0 || fee.fee ? '#d14343' : '#8a8a8a' }),
+    ] };
+  });
+  return {
+    type: 'flex', altText: `แจ้งต่อเมล ${lines.length} รายการ ยอดรวม ${baht(total)}`,
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+        { type: 'text', text: title, weight: 'bold', size: 'lg' },
+        t(`มี ${lines.length} รายการที่ต้องต่อ`, { color: '#8a8a8a' }),
+        { type: 'separator', margin: 'md' }, ...items, { type: 'separator', margin: 'lg' },
+        { type: 'box', layout: 'horizontal', margin: 'md', contents: [
+          { type: 'text', text: 'ยอดรวม', weight: 'bold' },
+          { type: 'text', text: baht(total), weight: 'bold', align: 'end', color: '#ec4899', size: 'lg' },
+        ] },
+        t(`แจ้งต่อภายใน ${dateTh(addDays(earliest, ctx.s.grace_days), false)} เพื่อไม่ให้มีค่าต่อช้า`, { size: 'xs', color: '#8a8a8a' }),
+      ] },
+      footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+        { type: 'button', style: 'primary', color: '#ec4899', height: 'sm',
+          action: { type: 'postback', label: `ชำระทั้งหมด ${baht(total)}`.slice(0, 40), data: `a=rnall&r=${shortIds(lines.map((l) => l.c))}`, displayText: `ต่อทั้งหมด ${lines.length} รายการ ${baht(total)}` } },
+        { type: 'button', style: 'secondary', height: 'sm',
+          action: { type: 'postback', label: 'ต่อทีละเมล / เปลี่ยนแพ็กเกจ', data: `a=one&r=${shortIds(lines.map((l) => l.c))}`, displayText: 'ต่อทีละเมล' } },
+      ] },
+    },
+  };
 }
 
 // ---------------------------------------------------------------- QR พร้อมเพย์ (EMVCo)
@@ -366,12 +448,37 @@ export async function createPayment(ctx: Ctx, c: Customer, pkg: Pkg, uid: string
 
 /** ข้อความชำระเงิน: QR ยอดพอดี (มีพร้อมเพย์) หรือข้อความบอกช่องทางโอนของร้าน */
 export function paymentMessages(ctx: Ctx, pay: NewPay, c: Customer): LineMsg[] {
-  const after = ctx.s.slip_mode !== 'chat' ? 'ระบบจะต่ออายุให้อัตโนมัติ' : 'ตรวจสลิปแล้วแอดมินจะยืนยันการต่ออายุให้ค่ะ';
   const feeLine = pay.fee.fee > 0 ? `ค่า${pay.fee.why}: ${baht(pay.fee.fee)}\n` : '';
-  const head = `💳 ต่ออายุ ${c.customer_email}\nแพ็กเกจ: ${pay.pkg.name} (${pay.pkg.days} วัน)\n${feeLine}ยอดโอน: ${baht(pay.amount)}\n\n`;
+  return payBlock(ctx, pay.id, `💳 ต่ออายุ ${c.customer_email}\nแพ็กเกจ: ${pay.pkg.name} (${pay.pkg.days} วัน)\n${feeLine}ยอดโอน: ${baht(pay.amount)}\n\n`);
+}
+
+/** ใบแจ้งยอดรวม: กด "ชำระทั้งหมด" → รายการรอจ่ายเดียว (items = ทุกเมล) · ยกเลิกรายการรอจ่ายเดิมของเมลเหล่านั้น */
+export async function createPaymentMulti(ctx: Ctx, rows: Customer[], pkgs: Pkg[], uid: string): Promise<{ id: string; amount: number; head: string } | { error: string }> {
+  const lines = billLines(ctx, rows, pkgs);
+  if (!lines.length) return { error: 'ยังไม่มีแพ็กเกจให้ต่อ กรุณาทักแอดมินค่ะ' };
+  const amount = Math.round(lines.reduce((a, l) => a + l.price, 0) * 100) / 100;
+  const items: PayItem[] = lines.map((l) => ({ customer_id: l.c.id, package_id: l.pkg.id, price: l.price, fee: l.fee.fee, readd: l.fee.readd }));
+  const db = admin();
+  await db.from('renew_payments').update({ status: 'cancelled' }).in('customer_id', lines.map((l) => l.c.id)).eq('status', 'pending');
+  const { data, error } = await db.from('renew_payments').insert({
+    tenant_id: ctx.shop.id, customer_id: lines[0].c.id, package_id: null, line_user_id: uid, amount,
+    fee: items.reduce((a, i) => a + i.fee, 0), readd: items.some((i) => i.readd), items,
+    expires_at: new Date(Date.now() + (hasPromptpay(ctx.s) ? QR_TTL_MS : NOQR_TTL_MS)).toISOString(),
+  }).select('id').single();
+  if (error || !data) {
+    if (error && /items/.test(error.message)) return { error: 'ยังชำระรวมไม่ได้ กรุณากด "ต่อทีละเมล" ค่ะ' };   // ยังไม่รัน 0044
+    return { error: 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้งค่ะ' };
+  }
+  const head = `💳 ต่ออายุ ${lines.length} รายการ\n${lines.map((l) => `• ${l.c.customer_email} · ${l.pkg.name} ${baht(l.price)}`).join('\n')}\nยอดโอนรวม: ${baht(amount)}\n\n`;
+  return { id: data.id as string, amount, head };
+}
+
+/** QR ยอดพอดี (มีพร้อมเพย์) หรือข้อความบอกช่องทางโอนของร้าน — ต่อจากหัวข้อความ head */
+export function payBlock(ctx: Ctx, payId: string, head: string): LineMsg[] {
+  const after = ctx.s.slip_mode !== 'chat' ? 'ระบบจะต่ออายุให้อัตโนมัติ' : 'ตรวจสลิปแล้วแอดมินจะยืนยันการต่ออายุให้ค่ะ';
   const base = shopUrl(ctx.shop);
   if (hasPromptpay(ctx.s) && base) {
-    const url = `${base}/api/renew/qr/${pay.id}?t=${qrSig(pay.id)}`;
+    const url = `${base}/api/renew/qr/${payId}?t=${qrSig(payId)}`;
     const hint = `สแกน QR ด้านบนจ่ายยอดนี้พอดี${ctx.s.pay_name ? ` (ชื่อบัญชี ${ctx.s.pay_name})` : ''} · QR ใช้ได้ ${QR_TTL_MS / 60_000} นาที`;
     return [{ type: 'image', originalContentUrl: url, previewImageUrl: url }, lineText(`${head}${hint} แล้ว "ส่งรูปสลิป" ในแชทนี้ได้เลยค่ะ ${after}`)];
   }
@@ -409,15 +516,40 @@ export async function pendingPayment(ctx: Ctx, uid: string): Promise<Payment | n
 }
 
 const pkgName = (pkgs: Pkg[], id: string | null) => pkgs.find((p) => p.id === id)?.name ?? '-';
-const famLine = (c: Customer) => 'fam: ' + (c.shop_email || '-');
+const famLine = (c: Customer) => isMain(c) ? 'ประเภท: แอคหลัก' : 'fam: ' + (c.shop_email || '-');
+/** รายการต่อของรายการชำระเงิน (ใบรวมหลายเมล หรือรายการเดียว) */
+export const itemsOf = (pay: Pick<Payment, 'items' | 'customer_id' | 'package_id' | 'amount' | 'fee' | 'readd'>): PayItem[] => pay.items?.length ? pay.items
+  : [{ customer_id: pay.customer_id, package_id: pay.package_id, price: Number(pay.amount), fee: Number(pay.fee), readd: pay.readd }];
+
+/** จ่ายแล้ว → ต่อวันทุกเมลในรายการ + แจ้งแอดมิน · คืนข้อความหาลูกค้า */
+async function applyPaid(ctx: Ctx, pay: Payment, via: string): Promise<{ text: string; until: string | null }> {
+  const pkgs = await packages(ctx.shop.id);
+  const done: { c: Customer; until: string; readd: boolean; pkg?: Pkg }[] = [];
+  for (const it of itemsOf(pay)) {
+    const c = await getCustomer(ctx.shop.id, it.customer_id);
+    if (!c) continue;
+    const pkg = pkgs.find((p) => p.id === it.package_id);
+    done.push({ c, pkg, readd: it.readd, until: await extend(ctx, c, it.package_id, pkg?.days ?? 30) });
+  }
+  if (!done.length) return { text: 'ชำระเรียบร้อยแล้วค่ะ แอดมินจะตรวจสอบรายการให้นะคะ', until: null };
+  const info = done.flatMap((d) => [`${wordsOf(d.c).acct}ลูกค้า: ${d.c.customer_email} · ${famLine(d.c)}`, `  แพ็กเกจ ${d.pkg?.name ?? '-'} · ใช้ได้ถึง ${dateTh(d.until)}`]);
+  info.push(`ยอดรวม ${baht(Number(pay.amount))}${done.length > 1 ? ` (${done.length} รายการ)` : ''}`);
+  const back = done.filter((d) => d.readd);
+  if (back.length) {
+    await notifyAdmin(ctx, `➕ ลูกค้าต่อหลังหมดสิทธิ์ — ${[...new Set(back.map((d) => (isMain(d.c) ? 'เปิดแอคคืน' : 'เชิญเมลกลับเข้า fam')))].join(' / ')}`,
+      [...info, `⚠️ ระบบต่อวันให้แล้ว แต่ต้อง${back.map((d) => `${isMain(d.c) ? 'เปิดแอคคืนให้' : 'เชิญกลับเข้า fam'} ${d.c.customer_email}`).join(', ')} เอง`]);
+  } else await notifyAdmin(ctx, `🔁 ลูกค้าต่อเมลแล้ว (${via})`, info);
+  return { text: renewedManyText(done), until: done[0].until };
+}
 
 /** โหมด chat: ลูกค้าส่งสลิป → ทำเครื่องหมาย "ส่งสลิปแล้ว" แล้วแจ้งแอดมินให้กดยืนยัน · false = ทำไปแล้ว */
 export async function markSlipReceived(ctx: Ctx, pay: Payment): Promise<boolean> {
   const { data } = await admin().from('renew_payments').update({ status: 'slip', last_error: null }).eq('id', pay.id).eq('status', 'pending').select('id');
   if (!data?.length) return false;
-  const [c, pkgs] = await Promise.all([getCustomer(ctx.shop.id, pay.customer_id), packages(ctx.shop.id)]);
+  const pkgs = await packages(ctx.shop.id);
+  const rows = await Promise.all(itemsOf(pay).map(async (it) => ({ it, c: await getCustomer(ctx.shop.id, it.customer_id) })));
   await notifyAdmin(ctx, '📩 ลูกค้าส่งสลิปค่าต่อเมล — ตรวจสลิปแล้วกดยืนยัน', [
-    'เมลลูกค้า: ' + (c?.customer_email ?? '-'), c ? famLine(c) : 'fam: -', `แพ็กเกจ: ${pkgName(pkgs, pay.package_id)} · ยอด ${baht(Number(pay.amount))}`,
+    ...rows.map(({ it, c }) => `${c?.customer_email ?? '-'} · ${c ? famLine(c) : '-'} · ${pkgName(pkgs, it.package_id)}`), `ยอดรวม ${baht(Number(pay.amount))}`,
     'ถ้าสลิปผ่าน → หลังบ้าน → แจ้งต่อเมล → กด "ยืนยันรับเงิน" ระบบจะต่อวันและแจ้งลูกค้าให้เอง',
   ]);
   return true;
@@ -430,13 +562,10 @@ export async function confirmPayment(ctx: Ctx, paymentId: string): Promise<{ ok:
     .eq('id', paymentId).eq('tenant_id', ctx.shop.id).in('status', ['slip', 'pending']).select('*');
   const pay = (data?.[0] as Payment | undefined);
   if (!pay) return { ok: false, error: 'รายการนี้ยืนยันไปแล้ว หรือถูกยกเลิกแล้ว' };
-  const [c, pkgs] = await Promise.all([getCustomer(ctx.shop.id, pay.customer_id), packages(ctx.shop.id)]);
-  if (!c) return { ok: false, error: 'ไม่พบลูกค้าของรายการนี้' };
-  const pkg = pkgs.find((p) => p.id === pay.package_id);
-  const until = await extend(ctx, c, pay.package_id, pkg?.days ?? 30);
-  await log(ctx, '🔁 ยืนยันรับเงินค่าต่อเมลแล้ว', [`เมลลูกค้า: ${c.customer_email}`, `แพ็กเกจ: ${pkg?.name ?? '-'} · ยอด ${baht(Number(pay.amount))}`, `ใช้ได้ถึง ${dateTh(until)}`]);
-  if (c.line_user_id) await linePush(ctx, c.line_user_id, [lineText(renewedText(c, until, pay.readd))]);
-  return { ok: true, until };
+  const r = await applyPaid(ctx, pay, 'แอดมินยืนยันรับเงิน');
+  if (!r.until) return { ok: false, error: 'ไม่พบลูกค้าของรายการนี้' };
+  if (pay.line_user_id) await linePush(ctx, pay.line_user_id, [lineText(r.text)]);
+  return { ok: true, until: r.until };
 }
 
 export async function rejectPayment(ctx: Ctx, paymentId: string): Promise<boolean> {
@@ -567,14 +696,7 @@ export async function handleSlip(ctx: Ctx, pay: Payment, img: Buffer): Promise<L
   if (error) return fail('สลิปนี้ถูกใช้ไปแล้ว');
   if (!claimed?.length) return [lineText('รายการนี้ชำระเรียบร้อยแล้วค่ะ')];
 
-  const [c, pkgs] = await Promise.all([getCustomer(ctx.shop.id, pay.customer_id), packages(ctx.shop.id)]);
-  if (!c) return [lineText('ชำระเรียบร้อยแล้วค่ะ แอดมินจะตรวจสอบรายการให้นะคะ')];
-  const pkg = pkgs.find((p) => p.id === pay.package_id);
-  const until = await extend(ctx, c, pay.package_id, pkg?.days ?? 30);
-  const info = [`เมลลูกค้า: ${c.customer_email}`, famLine(c), `แพ็กเกจ: ${pkg?.name ?? '-'} · ยอด ${baht(amount)}`, `ใช้ได้ถึง ${dateTh(until)}`];
-  if (pay.readd) await notifyAdmin(ctx, '➕ ลูกค้าต่อหลังลบเมล — เชิญเมลกลับเข้า fam', [...info, '⚠️ ระบบต่อวันให้แล้ว แต่ต้องเชิญเมลลูกค้ากลับเข้า fam เอง']);
-  else await notifyAdmin(ctx, '🔁 ลูกค้าต่อเมลแล้ว (จ่ายผ่าน LINE)', info);
-  return [lineText(renewedText(c, until, pay.readd))];
+  return [lineText((await applyPaid(ctx, pay, 'จ่ายผ่าน LINE')).text)];
 }
 
 // ---------------------------------------------------------------- ส่งการ์ดเตือน (cron / ปุ่ม "ส่งเตือนตอนนี้")
@@ -597,17 +719,36 @@ export async function sweep(ctx: Ctx) {
     // 1) ใกล้หมด → เตือนครั้งเดียวต่อรอบหมดอายุ (เตือนได้ถึงวันหลังหมดอายุ 1 วัน)
     const { data } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('status', 'active').is('removed_at', null)
       .lte('expires_on', todayTh(ctx.s.remind_days)).gte('expires_on', todayTh(-1)).limit(60);
+    const claimed: Customer[] = [];
     for (const c of ((data ?? []) as Customer[]).filter((c) => c.reminded_for !== c.expires_on)) {
       const { data: claim } = await db.from('renew_customers').update({ reminded_for: c.expires_on }).eq('id', c.id)
         .or(`reminded_for.is.null,reminded_for.neq.${c.expires_on}`).select('id');
-      if (!claim?.length) continue;
-      const r = await sendReminder(ctx, c, pkgs);
+      if (claim?.length) claimed.push(c);
+    }
+    // 1 LINE หลายเมล → ใบแจ้งยอดรวมใบเดียว (ข้อความเดียว จ่าย QR เดียว) + เมลอื่นของคนนั้นที่ถึงกำหนดอยู่แล้วแต่ยังไม่จ่าย
+    const groups = new Map<string, Customer[]>();
+    for (const c of claimed) { const k = c.line_user_id ?? `none:${c.id}`; groups.set(k, [...(groups.get(k) ?? []), c]); }
+    for (const [k, rows] of groups) {
+      const uid = k.startsWith('none:') ? null : k;
+      let all = rows;
+      if (uid) {
+        const { data: more } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('line_user_id', uid).eq('status', 'active')
+          .lte('expires_on', todayTh(ctx.s.remind_days)).order('expires_on').limit(10);
+        const ids = new Set(rows.map((r) => r.id));
+        all = [...rows, ...((more ?? []) as Customer[]).filter((r) => !ids.has(r.id))].sort((a, b) => a.expires_on.localeCompare(b.expires_on)).slice(0, 10);
+      }
+      const msg = uid ? (all.length > 1 ? billMessage(ctx, all, pkgs) : flexMessage(ctx, all, pkgs)) : null;
+      const r = !uid ? { ok: false, error: '' } : msg ? await linePush(ctx, uid, [msg]) : { ok: false, error: 'สร้างการ์ดไม่ได้ (ยังไม่มีแพ็กเกจ)' };
       if (r.ok) {
-        out.reminded++;
-        await log(ctx, '📨 ส่งการ์ดเตือนแล้ว', [`เมลลูกค้า: ${c.customer_email}${c.line_name ? ` (LINE: ${c.line_name})` : ''}`, 'หมดอายุ ' + dateTh(c.expires_on)]);
-      } else {
-        out.unlinked++;
-        await notifyAdmin(ctx, '📭 เตือนต่อเมลทาง LINE ไม่ได้', [`เมลลูกค้า: ${c.customer_email}`, famLine(c), 'หมดอายุ ' + dateTh(c.expires_on), r.why ?? '']);
+        out.reminded += rows.length;
+        await log(ctx, all.length > 1 ? `📨 ส่งใบแจ้งยอดรวม ${all.length} รายการแล้ว` : '📨 ส่งการ์ดเตือนแล้ว',
+          all.map((c) => `${wordsOf(c).acct}ลูกค้า: ${c.customer_email}${c.line_name ? ` (LINE: ${c.line_name})` : ''} · หมด ${dateTh(c.expires_on)}`));
+        continue;
+      }
+      out.unlinked += rows.length;
+      for (const c of rows) {
+        await notifyAdmin(ctx, '📭 เตือนต่อเมลทาง LINE ไม่ได้', [`${wordsOf(c).acct}ลูกค้า: ${c.customer_email}`, famLine(c), 'หมดอายุ ' + dateTh(c.expires_on),
+          !uid ? `ยังไม่ผูกแชท — ส่งรหัส ${c.link_code} ให้ลูกค้าพิมพ์ในแชท LINE ร้าน` : `LINE ส่งไม่ผ่าน: ${r.error} (ลูกค้าบล็อก LINE ร้าน หรือโควตาข้อความหมด)`]);
       }
     }
 
@@ -619,9 +760,10 @@ export async function sweep(ctx: Ctx) {
         .or(`lapsed_for.is.null,lapsed_for.neq.${c.expires_on}`).select('id');
       if (!claim?.length) continue;
       out.lapsed++;
-      await notifyAdmin(ctx, '⌛ เลยกำหนดต่อแล้ว ลูกค้ายังไม่ต่อ — ลบเมลออกได้', [
-        `เมลลูกค้า: ${c.customer_email}`, famLine(c), `หมดเมื่อ ${dateTh(c.expires_on)} · กำหนดต่อ ${dateTh(deadline(ctx, c))}`,
-        `ลบเมลลูกค้าออกจาก fam แล้วกด "ลบเมลแล้ว" ในหลังบ้าน (ถ้ามาต่อทีหลังคิด +${baht(ctx.s.removed_fee)})`,
+      const w = wordsOf(c);
+      await notifyAdmin(ctx, `⌛ เลยกำหนดต่อแล้ว ลูกค้ายังไม่ต่อ — ${isMain(c) ? 'ระงับแอคหลักได้' : 'ลบเมลออกได้'}`, [
+        `${w.acct}ลูกค้า: ${c.customer_email}`, famLine(c), `หมดเมื่อ ${dateTh(c.expires_on)} · กำหนดต่อ ${dateTh(deadline(ctx, c))}`,
+        `${isMain(c) ? 'เปลี่ยนรหัส / ระงับแอค' : 'ลบเมลลูกค้าออกจาก fam'} แล้วกด "${w.doneBtn}" ในหลังบ้าน (ถ้ามาต่อทีหลังคิด +${baht(ctx.s.removed_fee)})`,
       ]);
     }
   }

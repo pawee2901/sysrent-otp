@@ -7,8 +7,10 @@ type Pkg = { id: string; name: string; price: number; days: number; active: bool
 type Cust = {
   id: string; customer_email: string; shop_email: string; package_id: string | null; line_user_id: string | null; line_name: string;
   link_code: string; expires_on: string; note: string; status: 'active' | 'cancelled'; reminded_for: string | null; removed_at: string | null; renewed_count: number;
+  kind?: 'fam' | 'main';   // fam = อยู่ในเมลร้าน · main = แอคหลัก (0044)
 };
-type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null };
+type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null;
+  items?: { customer_id: string; package_id: string | null; price: number }[] | null };   // ใบแจ้งยอดรวมหลายเมล (0044)
 type Settings = {
   has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'api' | 'sysrent'; slip2go_url: string;
   promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
@@ -114,7 +116,8 @@ export function RenewTab({ toast }: { toast: (t: string) => void }) {
 function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<void>; toast: (t: string) => void }) {
   const pkgs = data.packages!, list = data.customers!, pays = data.payments!, s = data.settings!, today = data.today!;
   const [q, setQ] = useState('');
-  const [filter, setFilter] = useState<'all' | 'soon' | 'late' | 'unlinked' | 'stopped'>('all');
+  const [filter, setFilter] = useState<'all' | 'active' | 'soon' | 'late' | 'unlinked' | 'stopped'>('all');
+  const [view, setView] = useState<'list' | 'fam'>('list');   // รายชื่อเรียงวันหมด / แยกตามแฟม (แบบเว็บ mymuay)
   const [edit, setEdit] = useState<Cust | 'new' | null>(null);
   const [share, setShare] = useState<string | null>(null);
   const [renewing, setRenewing] = useState<Cust | null>(null);
@@ -123,15 +126,16 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
   const byId = useMemo(() => new Map(list.map((c) => [c.id, c])), [list]);
   const famUse = useMemo(() => {
     const m = new Map<string, number>();
-    for (const c of list) if (c.status === 'active' && c.shop_email) m.set(c.shop_email, (m.get(c.shop_email) ?? 0) + 1);
+    for (const c of list) if (c.status === 'active' && c.kind !== 'main' && c.shop_email) m.set(c.shop_email, (m.get(c.shop_email) ?? 0) + 1);
     return m;
   }, [list]);
 
   const shown = list.filter((c) => {
     const left = daysBetween(today, c.expires_on);
     if (q && !`${c.customer_email} ${c.shop_email} ${c.line_name} ${c.link_code} ${c.note}`.toLowerCase().includes(q.toLowerCase())) return false;
+    if (filter === 'active') return c.status === 'active' && left >= 0 && !c.removed_at;
     if (filter === 'soon') return c.status === 'active' && left >= 0 && left <= s.remind_days;
-    if (filter === 'late') return c.status === 'active' && left < 0;
+    if (filter === 'late') return c.status === 'active' && (left < 0 || !!c.removed_at);
     if (filter === 'unlinked') return !c.line_user_id;
     if (filter === 'stopped') return c.status !== 'active';
     return true;
@@ -155,15 +159,72 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
   }
 
   const slips = pays.filter((p) => p.status === 'slip');
+  const renderRow = (c: Cust) => {
+            const left = daysBetween(today, c.expires_on);
+    const waiting = pays.find((p) => p.customer_id === c.id && p.status === 'pending');
+    const late = left < -s.grace_days;
+    return (
+      <div key={c.id} className={`rounded-2xl border p-3.5 ${c.status !== 'active' ? 'border-gray-100 bg-gray-50 opacity-75' : left < 0 ? 'border-red-200 bg-red-50/40' : left <= s.remind_days ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'}`}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-gray-900 break-all">{c.customer_email}</div>
+            <div className="text-[11px] text-gray-500 mt-0.5">{c.kind === 'main' ? '👑 แอคหลัก' : `fam: ${c.shop_email || '—'}`} · {pkgName(c.package_id)} · ต่อแล้ว {c.renewed_count} ครั้ง{c.note ? ` · ${c.note}` : ''}</div>
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${left < 0 ? 'bg-red-100 text-red-700' : left <= s.remind_days ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
+                {left > 0 ? `หมด ${dTh(c.expires_on)} (อีก ${left} วัน)` : left === 0 ? 'หมดวันนี้' : `หมดแล้ว ${dTh(c.expires_on)} (${-left} วัน)`}</span>
+              {c.line_user_id ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700"><i className="fa-brands fa-line" /> ผูกแล้ว {c.line_name}</span>
+                : <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-600">ยังไม่ผูก · รหัส {c.link_code}</span>}
+              {c.reminded_for === c.expires_on && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-700">เตือนแล้ว</span>}
+              {waiting && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700">รอโอน {baht(waiting.amount)}</span>}
+              {c.removed_at && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-100 text-red-700">{kindOf(c).removed}</span>}
+              {!c.removed_at && c.status === 'active' && late && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-600 text-white">เลยกำหนด — {c.kind === 'main' ? 'ระงับแอคได้' : 'ลบเมลได้'}</span>}
+              {c.status !== 'active' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-200 text-gray-700">หยุดแล้ว</span>}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1.5 mt-2.5">
+          <button type="button" className={btnSm} onClick={() => setRenewing(c)}><i className="fa-solid fa-rotate" />ต่อเอง</button>
+          {c.status === 'active' && <button type="button" className={btnSm} disabled={!!busy || !c.line_user_id} title={c.line_user_id ? '' : 'ลูกค้ายังไม่ผูก LINE'} onClick={() => op(c, 'remind')}><i className="fa-solid fa-paper-plane" />ส่งเตือนตอนนี้</button>}
+          {!c.line_user_id && <button type="button" className={btnSm} onClick={() => setShare(shareText(s, c))}><i className="fa-solid fa-copy" />ส่งรหัส</button>}
+          <button type="button" className={btnSm} onClick={() => setEdit(c)}><i className="fa-solid fa-pen" />แก้ไข</button>
+          {c.removed_at ? <button type="button" className={btnSm} onClick={() => op(c, 'unremove')}>ยกเลิก &quot;{kindOf(c).removed}&quot;</button>
+            : <button type="button" className={btnSm} onClick={() => op(c, 'removed', `${kindOf(c).ask} (ถ้ามาต่อทีหลังคิด +${baht(s.removed_fee)})`)}><i className="fa-solid fa-user-minus" />{kindOf(c).removed}</button>}
+          {c.line_user_id && <button type="button" className={btnSm} onClick={() => op(c, 'unbind', 'ยกเลิกการผูก LINE? ระบบจะออกรหัสผูกใหม่')}><i className="fa-solid fa-link-slash" />ยกเลิกผูก LINE</button>}
+          {c.status === 'active' ? <button type="button" className={btnSm} onClick={() => op(c, 'stop', 'หยุดต่อรายการนี้? ระบบจะไม่ส่งเตือนอีก')}><i className="fa-solid fa-ban" />หยุดต่อ</button>
+            : <button type="button" className={btnSm} onClick={() => op(c, 'resume')}><i className="fa-solid fa-play" />กลับมาต่อ</button>}
+          <button type="button" className={btnSm + ' text-red-600'} onClick={async () => { if (!confirm(`ลบลูกค้า ${c.customer_email} ทิ้งถาวร?`)) return; const r = await call({ action: 'cust_delete', id: c.id }); toast(r.ok ? 'ลบแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload(); }}><i className="fa-solid fa-trash" /></button>
+        </div>
+      </div>
+    );
+  };
+  const kindOf = (c: Cust) => (c.kind === 'main' ? { acct: 'แอค', removed: 'ระงับแอคแล้ว', ask: `ยืนยันว่าระงับแอคหลัก ${c.customer_email} แล้ว?` }
+    : { acct: 'เมล', removed: 'ลบเมลแล้ว', ask: `ยืนยันว่าลบ ${c.customer_email} ออกจาก fam แล้ว?` });
+  // สรุปบนสุด (แบบเว็บ mymuay)
+  const stats = {
+    all: list.length,
+    active: list.filter((c) => c.status === 'active').length,
+    unlinked: list.filter((c) => c.status === 'active' && !c.line_user_id).length,
+    lapsed: list.filter((c) => c.status === 'active' && !c.removed_at && daysBetween(today, c.expires_on) < -s.grace_days).length,
+  };
+  // แยกตามแฟม: เมลร้านแต่ละเมล (ใช้ไปกี่ที่) · แอคหลัก · ไม่ระบุ fam
+  const groups = (() => {
+    const m = new Map<string, Cust[]>();
+    for (const c of shown) {
+      const k = c.kind === 'main' ? '~main' : c.shop_email || '~none';
+      m.set(k, [...(m.get(k) ?? []), c]);
+    }
+    return [...m.entries()].sort(([a], [b]) => (a.startsWith('~') ? 1 : 0) - (b.startsWith('~') ? 1 : 0) || a.localeCompare(b));
+  })();
   return (
     <>
       {slips.length > 0 && (
         <div className="main-card rounded-3xl border-2 border-sky-200 bg-sky-50/50 p-5 space-y-3">
           <h3 className="text-sm font-extrabold text-sky-900"><i className="fa-solid fa-receipt mr-1" />ลูกค้าส่งสลิปแล้ว รอยืนยัน ({slips.length})</h3>
           <p className="text-[11px] text-sky-800">ดูผลตรวจสลิปในแชท LINE (Slip2Go ในแชท) หรือเช็กยอดในบัญชี แล้วกดยืนยัน — ระบบต่อวันและแจ้งลูกค้าให้เอง</p>
-          {slips.map((p) => { const c = byId.get(p.customer_id); return (
+          {slips.map((p) => { const c = byId.get(p.customer_id); const many = p.items && p.items.length > 1 ? p.items : null; return (
             <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-sky-100 p-3">
-              <div className="text-xs"><b>{c?.customer_email ?? '—'}</b> <span className="text-gray-500">· {pkgName(p.package_id)} · {baht(p.amount)}{p.fee > 0 ? ` (รวมค่าธรรมเนียม ${baht(p.fee)})` : ''}{p.readd ? ' · ต้องเชิญเมลกลับ' : ''} · {tTh(p.created_at)}</span>
+              <div className="text-xs"><b>{many ? `${many.length} รายการ (ชำระรวม)` : c?.customer_email ?? '—'}</b> <span className="text-gray-500">· {many ? 'ใบแจ้งยอดรวม' : pkgName(p.package_id)} · {baht(p.amount)}{p.fee > 0 ? ` (รวมค่าธรรมเนียม ${baht(p.fee)})` : ''}{p.readd ? ' · ต้องเชิญเมลกลับ' : ''} · {tTh(p.created_at)}</span>
+                {many && <div className="text-[11px] text-gray-600 mt-0.5">{many.map((it) => `${byId.get(it.customer_id)?.customer_email ?? '—'} (${pkgName(it.package_id)} ${baht(Number(it.price))})`).join(' · ')}</div>}
                 {p.last_error && <div className="text-[10px] text-red-500">{p.last_error}</div>}</div>
               <div className="flex gap-1.5">
                 <button type="button" disabled={busy === p.id} onClick={() => pay(p, true)} className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">ยืนยันรับเงิน</button>
@@ -173,57 +234,53 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
         </div>
       )}
 
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        {[
+          ['ลูกค้าต่อเมลทั้งหมด', stats.all, 'text-gray-900', 'all'],
+          ['ที่ยังต่ออยู่', stats.active, 'text-emerald-700', 'active'],
+          ['ยังไม่ผูกแชท', stats.unlinked, stats.unlinked ? 'text-amber-700' : 'text-gray-900', 'unlinked'],
+          ['เลยกำหนด ยังไม่ลบ', stats.lapsed, stats.lapsed ? 'text-red-600' : 'text-gray-900', 'late'],
+        ].map(([label, n, cls, f]) => (
+          <button key={String(f)} type="button" onClick={() => setFilter(f as typeof filter)} className="main-card rounded-2xl border border-gray-100 p-3 text-left hover:border-purple-200">
+            <div className="text-[11px] text-gray-500">{label}</div><div className={`text-xl font-extrabold ${cls}`}>{n}</div>
+          </button>
+        ))}
+      </div>
+
       <div className={card}>
         <div className="flex flex-wrap items-center gap-2">
           <input className={inp + ' flex-1 min-w-[180px]'} placeholder="ค้นหา เมล / ชื่อ LINE / รหัส" value={q} onChange={(e) => setQ(e.target.value)} />
           <select className={inp + ' w-auto'} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
-            <option value="all">ทั้งหมด</option><option value="soon">ใกล้หมด ({s.remind_days} วัน)</option><option value="late">หมดอายุแล้ว</option>
-            <option value="unlinked">ยังไม่ผูก LINE</option><option value="stopped">หยุดต่อ</option>
+            <option value="all">ทั้งหมด</option><option value="active">ใช้งานอยู่</option><option value="soon">ใกล้หมด ({s.remind_days} วัน)</option>
+            <option value="late">เลยกำหนด / ลบแล้ว</option><option value="unlinked">ยังไม่ผูก LINE</option><option value="stopped">เลิกต่อ</option>
           </select>
+          <div className="inline-flex rounded-xl border border-gray-200 p-0.5 bg-gray-50">
+            {([['list', 'รายชื่อเรียงวันหมด'], ['fam', 'แยกตามแฟม']] as const).map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setView(k)} className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg ${view === k ? 'bg-white text-purple-700 shadow-sm' : 'text-gray-500'}`}>{label}</button>
+            ))}
+          </div>
           <button type="button" className={btn} onClick={() => pkgs.length ? setEdit('new') : toast('เพิ่มแพ็กเกจก่อน (แท็บย่อย "แพ็กเกจ")')}><i className="fa-solid fa-plus" />เพิ่มลูกค้า</button>
         </div>
 
         {!shown.length && <p className="text-xs text-gray-400 text-center py-6">{list.length ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีลูกค้า — กด "เพิ่มลูกค้า"'}</p>}
-        <div className="space-y-2.5">
-          {shown.map((c) => {
-            const left = daysBetween(today, c.expires_on);
-            const waiting = pays.find((p) => p.customer_id === c.id && p.status === 'pending');
-            const late = left < -s.grace_days;
-            return (
-              <div key={c.id} className={`rounded-2xl border p-3.5 ${c.status !== 'active' ? 'border-gray-100 bg-gray-50 opacity-75' : left < 0 ? 'border-red-200 bg-red-50/40' : left <= s.remind_days ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'}`}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-gray-900 break-all">{c.customer_email}</div>
-                    <div className="text-[11px] text-gray-500 mt-0.5">fam: {c.shop_email || '—'} · {pkgName(c.package_id)} · ต่อแล้ว {c.renewed_count} ครั้ง{c.note ? ` · ${c.note}` : ''}</div>
-                    <div className="flex flex-wrap gap-1.5 mt-1.5">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${left < 0 ? 'bg-red-100 text-red-700' : left <= s.remind_days ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
-                        {left > 0 ? `หมด ${dTh(c.expires_on)} (อีก ${left} วัน)` : left === 0 ? 'หมดวันนี้' : `หมดแล้ว ${dTh(c.expires_on)} (${-left} วัน)`}</span>
-                      {c.line_user_id ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700"><i className="fa-brands fa-line" /> ผูกแล้ว {c.line_name}</span>
-                        : <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-600">ยังไม่ผูก · รหัส {c.link_code}</span>}
-                      {c.reminded_for === c.expires_on && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-700">เตือนแล้ว</span>}
-                      {waiting && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700">รอโอน {baht(waiting.amount)}</span>}
-                      {c.removed_at && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-100 text-red-700">ลบเมลแล้ว</span>}
-                      {!c.removed_at && c.status === 'active' && late && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-600 text-white">เลยกำหนด — ลบเมลได้</span>}
-                      {c.status !== 'active' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-200 text-gray-700">หยุดแล้ว</span>}
-                    </div>
+        {view === 'list' ? <div className="space-y-2.5">{shown.map(renderRow)}</div> : (
+          <div className="space-y-4">
+            {groups.map(([k, rows]) => {
+              const used = rows.filter((c) => c.status === 'active').length;
+              const full = !k.startsWith('~') && (famUse.get(k) ?? 0) >= s.fam_size;
+              return (
+                <div key={k} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-1.5">
+                    <b className="text-xs text-gray-800 break-all">{k === '~main' ? '👑 แอคหลัก' : k === '~none' ? 'ไม่ระบุ fam' : `📧 ${k}`}</b>
+                    {!k.startsWith('~') ? <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${full ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{famUse.get(k) ?? 0}/{s.fam_size} ที่{full ? ' · เต็ม' : ` · ว่าง ${s.fam_size - (famUse.get(k) ?? 0)}`}</span>
+                      : <span className="text-[10px] text-gray-400">{used} รายการที่ยังต่อ</span>}
                   </div>
+                  <div className="space-y-2.5">{rows.map(renderRow)}</div>
                 </div>
-                <div className="flex flex-wrap gap-1.5 mt-2.5">
-                  <button type="button" className={btnSm} onClick={() => setRenewing(c)}><i className="fa-solid fa-rotate" />ต่อเอง</button>
-                  {c.status === 'active' && <button type="button" className={btnSm} disabled={!!busy || !c.line_user_id} title={c.line_user_id ? '' : 'ลูกค้ายังไม่ผูก LINE'} onClick={() => op(c, 'remind')}><i className="fa-solid fa-paper-plane" />ส่งเตือนตอนนี้</button>}
-                  {!c.line_user_id && <button type="button" className={btnSm} onClick={() => setShare(shareText(s, c))}><i className="fa-solid fa-copy" />ส่งรหัส</button>}
-                  <button type="button" className={btnSm} onClick={() => setEdit(c)}><i className="fa-solid fa-pen" />แก้ไข</button>
-                  {c.removed_at ? <button type="button" className={btnSm} onClick={() => op(c, 'unremove')}>ยกเลิก &quot;ลบเมลแล้ว&quot;</button>
-                    : <button type="button" className={btnSm} onClick={() => op(c, 'removed', `ยืนยันว่าลบ ${c.customer_email} ออกจาก fam แล้ว? (ถ้ามาต่อทีหลังคิด +${baht(s.removed_fee)})`)}><i className="fa-solid fa-user-minus" />ลบเมลแล้ว</button>}
-                  {c.line_user_id && <button type="button" className={btnSm} onClick={() => op(c, 'unbind', 'ยกเลิกการผูก LINE? ระบบจะออกรหัสผูกใหม่')}><i className="fa-solid fa-link-slash" />ยกเลิกผูก LINE</button>}
-                  {c.status === 'active' ? <button type="button" className={btnSm} onClick={() => op(c, 'stop', 'หยุดต่อรายการนี้? ระบบจะไม่ส่งเตือนอีก')}><i className="fa-solid fa-ban" />หยุดต่อ</button>
-                    : <button type="button" className={btnSm} onClick={() => op(c, 'resume')}><i className="fa-solid fa-play" />เปิดต่อ</button>}
-                  <button type="button" className={btnSm + ' text-red-600'} onClick={async () => { if (!confirm(`ลบลูกค้า ${c.customer_email} ทิ้งถาวร?`)) return; const r = await call({ action: 'cust_delete', id: c.id }); toast(r.ok ? 'ลบแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload(); }}><i className="fa-solid fa-trash" /></button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {edit && <CustomerModal c={edit === 'new' ? null : edit} pkgs={pkgs} famUse={famUse} famSize={s.fam_size} today={today}
@@ -266,11 +323,12 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
   const [f, setF] = useState({
     customer_email: c?.customer_email ?? '', shop_email: c?.shop_email ?? '', package_id: (c?.package_id ?? first?.id ?? null) as string | null,
     expires_on: c?.expires_on ?? addDays(today, first?.days ?? 30), note: c?.note ?? '',
+    kind: (c?.kind ?? 'fam') as 'fam' | 'main',
   });
   const [busy, setBusy] = useState(false);
   const fams = [...famUse.entries()].sort((a, b) => a[1] - b[1]);
   const used = famUse.get(f.shop_email.trim().toLowerCase()) ?? 0;
-  const full = !c && used >= famSize;
+  const full = !c && f.kind === 'fam' && !!f.shop_email && used >= famSize;
   async function save() {
     setBusy(true);
     const r = await call({ action: 'cust_save', ...(c ? { id: c.id } : {}), ...f });
@@ -280,13 +338,22 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
   }
   return (
     <Modal title={c ? 'แก้ไขลูกค้า' : 'เพิ่มลูกค้าต่อเมล'} onClose={onClose}>
-      <div className="space-y-1.5"><label className={lbl}>เมลลูกค้า</label><input className={inp} type="email" value={f.customer_email} onChange={(e) => setF({ ...f, customer_email: e.target.value })} placeholder="customer@gmail.com" /></div>
-      <div className="space-y-1.5"><label className={lbl}>เมลร้าน (fam) ที่เชิญลูกค้าเข้า</label>
+      <div className="space-y-1.5"><label className={lbl}>{f.kind === 'main' ? 'เมลแอคหลัก' : 'เมลลูกค้า (เมลที่ต่อ)'}</label><input className={inp} type="email" value={f.customer_email} onChange={(e) => setF({ ...f, customer_email: e.target.value })} placeholder="customer@gmail.com" /></div>
+      <div className="space-y-1.5"><label className={lbl}>ประเภท</label>
+        <div className="grid grid-cols-2 gap-2">
+          {([['fam', 'แฟม (อยู่ในเมลร้าน)'], ['main', 'แอคหลัก (ลูกค้าได้ทั้งบัญชี)']] as const).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => setF({ ...f, kind: k })}
+              className={`text-xs font-bold px-3 py-2.5 rounded-xl border ${f.kind === k ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-gray-200 text-gray-600'}`}>{label}</button>
+          ))}
+        </div>
+        {f.kind === 'main' && <p className="text-[10px] text-gray-400">แอคหลักไม่นับที่ใน fam · เลยกำหนดระบบแจ้งให้ &quot;ระงับแอค&quot; แทนลบเมล</p>}
+      </div>
+      {f.kind === 'fam' && <div className="space-y-1.5"><label className={lbl}>เมลร้าน (fam) ที่เชิญลูกค้าเข้า</label>
         <input className={inp} list="renew-fams" value={f.shop_email} onChange={(e) => setF({ ...f, shop_email: e.target.value })} placeholder="fam01@gmail.com" />
         <datalist id="renew-fams">{fams.map(([e, n]) => <option key={e} value={e}>{`${n}/${famSize}${n >= famSize ? ' เต็ม' : ''}`}</option>)}</datalist>
         {f.shop_email && <p className={`text-[10px] ${full ? 'text-red-600 font-bold' : 'text-gray-400'}`}>fam นี้มีลูกค้าอยู่ {used}/{famSize}{full ? ' — เต็มแล้ว' : ''}</p>}
         {!f.shop_email && fams.length > 0 && <p className="text-[10px] text-gray-400">ว่างที่สุด: {fams.filter(([, n]) => n < famSize).slice(0, 3).map(([e, n]) => `${e} (${n}/${famSize})`).join(' · ') || 'ทุก fam เต็มแล้ว'}</p>}
-      </div>
+      </div>}
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5"><label className={lbl}>แพ็กเกจ</label>
           <select className={inp} value={f.package_id ?? ''} onChange={(e) => setF({ ...f, package_id: e.target.value || null })}>
@@ -458,7 +525,7 @@ function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promi
           {field('removed_fee', 'ต่อหลังลบเมล บวก (บาท)', { type: 'number' })}
           {field('fam_size', '1 fam ใส่ได้กี่เมล', { type: 'number' })}
         </div>
-        <p className="text-[10px] text-gray-400">ระบบส่งการ์ดเตือนครั้งเดียวต่อรอบหมดอายุ ภายใน 30 นาทีหลังเวลาที่ตั้ง · ลูกค้าที่เข้ารอบหลังเวลานั้นจะได้การ์ดเวลาเดียวกันของวันถัดไป · กด &quot;ส่งเตือนตอนนี้&quot; ที่ลูกค้าเพื่อส่งทันที</p>
+        <p className="text-[10px] text-gray-400">ระบบส่งการ์ดเตือนครั้งเดียวต่อรอบหมดอายุ ช่วงตั้งแต่เวลาที่ตั้ง ถึง 21:00 น. (ไม่ส่งกลางคืน) · ลูกค้าที่เข้ารอบระหว่างวันได้การ์ดในไม่กี่นาที · ลูกค้า 1 LINE หลายเมลที่ถึงกำหนดพร้อมกัน ได้ใบแจ้งยอดรวมใบเดียว จ่าย QR เดียว · กด &quot;ส่งเตือนตอนนี้&quot; ที่ลูกค้าเพื่อส่งทันที</p>
       </section>
 
       <button type="button" disabled={busy} onClick={save} className={btn + ' w-full py-3.5 text-sm'}>{busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า'}</button>

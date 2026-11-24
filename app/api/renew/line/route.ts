@@ -2,9 +2,9 @@ import { NextResponse, after } from 'next/server';
 import { admin } from '@/lib/supabase';
 import { getTenant } from '@/lib/tenant';
 import {
-  CUSTOMER_COLS, busyReply, choices, createPayment, dateTh, flexMessage, getCustomer, handleSlip, lineContent, lineProfileName,
-  lineReply, linePush, lineSign, lineSignatureOk, lineText, loadCtx, log, markSlipReceived, notifyAdmin, packages, paymentMessages, pendingPayment,
-  renewAddon, type Ctx, type Customer, type LineMsg,
+  CUSTOMER_COLS, billMessage, busyReply, choices, createPayment, createPaymentMulti, dateTh, flexMessage, getCustomer, handleSlip, isDue, itemsOf,
+  lineContent, lineProfileName, lineReply, linePush, lineSign, lineSignatureOk, lineText, loadCtx, log, markSlipReceived, matchShortIds, notifyAdmin,
+  packages, payBlock, paymentMessages, pendingPayment, renewAddon, type Ctx, type Customer, type LineMsg, type Payment,
 } from '@/lib/renew';
 
 export const dynamic = 'force-dynamic';
@@ -95,6 +95,30 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     const d = new URLSearchParams(ev.postback?.data ?? '');
     const act = d.get('a') ?? '';
     if (act === 'nop') return true;
+
+    // ---------- ใบแจ้งยอดรวม: "ชำระทั้งหมด" (rnall) / "ต่อทีละเมล" (one) ----------
+    if (act === 'rnall' || act === 'one') {
+      await touchContact(ctx, uid);
+      const { data } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('line_user_id', uid).eq('status', 'active').order('expires_on').limit(20);
+      const rows = matchShortIds((data ?? []) as Customer[], d.get('r') ?? '');
+      if (!rows.length) { await say([lineText('ไม่พบรายการที่ต้องต่อ กรุณาพิมพ์ "ต่อเมล" อีกครั้งค่ะ')]); return true; }
+      const pkgs = await packages(ctx.shop.id);
+      if (act === 'one') { const m = flexMessage(ctx, rows, pkgs, '🔁 ต่อเมล'); if (m) await say([m]); return true; }
+      // กดซ้ำ: ส่งสลิปแล้ว = รอแอดมิน · ยังรอจ่ายรายการรวมชุดเดิม = ส่งช่องทางเดิมอีกครั้ง (กันโอนซ้ำ)
+      const { data: last } = await db.from('renew_payments').select('*').eq('tenant_id', ctx.shop.id).eq('line_user_id', uid)
+        .in('status', ['pending', 'slip']).gt('expires_at', new Date(Date.now() - 15 * 60_000).toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      const lp = last as Payment | null;
+      const ids = new Set(rows.map((r) => r.id));
+      if (lp && itemsOf(lp).some((i) => ids.has(i.customer_id))) {
+        if (lp.status === 'slip') { await say([lineText('ได้รับสลิปแล้วค่ะ 🙏\nรอแอดมินอนุมัติการต่ออายุอยู่นะคะ')]); return true; }
+        const same = itemsOf(lp).length === rows.length && itemsOf(lp).every((i) => ids.has(i.customer_id));
+        if (same) { await say(payBlock(ctx, lp.id, `💳 ต่ออายุ ${rows.length} รายการ\nยอดโอนรวม: ${Number(lp.amount).toLocaleString('en-US')} บาท\n\n`)); return true; }
+      }
+      const pay = await createPaymentMulti(ctx, rows, pkgs, uid);
+      await say('error' in pay ? [lineText(pay.error)] : payBlock(ctx, pay.id, pay.head));
+      return true;
+    }
+
     if (!['rn', 'stop', 'stopok'].includes(act)) return false;
     const name = await touchContact(ctx, uid);
     const c = await getCustomer(ctx.shop.id, d.get('r') ?? '');
@@ -193,8 +217,12 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     const { data } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('line_user_id', uid).eq('status', 'active').order('expires_on').limit(10);
     const rows = (data ?? []) as Customer[];
     if (!rows.length) { await say([lineText('ยังไม่มีรายการต่อเมลที่ผูกกับบัญชีนี้ค่ะ กรุณาพิมพ์รหัสที่ได้รับจากแอดมิน (เช่น R12345)')]); return true; }
-    const m = flexMessage(ctx, rows, await packages(ctx.shop.id), '🔁 ต่อเมล');
-    if (m) await say([m]);
+    const pkgs = await packages(ctx.shop.id);
+    // ถึงกำหนดหลายเมล → ใบแจ้งยอดรวม (จ่ายทีเดียว) ตามด้วยการ์ดรายเมล (ต่อทีละเมล / เปลี่ยนแพ็กเกจ)
+    const due = rows.filter((c) => isDue(ctx, c));
+    const bill = due.length > 1 ? billMessage(ctx, due, pkgs) : null;
+    const m = flexMessage(ctx, rows, pkgs, '🔁 ต่อเมล');
+    await say([bill, m].filter((x): x is LineMsg => !!x));
     return true;
   }
   return false;   // ข้อความอื่น: ไม่ตอบ (ส่งต่อให้บริการเดิม)
