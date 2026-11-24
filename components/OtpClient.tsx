@@ -63,6 +63,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   const pinRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [status, setStatus] = useState<'' | 'loading' | 'error'>('');
   const [errMsg, setErrMsg] = useState('');
+  // จำกัดจำนวนรหัสต่อคน (ร้านตั้งให้รหัสหลัก / รหัสแยกจอ) — ได้รหัสใหม่กี่ครั้งแล้วในรอบนี้
+  const [quota, setQuota] = useState<{ used: number; limit: number; period: 'day' | 'month' } | null>(null);
+  const [quotaMsg, setQuotaMsg] = useState('');
   const [emails, setEmails] = useState<Hit[]>([]);
   const [detail, setDetail] = useState<Hit | null>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -94,11 +97,13 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
+      if (j.quota_full) { stop(); setQuotaMsg(j.error ?? ''); if (j.quota) setQuota(j.quota); }
       if (j.pin_error) { stop(); setPin(['', '', '', '']); setScreen('search'); setStatus('error'); }
       // กล่องอีเมลของร้านเชื่อมต่อไม่ได้ → หยุดค้นหาซ้ำ แล้วบอกให้ติดต่อร้าน (รอไปก็ไม่เจอ)
       if (j.mailbox_error) { stop(); setScreen('search'); setStatus('error'); }
       return r.status === 404 ? [] : null;
     }
+    setQuota(j.quota ?? null);
     return (j.items ?? []) as Hit[];
   }
 
@@ -109,7 +114,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acc)) { setStatus('error'); setErrMsg('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
     if (needPin && !anyCode && pinStr.length !== 4) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
     if (needPin && anyCode && !secret) { setStatus('error'); setErrMsg('กรุณากรอกรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินก่อนนะคะ'); return; }
-    setStatus('loading'); setErrMsg('');
+    setStatus('loading'); setErrMsg(''); setQuotaMsg('');
     const first = await query(app.id, acc);
     if (first === null) { setStatus('error'); return; }
     stop();
@@ -135,7 +140,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   }
 
   /** ย้อนกลับจากหน้าผลลัพธ์ → หน้ากรอกอีเมล (อีเมล/รหัส 4 หลักยังอยู่ กดค้นหาใหม่ได้ทันที) */
-  function backToSearch() { stop(); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('search'); }
+  function backToSearch() { stop(); setQuotaMsg(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('search'); }
 
   function copy(code: string) {
     navigator.clipboard?.writeText(code).then(() => { setToast('คัดลอกรหัส OTP สำเร็จแล้วค่ะ!'); setTimeout(() => setToast(''), 2000); }).catch(() => {});
@@ -227,6 +232,8 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
               <button className="backbtn" onClick={backToSearch}>← ย้อนกลับ</button>
               <span className="who">{email}</span>
             </div>
+            {quota && <div style={{ margin: '10px 16px 0', padding: '6px 10px', borderRadius: 10, background: quota.used >= quota.limit ? '#fef2f2' : '#ecfdf5', color: quota.used >= quota.limit ? '#be123c' : '#047857', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>รับรหัสแล้ว {quota.used}/{quota.limit} ครั้ง{quota.period === 'day' ? 'วันนี้' : 'เดือนนี้'}</div>}
+            {quotaMsg && <div className="errbox" style={{ margin: '0 16px 12px' }}>{quotaMsg}</div>}
             {!detail ? (
               <div className="result-body">
                 <div className="inbox-hd">

@@ -1,0 +1,130 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { admin } from '@/lib/supabase';
+import { requireManager } from '@/lib/manage-guard';
+import { needsPin } from '@/lib/tenant';
+import { accessProblem, accessTypeOf, normalizeAccess } from '@/lib/access';
+import { periodOf, usedCount } from '@/lib/quota';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * รหัสแยกจอ + จำกัดจำนวนรหัสต่อคน (0043)
+ *   GET ?account=  → จอทั้งหมดของอีเมล + การจำกัดของรหัสหลัก + จำนวนที่ใช้ไปในรอบนี้
+ *   POST           → เพิ่มจอ · PATCH → แก้จอ · DELETE ?id= → ลบจอ · PUT → ตั้งจำกัดของรหัสหลัก
+ */
+const UUID = /^[0-9a-f-]{36}$/i;
+const MAX_SCREENS = 30;
+const limit = z.coerce.number().int().min(0).max(1000);
+const period = z.enum(['day', 'month']);
+
+function dbError(e: { code?: string; message: string }) {
+  const schemaErr = e.code === '42P01' || e.code === '42703' || /does not exist|schema cache/i.test(e.message);
+  if (e.code === '23505') return NextResponse.json({ error: 'รหัสนี้มีจออื่นใช้อยู่แล้ว — ตั้งรหัสไม่ให้ซ้ำกัน' }, { status: 400 });
+  return NextResponse.json({ error: schemaErr ? 'ยังไม่ได้สร้างตารางรหัสแยกจอ — แจ้งแอดมิน SysRent ให้รัน 0043_otp_screens.sql' : 'บันทึกไม่สำเร็จ' }, { status: 500 });
+}
+
+async function guard() {
+  const t = await requireManager();
+  if (!t) return { t: null, res: NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 }) };
+  if (!(await needsPin(t))) return { t: null, res: NextResponse.json({ error: 'ใช้ได้เฉพาะเว็บตัวแทน หรือเว็บที่ซื้อฟังก์ชันตั้งรหัส PIN' }, { status: 403 }) };
+  return { t, res: null };
+}
+
+async function accountOf(tenantId: string, id: string) {
+  const { data } = await admin().from('otp_accounts').select('id, access_pin, access_type').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
+  return data as { id: string; access_pin: string; access_type: string } | null;
+}
+
+type Row = { id: string; label: string; pin: string; use_limit: number; limit_period: string; active: boolean };
+const COLS = 'id, label, pin, use_limit, limit_period, active';
+const withUsed = async (accountId: string, r: Row) => ({ ...r, used: r.use_limit ? (await usedCount(accountId, r.id, periodOf(r.limit_period))) ?? 0 : 0 });
+
+export async function GET(req: Request) {
+  const g = await guard(); if (!g.t) return g.res;
+  const id = new URL(req.url).searchParams.get('account') ?? '';
+  if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 400 });
+  const acc = await accountOf(g.t.id, id);
+  if (!acc) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
+  const db = admin();
+  const [{ data, error }, main] = await Promise.all([
+    db.from('otp_screens').select(COLS).eq('account_id', id).order('created_at'),
+    db.from('otp_accounts').select('use_limit, limit_period').eq('id', id).maybeSingle(),
+  ]);
+  if (error || main.error) return NextResponse.json({ ready: false, screens: [], main: { use_limit: 0, limit_period: 'day', used: 0 } });
+  const mainLimit = Number(main.data?.use_limit ?? 0), mainPeriod = periodOf(main.data?.limit_period);
+  return NextResponse.json({
+    ready: true,
+    screens: await Promise.all(((data ?? []) as Row[]).map((r) => withUsed(id, r))),
+    main: { use_limit: mainLimit, limit_period: mainPeriod, used: mainLimit ? (await usedCount(id, 'main', mainPeriod)) ?? 0 : 0 },
+  });
+}
+
+const addSchema = z.object({ account_id: z.string().regex(UUID), label: z.string().trim().max(40).default(''), pin: z.string().trim().max(120), use_limit: limit.default(0), limit_period: period.default('day') });
+
+export async function POST(req: Request) {
+  const g = await guard(); if (!g.t) return g.res;
+  const p = addSchema.safeParse(await req.json().catch(() => null));
+  if (!p.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  const d = p.data;
+  const acc = await accountOf(g.t.id, d.account_id);
+  if (!acc) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
+  const type = accessTypeOf(acc.access_type);
+  const pin = normalizeAccess(type, d.pin);
+  const bad = pin ? accessProblem(type, pin) : 'กรอกรหัสของจอนี้ก่อน';
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+  const db = admin();
+  const { count } = await db.from('otp_screens').select('id', { count: 'exact', head: true }).eq('account_id', acc.id);
+  if ((count ?? 0) >= MAX_SCREENS) return NextResponse.json({ error: `อีเมลเดียวแยกได้สูงสุด ${MAX_SCREENS} จอ` }, { status: 400 });
+  const { data, error } = await db.from('otp_screens').insert({
+    tenant_id: g.t.id, account_id: acc.id, label: d.label || `จอ ${(count ?? 0) + 1}`, pin, use_limit: d.use_limit, limit_period: d.limit_period,
+  }).select(COLS).single();
+  if (error) return dbError(error);
+  return NextResponse.json({ ok: true, item: { ...(data as Row), used: 0 } });
+}
+
+const editSchema = z.object({
+  id: z.string().regex(UUID), label: z.string().trim().max(40).optional(), pin: z.string().trim().max(120).optional(),
+  use_limit: limit.optional(), limit_period: period.optional(), active: z.boolean().optional(),
+});
+
+export async function PATCH(req: Request) {
+  const g = await guard(); if (!g.t) return g.res;
+  const p = editSchema.safeParse(await req.json().catch(() => null));
+  if (!p.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  const { id, ...f } = p.data;
+  const db = admin();
+  const { data: cur } = await db.from('otp_screens').select('account_id').eq('id', id).eq('tenant_id', g.t.id).maybeSingle();
+  if (!cur) return NextResponse.json({ error: 'ไม่พบจอนี้' }, { status: 404 });
+  if (f.pin !== undefined) {
+    const acc = await accountOf(g.t.id, cur.account_id as string);
+    const type = accessTypeOf(acc?.access_type);
+    f.pin = normalizeAccess(type, f.pin);
+    const bad = f.pin ? accessProblem(type, f.pin) : 'กรอกรหัสของจอนี้ก่อน';
+    if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+  }
+  const { data, error } = await db.from('otp_screens').update(f).eq('id', id).eq('tenant_id', g.t.id).select(COLS).single();
+  if (error) return dbError(error);
+  return NextResponse.json({ ok: true, item: await withUsed(cur.account_id as string, data as Row) });
+}
+
+export async function DELETE(req: Request) {
+  const g = await guard(); if (!g.t) return g.res;
+  const id = new URL(req.url).searchParams.get('id') ?? '';
+  if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบจอนี้' }, { status: 400 });
+  const { error } = await admin().from('otp_screens').delete().eq('id', id).eq('tenant_id', g.t.id);
+  if (error) return dbError(error);
+  return NextResponse.json({ ok: true });
+}
+
+const mainSchema = z.object({ account_id: z.string().regex(UUID), use_limit: limit, limit_period: period });
+
+export async function PUT(req: Request) {
+  const g = await guard(); if (!g.t) return g.res;
+  const p = mainSchema.safeParse(await req.json().catch(() => null));
+  if (!p.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  const { account_id, ...f } = p.data;
+  const { error } = await admin().from('otp_accounts').update(f).eq('id', account_id).eq('tenant_id', g.t.id);
+  if (error) return dbError(error);
+  return NextResponse.json({ ok: true, main: { ...f, used: f.use_limit ? (await usedCount(account_id, 'main', f.limit_period)) ?? 0 : 0 } });
+}

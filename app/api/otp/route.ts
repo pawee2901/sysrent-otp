@@ -8,6 +8,7 @@ import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from
 import { notifyShopOtp } from '@/lib/notify';
 import { deviceLabel } from '@/lib/device';
 import { ACCESS_LABEL, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
+import { applyQuota, periodOf, quotaFullMsg, type Cred, type Quota } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -65,6 +66,7 @@ export async function POST(req: Request) {
 
   // ---- เว็บ OTP สำหรับตัวแทน: ใส่รหัส 4 หลักเฉพาะเมล (บังคับทุกอีเมล) · เว็บปกติ: กรอกอีเมลอย่างเดียว ----
   let acc: Account | null = null;
+  let cred: Cred | null = null;   // รหัสที่ลูกค้าใช้ (รหัสหลัก / รหัสแยกจอ) → จำกัดจำนวนรหัสต่อคน
   if (await needsPin(tenant)) {   // เว็บตัวแทน หรือเว็บที่ซื้อฟังก์ชันตั้ง PIN
     const { data } = await db.from('otp_accounts')
       .select('id, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active')
@@ -73,7 +75,14 @@ export async function POST(req: Request) {
     const pinFail = (error: string, extra: Record<string, unknown> = {}) =>
       NextResponse.json({ error, pin_error: true, ...extra }, { status: 401 });
 
-    if (!acc || !acc.access_pin) return pinFail('อีเมลนี้ยังไม่ได้รับรหัสผ่านจากแอดมิน จึงยังกดขอรหัสไม่ได้ (กรุณาติดต่อแอดมินร้านค่ะ)');
+    // รหัสแยกจอ (0043): 1 อีเมลหลายจอ แต่ละจอมีรหัสของตัวเอง — มีจอแล้ว รหัสหลักของอีเมลใช้ไม่ได้
+    type Screen = { id: string; label: string; pin: string; use_limit: number; limit_period: string; active: boolean };
+    let screens: Screen[] = [];
+    if (acc) {
+      const { data: sc, error: scErr } = await db.from('otp_screens').select('id, label, pin, use_limit, limit_period, active').eq('account_id', acc.id);
+      if (!scErr) screens = (sc ?? []) as Screen[];
+    }
+    if (!acc || (!acc.access_pin && !screens.length)) return pinFail('อีเมลนี้ยังไม่ได้รับรหัสผ่านจากแอดมิน จึงยังกดขอรหัสไม่ได้ (กรุณาติดต่อแอดมินร้านค่ะ)');
     if (!acc.active) return NextResponse.json({ error: 'อีเมลนี้ถูกปิดล็อกการใช้งานชั่วคราวจากผู้ดูแลระบบ (กรุณาติดต่อแอดมิน)' }, { status: 403 });
     // ร้านเลือกวิธียืนยันรายอีเมล: รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน
     const type: AccessType = accessTypeOf(acc.access_type);
@@ -88,8 +97,11 @@ export async function POST(req: Request) {
       const wait = Math.ceil((new Date(att.locked_until).getTime() - Date.now()) / 60_000);
       return pinFail(`กรอกข้อมูลยืนยันผิดหลายครั้งเกินไป กรุณารอประมาณ ${wait} นาทีแล้วลองใหม่ค่ะ`, { locked: true });
     }
-    const a = Buffer.from(normalizeAccess(type, acc.access_pin)), b = Buffer.from(pin);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    const b = Buffer.from(pin);
+    const same = (v: string) => { const a = Buffer.from(normalizeAccess(type, v)); return a.length === b.length && timingSafeEqual(a, b); };
+    const screen = screens.find((s) => same(s.pin)) ?? null;
+    const mainOk = !screens.length && same(acc.access_pin);
+    if (!screen && !mainOk) {
       let fails = (att?.fails ?? 0) + 1;
       let locked: string | null = null;
       if (fails >= PIN_MAX_FAILS) { locked = new Date(Date.now() + PIN_LOCK_MS).toISOString(); fails = 0; }
@@ -98,6 +110,13 @@ export async function POST(req: Request) {
       return pinFail(`${label}ไม่ถูกต้อง (ลองได้อีก ${PIN_MAX_FAILS - fails} ครั้ง)`);
     }
     if (att) await db.from('otp_pin_attempts').delete().eq('attempt_key', key);
+    if (screen && !screen.active) return NextResponse.json({ error: 'รหัสนี้ถูกปิดใช้งานชั่วคราวโดยแอดมิน (กรุณาติดต่อแอดมินร้านค่ะ)' }, { status: 403 });
+    if (screen) {
+      cred = { accountId: acc.id, who: screen.id, limit: screen.use_limit, period: periodOf(screen.limit_period), label: screen.label || 'รหัสแยกจอ' };
+    } else {
+      const { data: lim, error: limErr } = await db.from('otp_accounts').select('use_limit, limit_period').eq('id', acc.id).maybeSingle();
+      cred = { accountId: acc.id, who: 'main', limit: limErr ? 0 : Number(lim?.use_limit ?? 0), period: periodOf(lim?.limit_period), label: '' };
+    }
   } else {
     // เว็บปกติ: ไม่มีรหัส 4 หลัก แต่ร้านตั้งค่า Netflix 4/6 หลักรายอีเมลได้
     const { data } = await db.from('otp_accounts')
@@ -166,17 +185,26 @@ export async function POST(req: Request) {
   }
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
 
+  // จำกัดจำนวนรหัสต่อคน: ได้ทีละฉบับล่าสุด · เจอฉบับเดิมไม่นับ · ครบแล้วไม่ให้รหัสใหม่
+  let quota: Quota | undefined;
+  if (cred?.limit) {
+    const q = await applyQuota(tenant.id, cred, hits);
+    if (q.full && q.quota) return NextResponse.json({ error: quotaFullMsg(q.quota), quota_full: true, quota: q.quota }, { status: 429 });
+    hits = q.hits; quota = q.quota;
+  }
+  const who = cred?.label ? `${account} · ${cred.label}` : account;
+
   // แจ้ง Discord ร้าน ทำเบื้องหลัง ไม่ให้ลูกค้ารอ
   void (async () => {
     // ไม่เก็บประวัติลงฐานข้อมูล — แจ้ง Discord ของร้านอย่างเดียว
-    await notifyShopOtp(tenant.id, { app: app.name, account, found: hits.length, latest: hits[0]?.date, device });
+    await notifyShopOtp(tenant.id, { app: app.name, account: who, found: hits.length, latest: hits[0]?.date, device });
   })().catch(() => {});
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {
     return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });
   }
-  return NextResponse.json({ items: hits });
+  return NextResponse.json({ items: hits, ...(quota ? { quota } : {}) });
 }
 
 const SIX = /(?:รหัสยืนยัน|รหัสผ่านชั่วคราว|OTP|code|รหัส|โค้ด)[^0-9]{0,40}\b\d(?: ?\d){5}\b/i;

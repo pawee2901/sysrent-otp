@@ -8,6 +8,7 @@ import { GmailGuide, HotmailGuide, MsAppGuide } from '@/components/MailGuides';
 import { WhatsNew } from '@/components/WhatsNew';
 import { AddonsTab, type AddonsData } from '@/components/addons/AddonsTab';
 import { RenewTab } from '@/components/renew/RenewTab';
+import { ScreensPanel } from '@/components/ScreensPanel';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
@@ -586,6 +587,10 @@ function PinModal({ target, onClose, onSaved, onErr }: { target: PinTarget; onCl
     <Modal title="ลูกค้ายืนยันด้วยอะไร" icon="fa-solid fa-key" onClose={onClose}>
       <p className="text-xs text-gray-500 text-center -mt-2 break-all">{email}</p>
       <AccessInput type={type} value={pin} onType={setType} onValue={setPin} onEnter={() => save()} big />
+      {/* รหัสแยกจอ + จำกัดจำนวนรหัส — ต้องบันทึกรหัสหลักก่อน (มีแถวอีเมลแล้ว) */}
+      {acc?.access_pin
+        ? <ScreensPanel accountId={acc.id} type={accessTypeOf(acc.access_type)} onErr={onErr} />
+        : <p className="text-[10px] text-gray-400 text-center">บันทึกรหัสก่อน แล้วเปิดหน้านี้อีกครั้งเพื่อแยกรหัสหลายจอ / จำกัดจำนวนรหัส</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
           {acc?.access_pin && <button type="button" disabled={busy} onClick={() => save(true)} className="px-3 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl">ลบรหัส</button>}
@@ -975,7 +980,7 @@ function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
 function Modal({ title, icon, onClose, children }: { title: string; icon: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" style={{ backdropFilter: 'blur(2px)' }}>
-      <div className="bg-white w-full max-w-md rounded-3xl shadow-xl border border-gray-100 p-6 space-y-5">
+      <div className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl shadow-xl border border-gray-100 p-6 space-y-5">
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
           <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2"><i className={`${icon} text-purple-600`} /><span>{title}</span></h3>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 w-8 h-8 rounded-full flex items-center justify-center"><i className="fa-solid fa-xmark" /></button>
