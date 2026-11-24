@@ -728,7 +728,7 @@ function DiscordNotifyCard({ initial, toast }: { initial: string; toast: (t: str
 
 /* ---------- ตั้งค่า Microsoft App ของร้าน (สำหรับเชื่อมต่อ Hotmail / Outlook) ---------- */
 /** LINE OA ของ SysRent (ทักแอดมิน) — เปลี่ยนได้ด้วย NEXT_PUBLIC_SUPPORT_LINE_URL */
-const SUPPORT_LINE_URL = process.env.NEXT_PUBLIC_SUPPORT_LINE_URL || 'https://line.me/R/ti/p/@789fmzag';
+const SUPPORT_LINE_URL = process.env.NEXT_PUBLIC_SUPPORT_LINE_URL || 'https://lin.ee/Q3qhUKL';
 
 function MicrosoftAppCard({ ms, toast, onReady }: { ms?: MMs; toast: (t: string) => void; onReady: (v: boolean) => void }) {
   const router = useRouter();
