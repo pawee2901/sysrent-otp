@@ -214,6 +214,7 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
   const overQuota = (b: MBox) => !!mailLimit && boxes.indexOf(b) >= mailLimit;
   const openAdd = (k: 'gmail' | 'maily') => { if (full) toast(MS_MSG.limit); else openModal(k); };
   const appIds = useMemo(() => new Set(apps.map((a) => a.id)), [apps]);
+  const isNetflixApp = (id: string | null | undefined) => { const a = id ? apps.find((x) => x.id === id) : undefined; return !!a && /netflix/i.test(`${a.name} ${a.keywords ?? ''}`); };
   const rows = useMemo<Row[]>(() => {
     const byEmail = new Map(accs.map((a) => [a.email.toLowerCase(), a]));
     return boxes.map((box) => ({ box, acc: byEmail.get(box.email.toLowerCase()) ?? null }));
@@ -486,8 +487,8 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                       {apps.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                     </select>
                   )}
-                  {/* Netflix 4 / 6 หลัก — ทุกแพ็กเกจ (เขียว = เปิด แดง = ปิด · ยังไม่เคยตั้ง: 4 ปิด 6 เปิด) */}
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg border border-gray-200 bg-gray-50"
+                  {/* Netflix 4 / 6 หลัก — เฉพาะอีเมลหมวด Netflix (แพ็กเกจจำกัดเมลไม่มีหมวด → แสดงทุกอีเมล) · เขียว = เปิด แดง = ปิด · ยังไม่เคยตั้ง: 4 ปิด 6 เปิด */}
+                  {(mailLimit || isNetflixApp(acc?.app_id)) && <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg border border-gray-200 bg-gray-50"
                     title="Netflix: 4 = หารหัส 4 หลักก่อน · 6 = อนุญาตให้ลูกค้าเห็นรหัส 6 หลัก (เขียว=เปิด แดง=ปิด)">
                     <span className="text-red-600 font-black text-[9px]">NETFLIX</span>
                     {([['4', 'netflix_4digit'], ['6', 'netflix_6digit_allowed']] as const).map(([d, f]) => {
@@ -497,7 +498,7 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                           className={`w-6 h-5 rounded-md text-[10px] font-black text-white ${on ? 'bg-emerald-500' : 'bg-rose-500'}`}>{d}</button>
                       );
                     })}
-                  </span>
+                  </span>}
                   {/* แยกจอ / จำกัดจำนวนรหัส — ต้องตั้งรหัสหลักก่อน */}
                   {agent && (
                     <button type="button" aria-expanded={openScr === r.box.id}
