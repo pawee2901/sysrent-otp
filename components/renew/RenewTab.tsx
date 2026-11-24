@@ -10,7 +10,7 @@ type Cust = {
 };
 type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null };
 type Settings = {
-  has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'api'; slip2go_url: string;
+  has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'api' | 'sysrent'; slip2go_url: string;
   promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
   remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number; admin_code: string; last_cron: string | null;
 };
@@ -428,9 +428,18 @@ function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promi
           <textarea className={inp + ' h-16'} maxLength={500} value={f.pay_note} onChange={set('pay_note')} placeholder="เช่น กสิกร 123-4-56789-0 ชื่อ ร้านของฉัน" /></div>
         <div className="space-y-1.5"><label className={lbl}>วิธีตรวจสลิปค่าต่อเมล</label>
           <select className={inp} value={f.slip_mode} onChange={set('slip_mode')}>
-            <option value="chat">แอดมินกดยืนยันเอง (ให้ Slip2Go ในแชทของร้านตรวจ — ใส่ Webhook เดิมด้านบน)</option>
-            <option value="api">อัตโนมัติ: ระบบตรวจผ่าน Slip2Go API แล้วต่อวันให้เลย</option>
-          </select></div>
+            <option value="sysrent">อัตโนมัติ: ใช้ระบบตรวจสลิปของ SysRent (ไม่ต้องสมัคร Slip2Go)</option>
+            <option value="api">อัตโนมัติ: ใช้ Slip2Go API ของร้านเอง</option>
+            <option value="chat">แอดมินร้านกดยืนยันเอง (ให้ Slip2Go ในแชทของร้านตรวจ — ใส่ Webhook เดิมด้านบน)</option>
+          </select>
+          <p className="text-[10px] text-gray-400">{f.slip_mode === 'sysrent'
+            ? 'SysRent ตรวจสลิปให้ แล้วต่อวันอัตโนมัติ · ต้องใส่พร้อมเพย์ หรือ "ตรวจบัญชีผู้รับ" ด้านล่าง เพื่อยืนยันว่าลูกค้าโอนเข้าบัญชีร้าน · ตรวจไม่ได้ = ส่งให้แอดมินร้านกดยืนยันเอง'
+            : f.slip_mode === 'api' ? 'ใช้โควตา Slip2Go ของร้าน · ใส่ API URL และ Secret Key ด้านล่าง'
+            : 'ลูกค้าส่งสลิป → แอดมินได้แจ้งเตือน → กด "ยืนยันรับเงิน" ในแท็บลูกค้า'}</p></div>
+        {f.slip_mode === 'sysrent' && <div className="grid sm:grid-cols-2 gap-3">
+          {field('receiver_account', 'ตรวจบัญชีผู้รับ (เลขบัญชีของร้าน)', { ph: '1848641592, 0813154812', hint: 'ใส่เลขบัญชี / เบอร์ที่รับเงิน คั่นด้วย , (ถ้าใส่พร้อมเพย์ด้านบนแล้ว ไม่ต้องใส่ซ้ำ)' })}
+          {field('amount_extra', 'รับยอดเกินได้ (บาท)', { type: 'number', hint: 'เช่น โอนผ่าน Wallet +5 · ยอดน้อยกว่าที่ต้องโอนไม่ผ่านเสมอ' })}
+        </div>}
         {f.slip_mode === 'api' && <div className="grid sm:grid-cols-2 gap-3">
           {field('slip2go_url', 'Slip2Go API URL', { ph: 'https://…', hint: 'Slip2Go → API Connect → API URL (ปิด IP Whitelist)' })}
           <div className="space-y-1.5"><label className={lbl}>Slip2Go Secret Key <span className="text-[10px] font-normal">{ok(s.has_slip2go)}</span></label><input className={inp} type="password" autoComplete="off" value={f.slip2go_secret} onChange={set('slip2go_secret')} /></div>

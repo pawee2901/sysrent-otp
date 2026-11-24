@@ -30,7 +30,7 @@ const schema = z.discriminatedUnion('action', [
     action: z.literal('settings'),
     line_token: z.string().trim().max(400).optional(), line_secret: z.string().trim().max(100).optional(),   // ว่าง/ไม่ส่ง = คงค่าเดิม
     line_oa_id: z.string().trim().max(60), forward_webhook: httpsUrl,
-    slip_mode: z.enum(['chat', 'api']), slip2go_url: httpsUrl, slip2go_secret: z.string().trim().max(400).optional(),
+    slip_mode: z.enum(['chat', 'api', 'sysrent']), slip2go_url: httpsUrl, slip2go_secret: z.string().trim().max(400).optional(),
     promptpay_id: z.string().trim().max(20).refine((v) => !v || /^(\d{10}|\d{13}|\d{15})$/.test(v.replace(/\D/g, '')), 'พร้อมเพย์ต้องเป็นเบอร์ 10 หลัก / เลข 13 หลัก / e-Wallet 15 หลัก'),
     pay_name: z.string().trim().max(100), pay_note: z.string().trim().max(500), receiver_account: z.string().trim().max(300),
     amount_extra: money, remind_days: z.number().int().min(0).max(30), remind_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'เวลาไม่ถูกต้อง'),
@@ -116,6 +116,7 @@ export async function POST(req: Request) {
       if (slip2go_secret) upd.slip2go_secret_enc = encryptSecret(slip2go_secret);
       if (rest.forward_webhook && new URL(rest.forward_webhook).pathname.startsWith('/api/renew/line')) return err('Webhook เดิมต้องเป็นลิงก์ของบริการอื่น (ไม่ใช่ลิงก์ของระบบนี้)');
       const { error } = await db.from('renew_settings').update(upd).eq('tenant_id', t.id);
+      if (error && /slip_mode/.test(error.message)) return err('ตัวเลือก "SysRent ตรวจให้" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0043_renew_slip_sysrent.sql) — เลือกแบบอื่นไปก่อน', 500);
       return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
     }
     case 'test_line': {

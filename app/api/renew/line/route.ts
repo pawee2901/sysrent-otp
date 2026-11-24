@@ -141,7 +141,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
   if (msg.type === 'image') {
     const pay = await pendingPayment(ctx, uid);
     if (!pay) return false;   // ไม่มีรายการรอจ่าย = รูปทั่วไป / สลิปซื้อของปกติ → ส่งต่อให้บริการเดิม
-    if (ctx.s.slip_mode !== 'api') {
+    if (ctx.s.slip_mode === 'chat') {
       // โหมด chat: ให้ Slip2Go ในแชทของร้านตรวจ (ส่งต่อ ไม่ตรวจซ้ำ) แล้วรอแอดมินกดยืนยัน
       const first = await markSlipReceived(ctx, pay);
       const wait = lineText('ได้รับสลิปแล้วค่ะ 🙏\nรอแอดมินอนุมัติการต่ออายุสักครู่นะคะ เมื่อต่อเรียบร้อยระบบจะแจ้งในแชทนี้ค่ะ');
