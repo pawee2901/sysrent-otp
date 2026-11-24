@@ -495,14 +495,14 @@ function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promi
           <textarea className={inp + ' h-16'} maxLength={500} value={f.pay_note} onChange={set('pay_note')} placeholder="เช่น กสิกร 123-4-56789-0 ชื่อ ร้านของฉัน" /></div>
         <div className="space-y-1.5"><label className={lbl}>วิธีตรวจสลิปค่าต่อเมล</label>
           <select className={inp} value={f.slip_mode} onChange={set('slip_mode')}>
-            <option value="sysrent">อัตโนมัติ: ใช้ระบบตรวจสลิปของ SysRent (ไม่ต้องสมัคร Slip2Go)</option>
+            <option value="sysrent">อัตโนมัติ: ใช้ระบบตรวจสลิปของ SysRent — 0.30 บาท/ครั้ง (หักจากกระเป๋าเงิน SysRent)</option>
             <option value="api">อัตโนมัติ: ใช้ Slip2Go API ของร้านเอง</option>
-            <option value="chat">แอดมินร้านกดยืนยันเอง (ให้ Slip2Go ในแชทของร้านตรวจ — ใส่ Webhook เดิมด้านบน)</option>
+            <option value="chat">แอดมินร้านตรวจสลิปและกดอนุมัติเอง</option>
           </select>
           <p className="text-[10px] text-gray-400">{f.slip_mode === 'sysrent'
-            ? 'SysRent ตรวจสลิปให้ แล้วต่อวันอัตโนมัติ · ต้องใส่พร้อมเพย์ หรือ "ตรวจบัญชีผู้รับ" ด้านล่าง เพื่อยืนยันว่าลูกค้าโอนเข้าบัญชีร้าน · ตรวจไม่ได้ = ส่งให้แอดมินร้านกดยืนยันเอง'
+            ? 'SysRent ตรวจสลิปให้ แล้วต่อวันอัตโนมัติ · คิดครั้งละ 0.30 บาท หักจากกระเป๋าเงิน SysRent ของเจ้าของเว็บ (ตรวจได้ผลเท่านั้น ระบบขัดข้องไม่คิดเงิน) · ต้องใส่พร้อมเพย์ หรือ "ตรวจบัญชีผู้รับ" ด้านล่าง เพื่อยืนยันว่าลูกค้าโอนเข้าบัญชีร้าน · ยอดกระเป๋าไม่พอ / ตรวจไม่ได้ = ส่งให้แอดมินร้านกดอนุมัติเอง'
             : f.slip_mode === 'api' ? 'ใช้โควตา Slip2Go ของร้าน · ใส่ API URL และ Secret Key ด้านล่าง'
-            : 'ลูกค้าส่งสลิป → แอดมินได้แจ้งเตือน → กด "ยืนยันรับเงิน" ในแท็บลูกค้า'}</p></div>
+            : 'ไม่มีค่าใช้จ่าย · ลูกค้าส่งสลิป → แอดมินได้แจ้งเตือน → ตรวจสลิปเอง (หรือดูผล Slip2Go ในแชท) แล้วกด "ยืนยันรับเงิน" ในแท็บลูกค้า'}</p></div>
         {f.slip_mode === 'sysrent' && <div className="grid sm:grid-cols-2 gap-3">
           {field('receiver_account', 'ตรวจบัญชีผู้รับ (เลขบัญชีของร้าน)', { ph: '1848641592, 0813154812', hint: 'ใส่เลขบัญชี / เบอร์ที่รับเงิน คั่นด้วย , (ถ้าใส่พร้อมเพย์ด้านบนแล้ว ไม่ต้องใส่ซ้ำ)' })}
           {field('amount_extra', 'รับยอดเกินได้ (บาท)', { type: 'number', hint: 'เช่น โอนผ่าน Wallet +5 · ยอดน้อยกว่าที่ต้องโอนไม่ผ่านเสมอ' })}

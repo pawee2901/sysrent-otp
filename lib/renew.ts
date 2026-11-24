@@ -638,7 +638,8 @@ async function sysrentCheck(ctx: Ctx, img: Buffer): Promise<SlipRes> {
   const png = img[0] === 0x89 && img[1] === 0x50;
   const fd = new FormData();
   fd.append('file', new Blob([new Uint8Array(img)], { type: png ? 'image/png' : 'image/jpeg' }), png ? 'slip.png' : 'slip.jpg');
-  let j: { ok?: boolean; config?: boolean; code?: number | null; message?: string; retryable?: boolean;
+  fd.append('tenant', ctx.shop.id);   // คิดค่าตรวจ 0.30 บาท/ครั้ง จากกระเป๋าเงิน SysRent ของเจ้าของร้าน
+  let j: { ok?: boolean; config?: boolean; low_balance?: boolean; code?: number | null; message?: string; retryable?: boolean;
     data?: { transRef?: string; transTimestamp?: string; amount?: number; receiver?: { account?: { value?: string }; proxy?: { value?: string } } } } | null = null;
   try {
     const r = await fetch(`${process.env.SYSRENT_INTERNAL_URL || 'http://127.0.0.1:3000'}/api/internal/slip-check`, {
@@ -650,7 +651,8 @@ async function sysrentCheck(ctx: Ctx, img: Buffer): Promise<SlipRes> {
     console.error('[renew] sysrent slip-check failed', (e as Error).message);
   }
   if (!j) return { ok: false, retry: true, message: 'ระบบตรวจสลิปขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่' };
-  if (j.config || (typeof j.code === 'number' && SYSRENT_OWNER_SIDE.has(j.code))) return { ok: false, config: true, message: `ระบบตรวจสลิปของ SysRent ใช้ไม่ได้ชั่วคราว${j.code ? ` (code ${j.code})` : ''}` };
+  if (j.low_balance) return { ok: false, config: true, message: j.message || 'ยอดในกระเป๋าเงิน SysRent ไม่พอค่าตรวจสลิป' };
+  if (j.config || (typeof j.code === 'number' && SYSRENT_OWNER_SIDE.has(j.code))) return { ok: false, config: true, message: j.message && j.config ? j.message : `ระบบตรวจสลิปของ SysRent ใช้ไม่ได้ชั่วคราว${j.code ? ` (code ${j.code})` : ''}` };
   if (!j.ok || !j.data) return { ok: false, retry: !!j.retryable, message: j.message || 'ตรวจสลิปไม่ผ่าน' };
   // ผู้รับในสลิปถูกปิดบางหลัก (เช่น xxx-x-x5678-x) → เลขที่เห็นต้องอยู่ในเลขบัญชี/พร้อมเพย์ของร้าน
   const seen = [j.data.receiver?.account?.value, j.data.receiver?.proxy?.value].map((v) => (v ?? '').replace(/\D/g, '')).filter((v) => v.length >= 3);
