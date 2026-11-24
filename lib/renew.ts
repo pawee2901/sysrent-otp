@@ -11,9 +11,9 @@ import { postDiscord } from '@/lib/notify';
  *   ลูกค้าพิมพ์รหัสในแชท LINE OA ของร้าน → ผูกบัญชี LINE กับรายการ (webhook: /api/renew/line บนโดเมนร้าน)
  *   ก่อนหมดอายุ N วัน (sweep ทุกไม่กี่นาทีจาก /api/internal/renew-cron) ส่งการ์ดเตือนพร้อมปุ่มแพ็กเกจ
  *   ลูกค้ากดแพ็กเกจ → QR พร้อมเพย์ยอดพอดี → ส่งรูปสลิปในแชท
- *     chat = ให้ Slip2Go ในแชทของร้านตรวจ (ส่งต่อ webhook เดิม) แล้วแอดมินกด "ยืนยันรับเงิน"
- *     api  = ระบบตรวจผ่าน Slip2Go API ของร้าน แล้วต่อวันให้เอง
- *     sysrent = SysRent ตรวจให้ (SlipOK ของ SysRent ผ่าน /api/internal/slip-check ของเว็บหลัก) แล้วต่อวันให้เอง — ร้านไม่ต้องสมัครอะไร
+ *     chat = แอดมินร้านตรวจสลิปเอง (หรือดู Slip2Go ในแชทของร้าน ผ่าน webhook เดิม) แล้วกด "ยืนยันรับเงิน" — ไม่มีค่าใช้จ่าย
+ *     sysrent = SysRent ตรวจให้ (SlipOK ของ SysRent ผ่าน /api/internal/slip-check ของเว็บหลัก · 0.30 บาท/ครั้ง จากกระเป๋าเงิน SysRent) แล้วต่อวันให้เอง
+ *     (เดิมมี api = Slip2Go API ของร้าน — เลิกใช้แล้ว ค่าเดิมในฐานข้อมูลถือเป็น chat)
  *   เลยกำหนดแล้วไม่ต่อ → แจ้งร้านให้ลบเมลออกจาก fam (แอคหลัก = ระงับแอค)
  *   ลูกค้า 1 LINE หลายเมลที่ถึงกำหนดพร้อมกัน → ใบแจ้งยอดรวม จ่าย QR เดียว (แบบเว็บ mymuay · 0044)
  * แจ้งเตือนร้าน: LINE ของแอดมินที่พิมพ์รหัสแอดมินในแชท + Discord ของร้าน (ถ้าตั้งไว้) + บันทึกในหลังบ้าน
@@ -28,7 +28,7 @@ const MAX_ATTEMPT = 5;                     // ส่งสลิปผิดไ�
 export type RenewSettings = {
   tenant_id: string;
   line_token: string; line_secret: string; line_oa_id: string; forward_webhook: string;
-  slip_mode: 'chat' | 'api' | 'sysrent'; slip2go_url: string; slip2go_secret: string;
+  slip_mode: 'chat' | 'sysrent'; slip2go_url: string; slip2go_secret: string;
   promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
   remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number;
   admin_code: string; last_cron: string | null;
@@ -84,7 +84,7 @@ export async function loadSettings(tenantId: string): Promise<RenewSettings | nu
   return {
     tenant_id: tenantId,
     line_token: dec(r.line_token_enc), line_secret: dec(r.line_secret_enc), line_oa_id: String(r.line_oa_id ?? ''),
-    forward_webhook: String(r.forward_webhook ?? ''), slip_mode: r.slip_mode === 'api' || r.slip_mode === 'sysrent' ? r.slip_mode : 'chat',
+    forward_webhook: String(r.forward_webhook ?? ''), slip_mode: r.slip_mode === 'sysrent' ? 'sysrent' : 'chat',
     slip2go_url: String(r.slip2go_url ?? ''), slip2go_secret: dec(r.slip2go_secret_enc),
     promptpay_id: String(r.promptpay_id ?? ''), pay_name: String(r.pay_name ?? ''), pay_note: String(r.pay_note ?? ''),
     receiver_account: String(r.receiver_account ?? ''), amount_extra: num(r.amount_extra),
@@ -576,54 +576,8 @@ export async function rejectPayment(ctx: Ctx, paymentId: string): Promise<boolea
   return true;
 }
 
-// ---------------------------------------------------------------- Slip2Go
+// ---------------------------------------------------------------- ผลตรวจสลิป
 type SlipRes = { ok: true; data: Record<string, unknown> } | { ok: false; config?: boolean; retry?: boolean; message: string };
-const SLIP_CODES: Record<string, [string, boolean]> = {
-  '200401': ['บัญชีผู้รับในสลิปไม่ใช่บัญชีของร้าน', false],
-  '200402': ['ยอดเงินในสลิปไม่ตรง', false],
-  '200403': ['วันที่โอนในสลิปไม่ตรง', false],
-  '200404': ['ยังไม่พบสลิปนี้ในระบบธนาคาร (สลิปเพิ่งโอนอาจต้องรอ 1-2 นาที) กรุณาส่งสลิปอีกครั้ง', true],
-  '200500': ['สลิปไม่ถูกต้อง/ถูกแก้ไข', false],
-  '200501': ['สลิปนี้ถูกใช้ไปแล้ว', false],
-  '200502': ['ธนาคารขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่', true],
-  '400002': ['อ่านรูปสลิปไม่ได้ กรุณาส่งรูปสลิปที่เห็น QR ชัด ๆ', false],
-  '429000': ['ระบบตรวจสลิปไม่ว่าง กรุณาส่งสลิปอีกครั้งในอีกสักครู่', true],
-  '500500': ['ระบบตรวจสลิปขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่', true],
-  '500503': ['ระบบตรวจสลิปปิดปรับปรุงชั่วคราว กรุณาส่งสลิปอีกครั้งภายหลัง', true],
-};
-
-/** บัญชีผู้รับที่ยอมรับ (Slip2Go checkReceiver) จาก "ประเภท:เลข, ประเภท:เลข" */
-function receivers(s: RenewSettings) {
-  return s.receiver_account.split(/[\s,]+/).filter(Boolean).flatMap((item) => {
-    const [type, acc] = item.includes(':') ? item.split(':', 2) : ['', item];
-    const t = type.replace(/\D/g, ''), a = acc.replace(/[^0-9A-Za-z]/g, '');
-    return t && a ? [{ accountType: t, accountNumber: a }] : [];
-  });
-}
-
-async function slip2goCheck(ctx: Ctx, img: Buffer): Promise<SlipRes> {
-  const base = ctx.s.slip2go_url.replace(/\/+$/, '');
-  if (!base || !ctx.s.slip2go_secret) return { ok: false, config: true, message: 'ยังไม่ได้ตั้งค่า Slip2Go API' };
-  const png = img[0] === 0x89 && img[1] === 0x50;
-  const fd = new FormData();
-  fd.append('file', new Blob([new Uint8Array(img)], { type: png ? 'image/png' : 'image/jpeg' }), png ? 'slip.png' : 'slip.jpg');
-  const recv = receivers(ctx.s);
-  fd.append('payload', JSON.stringify({ checkDuplicate: true, ...(recv.length ? { checkReceiver: recv } : {}) }));
-  let j: Record<string, unknown> | null = null;
-  try {
-    const r = await fetch(base + '/api/verify-slip/qr-image/info', { method: 'POST', headers: { Authorization: `Bearer ${ctx.s.slip2go_secret}` }, body: fd, signal: AbortSignal.timeout(25_000) });
-    j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!j) console.error(`[slip2go] HTTP ${r.status}`);
-  } catch (e) {
-    console.error('[slip2go] request failed', (e as Error).message);
-  }
-  if (!j) return { ok: false, retry: true, message: 'ระบบตรวจสลิปขัดข้องชั่วคราว กรุณาส่งสลิปอีกครั้งในอีกสักครู่' };
-  const code = String(j.code ?? '');
-  if (code === '200000' || code === '200200') return { ok: true, data: (j.data as Record<string, unknown>) ?? {} };
-  if (SLIP_CODES[code]) return { ok: false, retry: SLIP_CODES[code][1], message: SLIP_CODES[code][0] };
-  if (code.startsWith('401')) return { ok: false, config: true, message: 'Slip2Go: ' + String(j.message ?? code) };
-  return { ok: false, retry: false, message: `ตรวจสลิปไม่ผ่าน (${String(j.message ?? code)})` };
-}
 
 // ---------------------------------------------------------------- SysRent ตรวจให้ (SlipOK ของ SysRent)
 const SYSRENT_OWNER_SIDE = new Set([1001, 1002, 1003, 1004]);   // ตั้งค่า / แพ็กเกจ / โควตาของ SysRent → แอดมินตรวจเอง
@@ -661,7 +615,7 @@ async function sysrentCheck(ctx: Ctx, img: Buffer): Promise<SlipRes> {
   return { ok: true, data: { amount: j.data.amount, dateTime: j.data.transTimestamp, transRef: j.data.transRef } };
 }
 
-/** โหมด api / sysrent: ลูกค้าส่งรูปสลิป → ตรวจ (Slip2Go ของร้าน / SlipOK ของ SysRent) → ต่ออายุ · คืนข้อความตอบกลับ */
+/** โหมด sysrent: ลูกค้าส่งรูปสลิป → SysRent ตรวจ (SlipOK) → ต่ออายุ · คืนข้อความตอบกลับ */
 export async function handleSlip(ctx: Ctx, pay: Payment, img: Buffer): Promise<LineMsg[]> {
   const db = admin();
   const amount = Number(pay.amount);
@@ -671,7 +625,7 @@ export async function handleSlip(ctx: Ctx, pay: Payment, img: Buffer): Promise<L
   };
   if (pay.attempts >= MAX_ATTEMPT) return [lineText('ส่งสลิปเกินจำนวนครั้งที่กำหนด กรุณาทักแอดมินพร้อมสลิปค่ะ')];
 
-  const res = ctx.s.slip_mode === 'sysrent' ? await sysrentCheck(ctx, img) : await slip2goCheck(ctx, img);
+  const res = await sysrentCheck(ctx, img);
   if (!res.ok) {
     if (res.config) {
       await notifyAdmin(ctx, '🚨 ตรวจสลิปอัตโนมัติไม่ได้ — แอดมินตรวจเอง', [res.message, `ลูกค้ารอต่ออายุอยู่ ยอด ${baht(amount)} — ตรวจสลิปเอง แล้วกด "ยืนยันรับเงิน" ในหลังบ้าน`]);

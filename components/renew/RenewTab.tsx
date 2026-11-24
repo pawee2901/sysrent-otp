@@ -12,7 +12,7 @@ type Cust = {
 type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null;
   items?: { customer_id: string; package_id: string | null; price: number }[] | null };   // ใบแจ้งยอดรวมหลายเมล (0044)
 type Settings = {
-  has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'api' | 'sysrent'; slip2go_url: string;
+  has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'sysrent'; slip2go_url: string;
   promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
   remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number; admin_code: string; last_cron: string | null;
 };
@@ -75,7 +75,7 @@ export function RenewTab({ toast }: { toast: (t: string) => void }) {
           <li>เพิ่มแพ็กเกจ (เช่น YouTube 1 เดือน ฿59 / 30 วัน) และเพิ่มลูกค้า (เมลลูกค้า · เมลร้าน fam · วันหมดอายุ) → ได้รหัสผูกแชท เช่น R33568</li>
           <li>ลูกค้าพิมพ์รหัสในแชท LINE OA ของร้าน เพื่อผูกบัญชี</li>
           <li>ก่อนหมดอายุ ระบบส่งการ์ดเตือนพร้อมปุ่มต่ออายุ → ลูกค้าได้ QR พร้อมเพย์ยอดพอดี → ส่งสลิปในแชท</li>
-          <li>แอดมินกด &quot;ยืนยันรับเงิน&quot; (หรือให้ระบบตรวจสลิปเองผ่าน Slip2Go API) → วันหมดอายุเลื่อนให้อัตโนมัติ</li>
+          <li>แอดมินกด &quot;ยืนยันรับเงิน&quot; (หรือให้ SysRent ตรวจสลิปอัตโนมัติ 0.30 บาท/ครั้ง) → วันหมดอายุเลื่อนให้อัตโนมัติ</li>
           <li>เลยกำหนดแล้วไม่ต่อ ระบบแจ้งแอดมินทาง LINE / Discord ให้ลบเมลออกจาก fam</li>
         </ol>
         <a href={data.buyUrl} target="_blank" rel="noreferrer" className={btn}><i className="fa-solid fa-cart-shopping" />ซื้อที่เว็บ SysRent</a>
@@ -220,7 +220,7 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
       {slips.length > 0 && (
         <div className="main-card rounded-3xl border-2 border-sky-200 bg-sky-50/50 p-5 space-y-3">
           <h3 className="text-sm font-extrabold text-sky-900"><i className="fa-solid fa-receipt mr-1" />ลูกค้าส่งสลิปแล้ว รอยืนยัน ({slips.length})</h3>
-          <p className="text-[11px] text-sky-800">ดูผลตรวจสลิปในแชท LINE (Slip2Go ในแชท) หรือเช็กยอดในบัญชี แล้วกดยืนยัน — ระบบต่อวันและแจ้งลูกค้าให้เอง</p>
+          <p className="text-[11px] text-sky-800">ตรวจสลิปในแชท LINE หรือเช็กยอดในบัญชี แล้วกดยืนยัน — ระบบต่อวันและแจ้งลูกค้าให้เอง</p>
           {slips.map((p) => { const c = byId.get(p.customer_id); const many = p.items && p.items.length > 1 ? p.items : null; return (
             <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-sky-100 p-3">
               <div className="text-xs"><b>{many ? `${many.length} รายการ (ชำระรวม)` : c?.customer_email ?? '—'}</b> <span className="text-gray-500">· {many ? 'ใบแจ้งยอดรวม' : pkgName(p.package_id)} · {baht(p.amount)}{p.fee > 0 ? ` (รวมค่าธรรมเนียม ${baht(p.fee)})` : ''}{p.readd ? ' · ต้องเชิญเมลกลับ' : ''} · {tTh(p.created_at)}</span>
@@ -496,21 +496,13 @@ function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promi
         <div className="space-y-1.5"><label className={lbl}>วิธีตรวจสลิปค่าต่อเมล</label>
           <select className={inp} value={f.slip_mode} onChange={set('slip_mode')}>
             <option value="sysrent">อัตโนมัติ: ใช้ระบบตรวจสลิปของ SysRent — 0.30 บาท/ครั้ง (หักจากกระเป๋าเงิน SysRent)</option>
-            <option value="api">อัตโนมัติ: ใช้ Slip2Go API ของร้านเอง</option>
             <option value="chat">แอดมินร้านตรวจสลิปและกดอนุมัติเอง</option>
           </select>
           <p className="text-[10px] text-gray-400">{f.slip_mode === 'sysrent'
             ? 'SysRent ตรวจสลิปให้ แล้วต่อวันอัตโนมัติ · คิดครั้งละ 0.30 บาท หักจากกระเป๋าเงิน SysRent ของเจ้าของเว็บ (ตรวจได้ผลเท่านั้น ระบบขัดข้องไม่คิดเงิน) · ต้องใส่พร้อมเพย์ หรือ "ตรวจบัญชีผู้รับ" ด้านล่าง เพื่อยืนยันว่าลูกค้าโอนเข้าบัญชีร้าน · ยอดกระเป๋าไม่พอ / ตรวจไม่ได้ = ส่งให้แอดมินร้านกดอนุมัติเอง'
-            : f.slip_mode === 'api' ? 'ใช้โควตา Slip2Go ของร้าน · ใส่ API URL และ Secret Key ด้านล่าง'
             : 'ไม่มีค่าใช้จ่าย · ลูกค้าส่งสลิป → แอดมินได้แจ้งเตือน → ตรวจสลิปเอง (หรือดูผล Slip2Go ในแชท) แล้วกด "ยืนยันรับเงิน" ในแท็บลูกค้า'}</p></div>
         {f.slip_mode === 'sysrent' && <div className="grid sm:grid-cols-2 gap-3">
           {field('receiver_account', 'ตรวจบัญชีผู้รับ (เลขบัญชีของร้าน)', { ph: '1848641592, 0813154812', hint: 'ใส่เลขบัญชี / เบอร์ที่รับเงิน คั่นด้วย , (ถ้าใส่พร้อมเพย์ด้านบนแล้ว ไม่ต้องใส่ซ้ำ)' })}
-          {field('amount_extra', 'รับยอดเกินได้ (บาท)', { type: 'number', hint: 'เช่น โอนผ่าน Wallet +5 · ยอดน้อยกว่าที่ต้องโอนไม่ผ่านเสมอ' })}
-        </div>}
-        {f.slip_mode === 'api' && <div className="grid sm:grid-cols-2 gap-3">
-          {field('slip2go_url', 'Slip2Go API URL', { ph: 'https://…', hint: 'Slip2Go → API Connect → API URL (ปิด IP Whitelist)' })}
-          <div className="space-y-1.5"><label className={lbl}>Slip2Go Secret Key <span className="text-[10px] font-normal">{ok(s.has_slip2go)}</span></label><input className={inp} type="password" autoComplete="off" value={f.slip2go_secret} onChange={set('slip2go_secret')} /></div>
-          {field('receiver_account', 'ตรวจบัญชีผู้รับ (แนะนำ)', { ph: '01004:1848641592, 04000:0813154812', hint: 'ประเภท:เลข คั่นด้วย , — สลิปที่โอนเข้าบัญชีอื่นจะไม่ผ่าน' })}
           {field('amount_extra', 'รับยอดเกินได้ (บาท)', { type: 'number', hint: 'เช่น โอนผ่าน Wallet +5 · ยอดน้อยกว่าที่ต้องโอนไม่ผ่านเสมอ' })}
         </div>}
       </section>
