@@ -418,18 +418,17 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
           {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
         </div>
 
-        {/* Netflix 4 / 6 หลัก — ทุกแพ็กเกจ (เปิด/ปิดทุกอีเมลพร้อมกัน · รายอีเมลใช้ปุ่ม 4 / 6 ในแต่ละแถว) */}
-        <div className="flex flex-col gap-2 bg-rose-50/50 border border-rose-100 rounded-2xl px-4 py-2.5">
-          <p className="text-[11px] text-gray-600 leading-relaxed"><span className="bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded mr-1.5">NETFLIX</span>
-            <b>4</b> = หารหัส 4 หลัก (ยืนยันทีวี / ครัวเรือน) ก่อน · <b>6</b> = ให้ลูกค้าเห็นรหัส 6 หลัก (รหัสเข้าสู่ระบบ) ปิดไว้ = ซ่อนรหัส 6 หลัก</p>
+        {/* Netflix 4 / 6 หลัก — เปิด/ปิดทุกอีเมลพร้อมกัน (แถบเล็กบรรทัดเดียว · คำอธิบายอยู่ใน title) · รายอีเมลใช้ปุ่ม 4 / 6 บนการ์ด */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-rose-50/50 border border-rose-100 rounded-xl px-3 py-1.5"
+          title="ทุกอีเมลพร้อมกัน · 4 = หารหัส 4 หลัก (ยืนยันทีวี / ครัวเรือน) ก่อน · 6 = ให้ลูกค้าเห็นรหัส 6 หลัก (ปิด = ซ่อนรหัส 6 หลัก)">
+          <span className="bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">NETFLIX</span>
+          <span className="text-[10px] text-gray-500">ทุกอีเมล</span>
           {([['netflix_4digit', '4'], ['netflix_6digit_allowed', '6']] as const).map(([f, d]) => (
-            <div key={f} className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-gray-700">รหัส {d} หลัก (ทุกอีเมล)</p>
-              <div className="flex items-center gap-1.5">
-                <button type="button" onClick={() => bulkNf(f, true)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white">เปิดทั้งหมด</button>
-                <button type="button" onClick={() => bulkNf(f, false)} className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white">ปิดทั้งหมด</button>
-              </div>
-            </div>
+            <span key={f} className="inline-flex items-center gap-1">
+              <b className="text-[11px] text-gray-700">{d}</b>
+              <button type="button" onClick={() => bulkNf(f, true)} className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500 hover:bg-emerald-600 text-white">เปิด</button>
+              <button type="button" onClick={() => bulkNf(f, false)} className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500 hover:bg-rose-600 text-white">ปิด</button>
+            </span>
           ))}
         </div>
 
