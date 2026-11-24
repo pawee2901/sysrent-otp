@@ -5,13 +5,14 @@ import { requireManager } from '@/lib/manage-guard';
 
 export const dynamic = 'force-dynamic';
 
-const HEX2 = /^#[0-9a-fA-F]{6}$/;
+/** สีการ์ดแอป: #RRGGBB หรือ transparent = ไม่มีสี (ร้านกดเอาสีพื้น/เส้นขอบออก) */
+const COLOR = /^(#[0-9a-fA-F]{6}|transparent)$/;
 const addSchema = z.object({
   name: z.string().trim().min(1).max(40),
   code: z.string().trim().max(6).optional(),
   keywords: z.string().trim().max(120),
-  bg_color: z.string().regex(HEX2).optional(),
-  border_color: z.string().regex(HEX2).optional(),
+  bg_color: z.string().regex(COLOR).optional(),
+  border_color: z.string().regex(COLOR).optional(),
 });
 
 /** เพิ่มแอป/บริการใหม่ */
@@ -35,14 +36,13 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true, app: data });
 }
 
-const HEX = /^#[0-9a-fA-F]{6}$/;
 const editSchema = z.object({
   id: z.string().regex(/^[0-9a-f-]{36}$/i),
   name: z.string().trim().min(1).max(40).optional(),
   code: z.string().trim().max(6).nullable().optional(),
   keywords: z.string().trim().max(120).optional(),
-  bg_color: z.string().regex(HEX).optional(),
-  border_color: z.string().regex(HEX).optional(),
+  bg_color: z.string().regex(COLOR).optional(),
+  border_color: z.string().regex(COLOR).optional(),
   active: z.boolean().optional(),
 });
 

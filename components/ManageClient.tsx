@@ -664,7 +664,7 @@ function AppsTab({ list, setList, toast, openEdit }: { list: MApp[]; setList: Re
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
         {list.length === 0 && <div className="col-span-full text-center py-10 text-gray-400 text-xs font-medium">ยังไม่มีแอปพลิเคชัน กดปุ่ม "+ เพิ่มแอปพลิเคชัน" เพื่อเพิ่ม</div>}
         {list.map((a) => (
-          <div key={a.id} className="border rounded-2xl p-4 flex flex-col justify-between gap-4 transition-all hover:shadow-md" style={{ backgroundColor: HEX.test(a.bg_color) ? a.bg_color : '#FFFFFF', borderColor: HEX.test(a.border_color) ? a.border_color : '#E5E7EB' }}>
+          <div key={a.id} className="border rounded-2xl p-4 flex flex-col justify-between gap-4 transition-all hover:shadow-md" style={{ backgroundColor: HEX.test(a.bg_color) || a.bg_color === 'transparent' ? a.bg_color : '#FFFFFF', borderColor: HEX.test(a.border_color) || a.border_color === 'transparent' ? a.border_color : '#E5E7EB' }}>
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 bg-white rounded-xl shadow-sm border border-gray-100 flex items-center justify-center overflow-hidden p-1 flex-shrink-0">
                 {a.logo_path /* eslint-disable-next-line @next/next/no-img-element */ ? <img src={a.logo_path} alt="" className="w-full h-full object-contain" /> : <i className="fa-solid fa-cube text-gray-400 text-xl" />}
@@ -991,6 +991,31 @@ function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
 }
 
 /* ---------- Modal shell ---------- */
+/** ช่องเลือกสีการ์ดแอป: สีเต็มช่อง (ไม่มีกรอบขาว) · ✕ = เอาสีออก (transparent) · + เพิ่มสี = ใส่กลับ */
+function ColorPick({ label, value, onChange, fallback }: { label: string; value: string; onChange: (v: string) => void; fallback: string }) {
+  const none = value === 'transparent';
+  return (
+    <div className="space-y-1.5">
+      <label className="text-xs font-bold text-gray-700">{label}</label>
+      {none ? (
+        <button type="button" onClick={() => onChange(fallback)}
+          className="w-full h-9 rounded-xl border-2 border-dashed border-gray-300 text-[11px] font-bold text-gray-500 hover:border-purple-400 hover:text-purple-600">
+          <i className="fa-solid fa-plus mr-1" />เพิ่มสี
+        </button>
+      ) : (
+        <div className="relative">
+          <input type="color" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}
+            className="block w-full h-9 p-0 border-0 rounded-xl cursor-pointer appearance-none bg-transparent overflow-hidden [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-xl [&::-moz-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-xl" />
+          <button type="button" onClick={() => onChange('transparent')} title="เอาสีออก (ไม่มีสี)" aria-label={`เอา${label}ออก`}
+            className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-white border border-gray-200 shadow text-gray-500 hover:text-rose-600 text-[10px] flex items-center justify-center">
+            <i className="fa-solid fa-xmark" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Modal({ title, icon, onClose, children }: { title: string; icon: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" style={{ backdropFilter: 'blur(2px)' }}>
@@ -1072,8 +1097,8 @@ function AppModal({ app, upload, onClose, onSaved, onErr }: { app: MApp | null; 
   const [name, setName] = useState(app?.name ?? '');
   const [code, setCode] = useState(app?.code ?? '');
   const [keywords, setKeywords] = useState(app?.keywords ?? '');
-  const [bg, setBg] = useState(app && HEX.test(app.bg_color) ? app.bg_color : '#F0F7FF');
-  const [bd, setBd] = useState(app && HEX.test(app.border_color) ? app.border_color : '#D6E9FF');
+  const [bg, setBg] = useState(app && (HEX.test(app.bg_color) || app.bg_color === 'transparent') ? app.bg_color : '#F0F7FF');
+  const [bd, setBd] = useState(app && (HEX.test(app.border_color) || app.border_color === 'transparent') ? app.border_color : '#D6E9FF');
   const [logoPath, setLogoPath] = useState<string | null>(app?.logo_path ?? null);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1119,8 +1144,8 @@ function AppModal({ app, upload, onClose, onSaved, onErr }: { app: MApp | null; 
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">สีพื้นหลังการ์ด</label><input type="color" value={bg} onChange={(e) => setBg(e.target.value)} className="w-full h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /></div>
-          <div className="space-y-1.5"><label className="text-xs font-bold text-gray-700">สีเส้นขอบการ์ด</label><input type="color" value={bd} onChange={(e) => setBd(e.target.value)} className="w-full h-9 p-0.5 rounded-xl border border-gray-200 cursor-pointer" /></div>
+          <ColorPick label="สีพื้นหลังการ์ด" value={bg} onChange={setBg} fallback="#F0F7FF" />
+          <ColorPick label="สีเส้นขอบการ์ด" value={bd} onChange={setBd} fallback="#D6E9FF" />
         </div>
         <div className="pt-2 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
