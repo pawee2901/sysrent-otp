@@ -4,7 +4,7 @@ import { getTenant } from '@/lib/tenant';
 import {
   CUSTOMER_COLS, billMessage, busyReply, choices, createPayment, createPaymentMulti, dateTh, flexMessage, getCustomer, handleSlip, isDue, itemsOf,
   lineContent, lineProfileName, lineReply, linePush, lineSign, lineSignatureOk, lineText, loadCtx, log, markSlipReceived, matchShortIds, notifyAdmin,
-  packages, payBlock, paymentMessages, pendingPayment, renewAddon, type Ctx, type Customer, type LineMsg, type Payment,
+  msg as tmsg, packages, payBlock, paymentMessages, pendingPayment, renewAddon, baht, type Ctx, type Customer, type LineMsg, type Payment,
 } from '@/lib/renew';
 
 export const dynamic = 'force-dynamic';
@@ -110,12 +110,12 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
       const lp = last as Payment | null;
       const ids = new Set(rows.map((r) => r.id));
       if (lp && itemsOf(lp).some((i) => ids.has(i.customer_id))) {
-        if (lp.status === 'slip') { await say([lineText('ได้รับสลิปแล้วค่ะ 🙏\nรอแอดมินอนุมัติการต่ออายุอยู่นะคะ')]); return true; }
+        if (lp.status === 'slip') { await say([lineText(tmsg(ctx, 'wait_approve', { email: `${rows.length} รายการ` }))]); return true; }
         const same = itemsOf(lp).length === rows.length && itemsOf(lp).every((i) => ids.has(i.customer_id));
-        if (same) { await say(payBlock(ctx, lp.id, `💳 ต่ออายุ ${rows.length} รายการ\nยอดโอนรวม: ${Number(lp.amount).toLocaleString('en-US')} บาท\n\n`)); return true; }
+        if (same) { await say(payBlock(ctx, lp.id, { email: `${rows.length} รายการ`, items: rows.map((r) => `• ${r.customer_email}`).join('\n'), fee_line: '', amount: baht(Number(lp.amount)) })); return true; }
       }
       const pay = await createPaymentMulti(ctx, rows, pkgs, uid);
-      await say('error' in pay ? [lineText(pay.error)] : payBlock(ctx, pay.id, pay.head));
+      await say('error' in pay ? [lineText(pay.error)] : payBlock(ctx, pay.id, pay.pv));
       return true;
     }
 
@@ -127,7 +127,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     if (act === 'stop' || act === 'stopok') {
       if (c.status !== 'active') { await say([lineText(`รับทราบแล้วค่ะ รายการนี้แจ้งไม่ต่ออายุไว้แล้ว\nใช้งานได้ถึง ${dateTh(c.expires_on)}`)]); return true; }
       if (act === 'stop') {
-        await say([{ type: 'template', altText: 'ยืนยันไม่ต่ออายุ ' + c.customer_email, template: { type: 'confirm', text: `ยืนยันไม่ต่ออายุ\n${c.customer_email} ใช่ไหมคะ?`.slice(0, 240), actions: [
+        await say([{ type: 'template', altText: 'ยืนยันไม่ต่ออายุ ' + c.customer_email, template: { type: 'confirm', text: tmsg(ctx, 'stop_confirm', { email: c.customer_email, expiry: dateTh(c.expires_on) }).slice(0, 240), actions: [
           { type: 'postback', label: 'ยืนยันไม่ต่อ', data: `a=stopok&r=${c.id}`, displayText: 'ยืนยันไม่ต่ออายุ' },
           { type: 'postback', label: 'ยกเลิก', data: 'a=nop', displayText: 'ยกเลิก' },
         ] } }]);
@@ -137,7 +137,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
       await db.from('renew_customers').update({ status: 'cancelled', note, updated_at: new Date().toISOString() }).eq('id', c.id).eq('status', 'active');
       await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).eq('status', 'pending');
       await notifyAdmin(ctx, '🚫 ลูกค้าแจ้งไม่ต่ออายุ', [`เมลลูกค้า: ${c.customer_email}`, 'fam: ' + (c.shop_email || '-'), `หมดอายุ ${dateTh(c.expires_on)} — ลบเมลออกจาก fam หลังหมดอายุได้เลย`, 'LINE: ' + name]);
-      await say([lineText(`รับทราบค่ะ ระบบจะไม่แจ้งเตือนต่ออายุ ${c.customer_email} อีก\nใช้งานได้ถึง ${dateTh(c.expires_on)}\n\nขอบคุณที่ใช้บริการนะคะ 💖`)]);
+      await say([lineText(tmsg(ctx, 'stopped', { email: c.customer_email, expiry: dateTh(c.expires_on) }))]);
       return true;
     }
 
@@ -155,7 +155,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
 
   if (ev.type === 'follow') {
     if (ctx.s.forward_webhook) return false;   // บริการเดิมของร้านทักทายเอง
-    await say([lineText('ขอบคุณที่เพิ่มเพื่อนนะคะ 💖\nลูกค้าต่อเมล: พิมพ์รหัสที่ได้รับจากแอดมิน (เช่น R12345) เพื่อรับแจ้งเตือนก่อนหมดอายุ และต่อเมลในแชทนี้ได้เลยค่ะ')]);
+    await say([lineText(tmsg(ctx, 'follow'))]);
     return true;
   }
   if (ev.type !== 'message') return false;
@@ -168,7 +168,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     if (ctx.s.slip_mode === 'chat') {
       // โหมด chat: ให้ Slip2Go ในแชทของร้านตรวจ (ส่งต่อ ไม่ตรวจซ้ำ) แล้วรอแอดมินกดยืนยัน
       const first = await markSlipReceived(ctx, pay);
-      const wait = lineText('ได้รับสลิปแล้วค่ะ 🙏\nรอแอดมินอนุมัติการต่ออายุสักครู่นะคะ เมื่อต่อเรียบร้อยระบบจะแจ้งในแชทนี้ค่ะ');
+      const wait = lineText(tmsg(ctx, 'slip_received', { amount: baht(Number(pay.amount)) }));
       if (ctx.s.forward_webhook) {
         // reply token ต้องเก็บไว้ให้บริการเดิมตอบผลตรวจ → แจ้งแบบ push แทน (ครั้งเดียวต่อรายการ)
         if (first) await linePush(ctx, uid, [wait]);
@@ -208,7 +208,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
         .eq('id', c.id).is('line_user_id', null).select('id');
       if (done?.length) await notifyAdmin(ctx, '🔗 ลูกค้าผูกแชทต่อเมลแล้ว', [`LINE: ${name} พิมพ์รหัส ${code}`, `เมลลูกค้า: ${c.customer_email}`, 'ถ้าชื่อ LINE ไม่ตรงกับเจ้าของเมล → หลังบ้าน → แจ้งต่อเมล → ยกเลิกผูก LINE']);
     }
-    await say([lineText(`เชื่อมต่อสำเร็จค่ะ ✅\nเมล: ${c.customer_email}\nหมดอายุ: ${dateTh(c.expires_on)}\nระบบจะแจ้งเตือนการต่ออายุในแชทนี้ก่อนหมดอายุ ${ctx.s.remind_days} วันค่ะ`)]);
+    await say([lineText(tmsg(ctx, 'linked', { email: c.customer_email, expiry: dateTh(c.expires_on), remind_days: ctx.s.remind_days }))]);
     return true;
   }
 
@@ -216,7 +216,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
   if (/^(ต่อเมล|ต่อเมล์|ต่ออายุ|เช็ควันหมด|วันหมดอายุ)$/u.test(text)) {
     const { data } = await db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', ctx.shop.id).eq('line_user_id', uid).eq('status', 'active').order('expires_on').limit(10);
     const rows = (data ?? []) as Customer[];
-    if (!rows.length) { await say([lineText('ยังไม่มีรายการต่อเมลที่ผูกกับบัญชีนี้ค่ะ กรุณาพิมพ์รหัสที่ได้รับจากแอดมิน (เช่น R12345)')]); return true; }
+    if (!rows.length) { await say([lineText(tmsg(ctx, 'no_renewal'))]); return true; }
     const pkgs = await packages(ctx.shop.id);
     // ถึงกำหนดหลายเมล → ใบแจ้งยอดรวม (จ่ายทีเดียว) ตามด้วยการ์ดรายเมล (ต่อทีละเมล / เปลี่ยนแพ็กเกจ)
     const due = rows.filter((c) => isDue(ctx, c));

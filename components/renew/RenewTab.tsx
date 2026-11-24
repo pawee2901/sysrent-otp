@@ -1,5 +1,6 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MSG_MAX, RENEW_MSGS, SAMPLE_VARS, VAR_LABEL, renderMsg, type MsgKey } from '@/lib/renew-messages';
 
 /** แท็บ "แจ้งต่อเมล" ในหลังบ้านเว็บ OTP — ฟังก์ชันเสริมที่ซื้อจาก SysRent (API: /api/manage/renew) */
 
@@ -18,9 +19,10 @@ type Settings = {
 };
 type Data = {
   ready: boolean; owned: boolean; expires_at: string | null; buyUrl: string; error?: string; today?: string; webhookUrl?: string;
+  messages?: Record<string, string>; line_add_friend?: string;   // ข้อความที่ร้านแก้เอง · ลิงก์แอดไลน์ร้าน (ใช้ในตัวอย่าง)
   settings?: Settings; admins?: string[]; packages?: Pkg[]; customers?: Cust[]; payments?: Pay[]; logs?: { id: number; created_at: string; title: string; body: string }[];
 };
-type Sub = 'customers' | 'packages' | 'settings' | 'log';
+type Sub = 'customers' | 'packages' | 'settings' | 'messages' | 'log';
 
 const card = 'main-card rounded-3xl border border-gray-100 p-5 md:p-6 space-y-4';
 const inp = 'w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none bg-white';
@@ -89,6 +91,7 @@ export function RenewTab({ toast }: { toast: (t: string) => void }) {
     { id: 'customers', label: `ลูกค้า (${data.customers!.length})`, icon: 'fa-solid fa-users' },
     { id: 'packages', label: 'แพ็กเกจ', icon: 'fa-solid fa-box' },
     { id: 'settings', label: 'ตั้งค่า LINE / รับเงิน', icon: 'fa-solid fa-gear' },
+    { id: 'messages', label: 'ข้อความถึงลูกค้า', icon: 'fa-solid fa-comment-dots' },
     { id: 'log', label: 'แจ้งเตือนล่าสุด', icon: 'fa-solid fa-bell' },
   ];
   return (
@@ -101,6 +104,7 @@ export function RenewTab({ toast }: { toast: (t: string) => void }) {
       {sub === 'customers' && <Customers data={data} reload={load} toast={toast} />}
       {sub === 'packages' && <Packages pkgs={data.packages!} reload={load} toast={toast} />}
       {sub === 'settings' && <SettingsCard data={data} reload={load} toast={toast} />}
+      {sub === 'messages' && <MessagesCard data={data} reload={load} toast={toast} />}
       {sub === 'log' && <div className={card}>
         <h3 className="text-sm font-extrabold text-gray-900">แจ้งเตือนล่าสุด</h3>
         {!data.logs!.length && <p className="text-xs text-gray-400">ยังไม่มี</p>}
@@ -185,7 +189,7 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
         <div className="flex flex-wrap gap-1.5 mt-2.5">
           <button type="button" className={btnSm} onClick={() => setRenewing(c)}><i className="fa-solid fa-rotate" />ต่อเอง</button>
           {c.status === 'active' && <button type="button" className={btnSm} disabled={!!busy || !c.line_user_id} title={c.line_user_id ? '' : 'ลูกค้ายังไม่ผูก LINE'} onClick={() => op(c, 'remind')}><i className="fa-solid fa-paper-plane" />ส่งเตือนตอนนี้</button>}
-          {!c.line_user_id && <button type="button" className={btnSm} onClick={() => setShare(shareText(s, c))}><i className="fa-solid fa-copy" />ส่งรหัส</button>}
+          {!c.line_user_id && <button type="button" className={btnSm} onClick={() => setShare(shareText(data, c))}><i className="fa-solid fa-copy" />ส่งรหัส</button>}
           <button type="button" className={btnSm} onClick={() => setEdit(c)}><i className="fa-solid fa-pen" />แก้ไข</button>
           {c.removed_at ? <button type="button" className={btnSm} onClick={() => op(c, 'unremove')}>ยกเลิก &quot;{kindOf(c).removed}&quot;</button>
             : <button type="button" className={btnSm} onClick={() => op(c, 'removed', `${kindOf(c).ask} (ถ้ามาต่อทีหลังคิด +${baht(s.removed_fee)})`)}><i className="fa-solid fa-user-minus" />{kindOf(c).removed}</button>}
@@ -295,10 +299,9 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
   );
 }
 
-function shareText(s: Settings, c: Cust) {
-  const oa = s.line_oa_id.trim();
-  const add = oa ? `\nแอดไลน์ร้าน: https://line.me/R/ti/p/${encodeURIComponent(oa.startsWith('@') ? oa : '@' + oa)}` : '';
-  return `พิมพ์รหัส ${c.link_code} ในแชท LINE ร้าน เพื่อรับแจ้งเตือนและต่อเมล ${c.customer_email} อัตโนมัติก่อนหมดอายุค่ะ${add}`;
+/** ข้อความส่งรหัสผูกแชท (ใช้ข้อความที่ร้านแก้ไว้ · key link_code) */
+function shareText(data: Data, c: Cust) {
+  return renderMsg(data.messages, 'link_code', { code: c.link_code, email: c.customer_email, add_friend: data.line_add_friend ? '\nแอดไลน์ร้าน: ' + data.line_add_friend : '' });
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -521,6 +524,114 @@ function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promi
       </section>
 
       <button type="button" disabled={busy} onClick={save} className={btn + ' w-full py-3.5 text-sm'}>{busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า'}</button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- ข้อความถึงลูกค้า (ร้านแก้เอง + ตัวอย่าง)
+const MSG_KEYS = Object.keys(RENEW_MSGS) as MsgKey[];
+
+/** แก้ข้อความที่บอทส่งให้ลูกค้าในแชท LINE · กด {ตัวแปร} เพื่อแทรก · ด้านขวาแสดงตัวอย่างที่ลูกค้าจะเห็นทันทีที่แก้ */
+function MessagesCard({ data, reload, toast }: { data: Data; reload: () => Promise<void>; toast: (t: string) => void }) {
+  const s = data.settings!;
+  const saved = data.messages ?? {};
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries(MSG_KEYS.map((k) => [k, saved[k] ?? RENEW_MSGS[k].def])));
+  const [key, setKey] = useState<MsgKey>('pay');
+  const [busy, setBusy] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const def = RENEW_MSGS[key];
+  const text = drafts[key] ?? '';
+  const max = def.max ?? MSG_MAX;
+  const changed = (k: MsgKey) => (drafts[k] ?? '').trim() !== (saved[k] ?? RENEW_MSGS[k].def).trim();
+  const custom = (k: MsgKey) => (drafts[k] ?? '').trim() !== '' && (drafts[k] ?? '').trim() !== RENEW_MSGS[k].def;
+  const dirty = MSG_KEYS.some(changed);
+
+  // ค่าตัวอย่าง: ใช้ข้อมูลจริงของร้านเท่าที่มี (ลิงก์แอดไลน์ / เตือนก่อนกี่วัน / วิธีโอน / หลังส่งสลิป)
+  const sample: Record<string, string> = {
+    ...SAMPLE_VARS,
+    add_friend: data.line_add_friend ? `\nแอดไลน์ร้าน: ${data.line_add_friend}` : '',
+    remind_days: String(s.remind_days),
+    how_to_pay: s.promptpay_id ? `สแกน QR ด้านบนจ่ายยอดนี้พอดี${s.pay_name ? ` (ชื่อบัญชี ${s.pay_name})` : ''} · QR ใช้ได้ 15 นาที`
+      : `ช่องทางโอน (ภายใน 24 ชม.):\n${s.pay_note || (s.pay_name ? `ชื่อบัญชี ${s.pay_name}` : 'กรุณาโอนตามช่องทางของร้าน')}`,
+    after_slip: s.slip_mode !== 'chat' ? 'ระบบจะต่ออายุให้อัตโนมัติ' : 'ตรวจสลิปแล้วแอดมินจะยืนยันการต่ออายุให้ค่ะ',
+  };
+  const preview = renderMsg({ [key]: text }, key, sample);
+
+  function insert(v: string) {
+    const el = area.current;
+    const token = `{${v}}`;
+    if (!el) { setDrafts({ ...drafts, [key]: text + token }); return; }
+    const a = el.selectionStart ?? text.length, b = el.selectionEnd ?? text.length;
+    setDrafts({ ...drafts, [key]: (text.slice(0, a) + token + text.slice(b)).slice(0, max) });
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(a + token.length, a + token.length); });
+  }
+  async function save() {
+    setBusy(true);
+    // ส่งเฉพาะข้อความที่ต่างจากข้อความตั้งต้น (ที่เหลือ = ใช้ข้อความตั้งต้น)
+    const r = await call({ action: 'messages', messages: Object.fromEntries(MSG_KEYS.filter(custom).map((k) => [k, drafts[k]])) });
+    setBusy(false);
+    toast(r.ok ? 'บันทึกข้อความแล้ว — บอทใช้ข้อความใหม่ทันที' : r.error ?? 'บันทึกไม่สำเร็จ');
+    if (r.ok) reload();
+  }
+
+  return (
+    <div className={card}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-extrabold text-gray-900"><i className="fa-solid fa-comment-dots text-pink-500 mr-1" />ข้อความที่ส่งให้ลูกค้า</h3>
+          <p className="text-[11px] text-gray-500 mt-0.5">เลือกข้อความ แก้ได้ตามสไตล์ร้าน · กดปุ่ม {'{ตัวแปร}'} เพื่อแทรกข้อมูลจริงของลูกค้า · ด้านขวาคือตัวอย่างที่ลูกค้าจะเห็นในแชท</p>
+        </div>
+        <button type="button" disabled={busy || !dirty} onClick={save} className={btn}><i className="fa-solid fa-floppy-disk" />{busy ? 'กำลังบันทึก…' : 'บันทึกข้อความ'}</button>
+      </div>
+
+      <div className="grid md:grid-cols-[220px_1fr] gap-4">
+        {/* รายการข้อความ */}
+        <div className="flex md:flex-col gap-1.5 overflow-x-auto md:overflow-visible pb-1">
+          {MSG_KEYS.map((k) => (
+            <button key={k} type="button" onClick={() => setKey(k)}
+              className={`text-left text-[11px] font-bold px-3 py-2 rounded-xl border flex-shrink-0 ${key === k ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+              {RENEW_MSGS[k].label}
+              {(custom(k) || changed(k)) && <span className={`ml-1.5 text-[9px] px-1.5 py-0.5 rounded ${changed(k) ? 'bg-amber-100 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{changed(k) ? 'ยังไม่บันทึก' : 'แก้แล้ว'}</span>}
+            </button>
+          ))}
+        </div>
+
+        {/* แก้ไข + ตัวอย่าง */}
+        <div className="grid lg:grid-cols-2 gap-4 min-w-0">
+          <div className="space-y-2 min-w-0">
+            <div>
+              <div className="text-xs font-extrabold text-gray-900">{def.label}</div>
+              <div className="text-[10px] text-gray-400">ส่งเมื่อ: {def.when}</div>
+            </div>
+            <textarea ref={area} className={inp + ' h-44 font-mono leading-relaxed'} value={text} maxLength={max}
+              onChange={(e) => setDrafts({ ...drafts, [key]: e.target.value })} />
+            <div className="flex items-center justify-between text-[10px] text-gray-400">
+              <span>{text.length}/{max} ตัวอักษร</span>
+              <button type="button" className="font-bold text-purple-700 hover:underline disabled:opacity-40" disabled={text === def.def}
+                onClick={() => setDrafts({ ...drafts, [key]: def.def })}>คืนค่าเดิม</button>
+            </div>
+            {def.vars.length > 0 && <div className="flex flex-wrap gap-1.5">
+              {def.vars.map((v) => (
+                <button key={v} type="button" onClick={() => insert(v)} title={`แทรก {${v}}`}
+                  className="text-[10px] font-bold px-2 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 hover:bg-sky-100">
+                  {'{'}{v}{'}'} <span className="font-normal text-sky-500">{VAR_LABEL[v] ?? ''}</span>
+                </button>
+              ))}
+            </div>}
+          </div>
+
+          <div className="space-y-2 min-w-0">
+            <div className="text-xs font-extrabold text-gray-900">ตัวอย่างที่ลูกค้าเห็น</div>
+            <div className="rounded-2xl p-4 min-h-44" style={{ background: '#8cabd9' }}>
+              <div className="flex items-start gap-2">
+                <div className="w-8 h-8 rounded-full bg-white/80 grid place-items-center text-[11px] font-black text-gray-500 flex-shrink-0">ร้าน</div>
+                <div className="bg-white rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-[13px] text-gray-800 whitespace-pre-wrap break-words max-w-full shadow-sm">{preview || <span className="text-gray-400">(ว่าง = ใช้ข้อความตั้งต้น)</span>}</div>
+              </div>
+            </div>
+            <p className="text-[10px] text-gray-400">ตัวอย่างใช้ข้อมูลสมมติ (เมล customer@gmail.com · ยอด ฿59) และการตั้งค่าจริงของร้าน · ข้อความว่าง = ใช้ข้อความตั้งต้น</p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

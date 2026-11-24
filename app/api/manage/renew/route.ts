@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
+import { MSG_MAX, RENEW_MSGS, type MsgKey } from '@/lib/renew-messages';
 import {
   CUSTOMER_COLS, confirmPayment, dateTh, extend, getCustomer, lineBotInfo, linePush, lineText, linkCodeText, loadCtx, log, newAdminCode,
   newLinkCode, packages, rejectPayment, renewAddon, renewedText, sendReminder, todayTh, type Ctx,
@@ -37,6 +38,8 @@ const schema = z.discriminatedUnion('action', [
     grace_days: z.number().int().min(0).max(60), late_fee: money, removed_fee: money, fam_size: z.number().int().min(1).max(50),
   }),
   z.object({ action: z.literal('test_line') }),
+  // ข้อความที่บอทส่งให้ลูกค้า (ว่าง = ใช้ข้อความตั้งต้น) — key ต้องอยู่ใน RENEW_MSGS
+  z.object({ action: z.literal('messages'), messages: z.record(z.string().max(MSG_MAX)) }),
   z.object({ action: z.literal('new_admin_code') }),
   z.object({ action: z.literal('clear_admins') }),
   z.object({ action: z.literal('pkg_save'), id: uuid.optional(), name: z.string().trim().min(1, 'ใส่ชื่อแพ็กเกจ').max(40), price: money, days: z.number().int().min(1).max(3660), active: z.boolean(), sort: z.number().int().min(0).max(9999).default(100) }),
@@ -88,6 +91,8 @@ export async function GET() {
       remind_days: s.remind_days, remind_time: s.remind_time, grace_days: s.grace_days, late_fee: s.late_fee, removed_fee: s.removed_fee, fam_size: s.fam_size,
       admin_code: s.admin_code, last_cron: s.last_cron,
     },
+    messages: s.messages,   // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความตั้งต้น)
+    line_add_friend: s.line_oa_id ? `https://line.me/R/ti/p/${encodeURIComponent(s.line_oa_id.startsWith('@') ? s.line_oa_id : '@' + s.line_oa_id)}` : '',
     admins: (admins.data ?? []).map((a) => a.display_name as string),
     packages: pkgs,
     customers: cust.data ?? [],
@@ -119,6 +124,14 @@ export async function POST(req: Request) {
       const { error } = await db.from('renew_settings').update(upd).eq('tenant_id', t.id);
       if (error && /slip_mode/.test(error.message)) return err('ตัวเลือก "SysRent ตรวจให้" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0043_renew_slip_sysrent.sql) — เลือกแบบอื่นไปก่อน', 500);
       return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+    }
+    case 'messages': {
+      const clean = Object.fromEntries(Object.entries(d.messages)
+        .filter(([k, v]) => k in RENEW_MSGS && v.trim() && v.trim() !== RENEW_MSGS[k as MsgKey].def)
+        .map(([k, v]) => [k, v.trim().slice(0, RENEW_MSGS[k as MsgKey].max ?? MSG_MAX)]));
+      const { error } = await db.from('renew_settings').update({ messages: clean, updated_at: now }).eq('tenant_id', t.id);
+      if (error) return err(/messages/.test(error.message) ? 'แก้ข้อความยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0046_renew_messages.sql)' : 'บันทึกไม่สำเร็จ', 500);
+      return NextResponse.json({ ok: true });
     }
     case 'test_line': {
       const r = await lineBotInfo(ctx);
@@ -204,7 +217,7 @@ async function custOp(ctx: Ctx, id: string, op: string, packageId: string | null
     const until = await extend(ctx, c, pkg.id, pkg.days);
     await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).in('status', ['pending', 'slip']);
     await log(ctx, '🔁 แอดมินต่อเอง', [`เมลลูกค้า: ${c.customer_email}`, `แพ็กเกจ: ${pkg.name}`, `ใช้ได้ถึง ${dateTh(until)}`]);
-    if (notify && c.line_user_id) await linePush(ctx, c.line_user_id, [lineText(renewedText(c, until, !!c.removed_at))]);
+    if (notify && c.line_user_id) await linePush(ctx, c.line_user_id, [lineText(renewedText(ctx, c, until, !!c.removed_at, pkg.name))]);
     return NextResponse.json({ ok: true, until });
   }
   if (op === 'remind') {
