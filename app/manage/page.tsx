@@ -63,6 +63,10 @@ export default async function ManagePage() {
   // สถานะกล่อง Hotmail (ต้องเชื่อมใหม่หรือไม่) — ยังไม่รัน 0022 = ไม่มีข้อมูล ไม่แสดงป้าย
   const { data: health } = await db.from('otp_mailboxes').select('id, ms_status').eq('tenant_id', t.id).eq('provider', 'graph');
   const msStatus = new Map((health ?? []).map((h) => [h.id as string, h.ms_status as string | null]));
+  // จำนวนรหัสแยกจอต่ออีเมล (ป้ายบนการ์ดอีเมล) — ยังไม่รัน 0043 = ไม่มีตาราง ไม่แสดงจำนวน
+  const { data: scr } = await db.from('otp_screens').select('account_id').eq('tenant_id', t.id);
+  const screenCounts: Record<string, number> = {};
+  for (const s of (scr ?? []) as { account_id: string }[]) screenCounts[s.account_id] = (screenCounts[s.account_id] ?? 0) + 1;
 
   return (
     <ManageClient
@@ -85,6 +89,7 @@ export default async function ManagePage() {
       discordWebhook={msRes.data?.notify_discord ? 'set' : ''} // ส่งแค่สถานะ ไม่ส่งลิงก์ Webhook
       agent={await needsPin(t)}   // เว็บตัวแทน หรือซื้อฟังก์ชันตั้ง PIN → มีช่องรหัสยืนยันเฉพาะเมล
       agentPlan={planOf(t) === 'agent'}
+      screenCounts={screenCounts}
       mailLimit={mailLimitOf(t)}
       buyMailsUrl={`${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/mails/${t.id}`}
       expiry={isDemoSlug(slug) ? undefined : { expiresAt: t.expires_at, renewUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account` }}

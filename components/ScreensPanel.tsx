@@ -78,7 +78,7 @@ function ScreenRow({ s, type, onSaved, onDeleted, onErr }: { s: Screen; type: Ac
   );
 }
 
-export function ScreensPanel({ accountId, type, onErr }: { accountId: string; type: AccessType; onErr: (t: string) => void }) {
+export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: string; type: AccessType; onErr: (t: string) => void; onCount?: (n: number) => void }) {
   const [state, setState] = useState<{ ready: boolean; screens: Screen[]; main: Main } | null>(null);
   const [mainLimit, setMainLimit] = useState('');
   const [mainPeriod, setMainPeriod] = useState<Period>('day');
@@ -90,6 +90,11 @@ export function ScreensPanel({ accountId, type, onErr }: { accountId: string; ty
   const [note, setNote] = useState('');
   const errRef = useRef(onErr);
   errRef.current = onErr;
+
+  const n = state?.screens.length;
+  const countRef = useRef(onCount);
+  countRef.current = onCount;
+  useEffect(() => { if (n !== undefined) countRef.current?.(n); }, [n]);
 
   useEffect(() => {
     let off = false;

@@ -45,12 +45,13 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, buyMailsUrl = '', expiry, ms, discordWebhook = '', demo = false, addons }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, ms, discordWebhook = '', demo = false, addons }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
   agent?: boolean; // มีรหัสยืนยันเฉพาะเมล (เว็บตัวแทน หรือเว็บเริ่มต้นที่ซื้อฟังก์ชันตั้ง PIN)
   agentPlan?: boolean; // เป็นแพ็กเกจตัวแทนจริง (ป้าย "ตัวแทน")
+  screenCounts?: Record<string, number>; // จำนวนรหัสแยกจอของแต่ละอีเมล (otp_accounts.id → จำนวนจอ)
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
   expiry?: { expiresAt: string | null; renewUrl: string };   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
@@ -164,7 +165,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <span>ฐานข้อมูลยังไม่มีตารางรหัส 4 หลัก — รันไฟล์ supabase/migrations/0006_customer_accounts.sql ใน Supabase SQL Editor ก่อนใช้งาน</span>
           </div>
         )}
-        {tab === 'imap' && <MailboxTab agent={agent} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
+        {tab === 'imap' && <MailboxTab agent={agent} screenCounts={screenCounts} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'renew' && <RenewTab toast={toast} />}
@@ -196,14 +197,17 @@ async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAc
 type Row = { box: MBox; acc: MAcc | null };
 
 /* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
-function MailboxTab({ agent, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
-  agent: boolean; mailLimit: number | null; buyMailsUrl: string; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
+function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
+  agent: boolean; screenCounts: Record<string, number>; mailLimit: number | null; buyMailsUrl: string; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
   apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void;
   router: ReturnType<typeof useRouter>;
 }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
-  const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail'>('');   // คู่มือที่เปิดอยู่ในกล่องวิธีใช้งาน
+  const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail'>('');
+  // รหัสแยกจอ / จำกัดจำนวนรหัส — เปิดใต้การ์ดอีเมล (ทีละการ์ด)
+  const [screens, setScreens] = useState<Record<string, number>>(screenCounts);
+  const [openScr, setOpenScr] = useState<string | null>(null);   // คู่มือที่เปิดอยู่ในกล่องวิธีใช้งาน
   // แพ็กเกจจำกัดเมล: ไม่มีหมวดแอป (ไม่มีปุ่มกรอง/ช่องเลือกแอป) · เพิ่มได้ไม่เกินจำนวนที่ซื้อ · กล่องที่เกิน (ลำดับหลัง N) ลูกค้าขอรหัสไม่ได้
   const apps = mailLimit ? [] : allApps;
   const full = !!mailLimit && boxes.length >= mailLimit;
@@ -494,7 +498,21 @@ function MailboxTab({ agent, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setA
                       );
                     })}
                   </span>
+                  {/* แยกจอ / จำกัดจำนวนรหัส — ต้องตั้งรหัสหลักก่อน */}
+                  {agent && (
+                    <button type="button" aria-expanded={openScr === r.box.id}
+                      onClick={() => { if (!acc?.access_pin) { toast('ตั้งรหัสยืนยันของอีเมลนี้ก่อน แล้วค่อยแยกจอ'); return; } setOpenScr((o) => o === r.box.id ? null : r.box.id); }}
+                      title="1 อีเมลหลายจอ: รหัสแยกให้แต่ละจอ + จำกัดจำนวนรหัสต่อคน"
+                      className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc && screens[acc.id] ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+                      <i className="fa-solid fa-tv" /><span>{acc && screens[acc.id] ? `แยก ${screens[acc.id]} จอ` : 'แยกจอ / จำกัด'}</span>
+                      <i className={`fa-solid fa-chevron-${openScr === r.box.id ? 'up' : 'down'} text-[8px]`} />
+                    </button>
+                  )}
                 </div>
+                {openScr === r.box.id && acc?.access_pin && (
+                  <ScreensPanel accountId={acc.id} type={accessTypeOf(acc.access_type)} onErr={toast}
+                    onCount={(n) => setScreens((c) => (c[acc.id] === n ? c : { ...c, [acc.id]: n }))} />
+                )}
               </div>
             );
           })}
@@ -587,10 +605,6 @@ function PinModal({ target, onClose, onSaved, onErr }: { target: PinTarget; onCl
     <Modal title="ลูกค้ายืนยันด้วยอะไร" icon="fa-solid fa-key" onClose={onClose}>
       <p className="text-xs text-gray-500 text-center -mt-2 break-all">{email}</p>
       <AccessInput type={type} value={pin} onType={setType} onValue={setPin} onEnter={() => save()} big />
-      {/* รหัสแยกจอ + จำกัดจำนวนรหัส — ต้องบันทึกรหัสหลักก่อน (มีแถวอีเมลแล้ว) */}
-      {acc?.access_pin
-        ? <ScreensPanel accountId={acc.id} type={accessTypeOf(acc.access_type)} onErr={onErr} />
-        : <p className="text-[10px] text-gray-400 text-center">บันทึกรหัสก่อน แล้วเปิดหน้านี้อีกครั้งเพื่อแยกรหัสหลายจอ / จำกัดจำนวนรหัส</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
           {acc?.access_pin && <button type="button" disabled={busy} onClick={() => save(true)} className="px-3 py-2 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl">ลบรหัส</button>}
