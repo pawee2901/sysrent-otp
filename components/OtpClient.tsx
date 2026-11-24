@@ -63,6 +63,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   const pinRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [status, setStatus] = useState<'' | 'loading' | 'error'>('');
   const [errMsg, setErrMsg] = useState('');
+  const [badImg, setBadImg] = useState<Set<string>>(() => new Set());   // รูปแอปที่โหลดไม่ขึ้น
   // จำกัดจำนวนรหัสต่อคน (ร้านตั้งให้รหัสหลัก / รหัสแยกจอ) — ได้รหัสใหม่กี่ครั้งแล้วในรอบนี้
   const [quota, setQuota] = useState<{ used: number; limit: number; period: 'day' | 'month' } | null>(null);
   const [quotaMsg, setQuotaMsg] = useState('');
@@ -172,8 +173,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
             <div className="appgrid">
               {apps.map((a) => (
                 <div key={a.id} className="appcard" style={{ background: a.bg_color, borderColor: a.border_color }} onClick={() => selectApp(a)}>
-                  <div className={`ic${a.logo_path ? ' has-img' : ''}`}>{a.logo_path /* eslint-disable-next-line @next/next/no-img-element */
-                    ? <img src={a.logo_path} alt="" /> : <span>{(a.code || a.name).slice(0, 6)}</span>}</div>
+                  {/* รูปโหลดไม่ขึ้น → แสดงชื่อย่อแทน (ไม่เหลือกรอบเปล่า + ไอคอนรูปเสีย) */}
+                  <div className={`ic${a.logo_path && !badImg.has(a.id) ? ' has-img' : ''}`}>{a.logo_path && !badImg.has(a.id) /* eslint-disable-next-line @next/next/no-img-element */
+                    ? <img src={a.logo_path} alt="" onError={() => setBadImg((s) => new Set(s).add(a.id))} /> : <span>{(a.code || a.name).slice(0, 6)}</span>}</div>
                   <div className="nm">{a.name}</div>
                 </div>
               ))}
