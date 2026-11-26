@@ -30,7 +30,10 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title,
     description,
-    ...(logo ? { icons: { icon: logo, apple: logo } } : {}),
+    // ปุ่ม "ดาวน์โหลดแอป" (components/InstallFab) — ติดตั้งหน้านี้เป็นแอป ไอคอน = โลโก้ร้านแปลงเป็น PNG (app/api/pwa/icon)
+    manifest: '/api/pwa/manifest?for=shop',
+    appleWebApp: { capable: true, title: tenant.shop_name.slice(0, 12), statusBarStyle: 'default' },
+    icons: { ...(logo ? { icon: logo } : {}), apple: '/api/pwa/icon?s=180' },
     openGraph: { type: 'website', title, description, siteName: tenant.shop_name, ...(image ? { images: [image] } : {}) },
     twitter: { card: ogOk ? 'summary_large_image' : 'summary', title, description, ...(image ? { images: [image.url] } : {}) },
   };

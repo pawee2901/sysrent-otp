@@ -3,20 +3,23 @@ import { getTenant } from '@/lib/tenant';
 
 export const dynamic = 'force-dynamic';
 
-/** แอปหลังบ้านของร้าน (ติดตั้งลงเครื่อง) — ชื่อ/ไอคอนตามร้านที่เปิดอยู่ (subdomain) · เปิดแอปแล้วเข้าหลังบ้านทันที */
-export async function GET() {
+/**
+ * แอปติดตั้งลงเครื่อง — ชื่อ/ไอคอนตามร้านที่เปิดอยู่ (subdomain)
+ *   ?for=shop = แอปหน้าลูกค้า (ขอรหัส OTP · ปุ่ม "ดาวน์โหลดแอป" หน้าแรก)
+ *   ไม่ใส่    = แอปหลังบ้าน (เปิดแล้วเข้า /manage · รับแจ้งเตือนของร้าน)
+ */
+export async function GET(req: Request) {
   const t = await getTenant();
-  const name = t ? `หลังบ้าน ${t.shop_name}` : 'หลังบ้าน OTP';
+  const shop = new URL(req.url).searchParams.get('for') === 'shop';
+  const shopName = t?.shop_name ?? 'OTP';
+  const base = shop
+    ? { id: '/', name: shopName, short_name: shopName.slice(0, 12), description: 'รับรหัส OTP ได้เอง ตลอด 24 ชั่วโมง', start_url: '/', scope: '/' }
+    : { id: '/manage', name: `หลังบ้าน ${shopName}`, short_name: shopName.slice(0, 12), description: 'จัดการเว็บ OTP และรับแจ้งเตือนของร้าน', start_url: '/manage', scope: '/manage' };
   return NextResponse.json({
-    id: '/manage',
-    name,
-    short_name: (t?.shop_name ?? 'หลังบ้าน').slice(0, 12),
-    description: 'จัดการเว็บ OTP และรับแจ้งเตือนของร้าน',
-    start_url: '/manage',
-    scope: '/manage',
+    ...base,
     display: 'standalone',
     background_color: '#ffffff',
-    theme_color: '#7E22CE',
+    theme_color: shop ? '#ffffff' : '#7E22CE',
     lang: 'th',
     icons: [
       { src: '/api/pwa/icon?s=192', sizes: '192x192', type: 'image/png', purpose: 'any' },

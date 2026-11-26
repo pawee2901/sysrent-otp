@@ -303,3 +303,15 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 @keyframes music-spin { to { transform:rotate(360deg); } }
 @keyframes music-bar { 0%,100% { height:4px; } 50% { height:14px; } }
 .loadbox svg.al, .waitbox svg.al { margin:0 auto; }
+
+/* ปุ่มลอย "ดาวน์โหลดแอป" หน้าลูกค้า (components/InstallFab.tsx) — มุมขวาล่าง ไม่ทับปุ่มเพลง (ซ้ายล่าง) */
+.install-fab { position:fixed; right:16px; bottom:16px; z-index:30; display:flex; align-items:center; gap:8px; padding:8px 16px 8px 8px; border:0; border-radius:999px; background:#111827; color:#fff; font:inherit; font-size:13px; font-weight:700; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,.22); transition:transform .15s, background .2s; }
+.install-fab:hover { background:#000; } .install-fab:active { transform:scale(.96); }
+.install-ic { width:30px; height:30px; border-radius:999px; background:#fff; color:#111827; display:flex; align-items:center; justify-content:center; font-size:13px; }
+.linepop-bg { position:fixed; inset:0; z-index:60; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:16px; }
+.linepop { width:100%; max-width:360px; background:#fff; color:#111827; border-radius:24px; padding:22px 20px 16px; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,.3); }
+.linepop-ic { font-size:34px; line-height:1; }
+.linepop h3 { margin:10px 0 6px; font-size:17px; font-weight:800; }
+.linepop p { margin:0; font-size:13px; color:#4b5563; line-height:1.55; }
+.linepop ol { margin:12px auto 0; padding-left:20px; text-align:left; font-size:13px; color:#374151; max-width:280px; line-height:1.7; }
+.linepop-later { margin-top:8px; width:100%; padding:8px; border:0; background:none; color:#6b7280; font:inherit; font-size:13px; cursor:pointer; }

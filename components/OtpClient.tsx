@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EffectLayer, LoaderArt, ThemeBackdrop, resolveTheme } from '@/components/addons/AddonArt';
 import { MusicPlayer } from '@/components/addons/MusicPlayer';
+import { InstallFab } from '@/components/InstallFab';
 import { SHOP_TEXTS, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
@@ -153,6 +154,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
       {theme && <ThemeBackdrop theme={theme} />}
       {theme && <EffectLayer theme={theme} />}
       {addons?.music && <MusicPlayer url={addons.music.url} title={addons.music.title} />}
+      <InstallFab />
       {toast && <div className="toast">{toast}</div>}
       <div className="otp-inner">
         <div className="otp-head">
