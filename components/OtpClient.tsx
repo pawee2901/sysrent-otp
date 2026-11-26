@@ -129,6 +129,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     setStatus(''); setScreen('result'); setEmails(first); setDetail(first[0]); setShowPreview(false);
 
     // ค้นซ้ำอัตโนมัติทุก 5 วินาที — พอมีเมล/รหัสใหม่เข้ามา อัปเดตให้เห็นทันที (กันค้างรหัสเดิม)
+    // เว็บที่ใช้รหัสยืนยัน (รหัส 4 หลัก / แยกจอ): ไม่ค้นซ้ำอัตโนมัติ — อีเมลเดียวหลายคนใช้ ค้างหน้าไว้แล้วรหัสของคนอื่นจะเด้งขึ้นมาเอง
+    // ต้องการรหัสใหม่ = กดย้อนกลับแล้วกดค้นหาอีกครั้ง (นับโควตาตามจริง)
+    if (needPin) return;
     poll.current = setInterval(async () => {
       const items = await query(app.id, acc, true);
       if (!items || items.length === 0) return;
@@ -245,7 +248,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
               <div className="result-body">
                 <div className="inbox-hd">
                   <span>📨 กล่องจดหมายเข้าล่าสุด</span>
-                  <span className="live"><span className="dot pulse" />สืบค้นสดอัตโนมัติ (5s)</span>
+                  {!needPin && <span className="live"><span className="dot pulse" />สืบค้นสดอัตโนมัติ (5s)</span>}
                 </div>
                 <div className="maillist">
                   {emails.length === 0 ? (

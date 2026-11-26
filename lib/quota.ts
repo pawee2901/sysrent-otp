@@ -32,7 +32,7 @@ export async function usedCount(accountId: string, who: string, period: Period):
  * ใช้โควตากับผลค้นหา: ส่งกลับเฉพาะฉบับล่าสุด (1 ครั้ง = 1 รหัส)
  * ฉบับนี้เคยได้ไปแล้ว → ไม่นับ · ครบโควตา → full · ยังไม่รัน 0043 → ไม่จำกัด
  */
-export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[]): Promise<{ hits: OtpHit[]; quota?: Quota; full?: boolean }> {
+export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[], poll = false): Promise<{ hits: OtpHit[]; quota?: Quota; full?: boolean }> {
   if (!cred.limit || !hits.length) return { hits };
   const top = hits[0];
   const key = keyOf(top);
@@ -42,6 +42,7 @@ export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[]): 
   const used = (await usedCount(cred.accountId, cred.who, cred.period)) ?? 0;
   const quota = { used, limit: cred.limit, period: cred.period };
   if (seen) return { hits: [top], quota };
+  if (poll) return { hits: [], quota };   // ค้นซ้ำอัตโนมัติไม่ให้รหัสใหม่ (ไม่นับโควตา) — ต้องกดค้นหาเอง
   if (used >= cred.limit) return { hits: [], quota, full: true };
   await db.from('otp_uses').upsert({ tenant_id: tenantId, account_id: cred.accountId, who: cred.who, mail_key: key },
     { onConflict: 'account_id,who,mail_key', ignoreDuplicates: true });

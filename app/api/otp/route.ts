@@ -196,7 +196,7 @@ export async function POST(req: Request) {
   // จำกัดจำนวนรหัสต่อคน: ได้ทีละฉบับล่าสุด · เจอฉบับเดิมไม่นับ · ครบแล้วไม่ให้รหัสใหม่
   let quota: Quota | undefined;
   if (cred?.limit) {
-    const q = await applyQuota(tenant.id, cred, hits);
+    const q = await applyQuota(tenant.id, cred, hits, poll);
     if (q.full && q.quota) return NextResponse.json({ error: quotaFullMsg(q.quota), quota_full: true, quota: q.quota }, { status: 429 });
     hits = q.hits; quota = q.quota;
   }
