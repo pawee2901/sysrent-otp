@@ -20,7 +20,6 @@ const btn = 'text-[11px] font-bold px-3 py-1.5 rounded-lg disabled:opacity-60';
 
 export function MailboxExtras({ box, toast }: { box: Box; toast: (t: string) => void }) {
   const [mode, setMode] = useState<'' | 'pass'>('');
-  const [inbox, setInbox] = useState(false);
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const imap = box.provider !== 'graph' && box.provider !== 'maily';
@@ -34,6 +33,7 @@ export function MailboxExtras({ box, toast }: { box: Box; toast: (t: string) => 
     setPw(''); setMode(''); toast('เปลี่ยนรหัสผ่านเรียบร้อย — ระบบล็อกอินด้วยรหัสใหม่ผ่านแล้ว');
   }
 
+  if (!imap) return null;   // Hotmail / Maily ไม่มี App Password
   return (
     <div className="space-y-1.5">
       {mode === 'pass' && (
@@ -52,12 +52,24 @@ export function MailboxExtras({ box, toast }: { box: Box; toast: (t: string) => 
       )}
       {mode === '' && (
         <div className="flex items-center gap-3">
-          <button type="button" onClick={() => setInbox(true)} className={linkBtn}><i className="fa-regular fa-envelope-open" />กล่องข้อความ</button>
           {imap && <button type="button" onClick={() => setMode('pass')} className={linkBtn}><i className="fa-solid fa-key" />แก้ไขรหัสผ่าน</button>}
         </div>
       )}
-      {inbox && <InboxModal box={box} onClose={() => setInbox(false)} />}
     </div>
+  );
+}
+
+/** ปุ่ม "✉ ข้อความ" บนหัวการ์ดอีเมล (ก่อนปุ่มลบ) → เปิดกล่องข้อความของอีเมลนี้ */
+export function InboxButton({ box }: { box: Box }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} title="ดูเมลทั้งหมดที่เข้ากล่องนี้ (3 วันล่าสุด)"
+        className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-bold text-gray-500 hover:text-purple-600 hover:bg-purple-50 transition-all">
+        <i className="fa-regular fa-envelope" />ข้อความ
+      </button>
+      {open && <InboxModal box={box} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 

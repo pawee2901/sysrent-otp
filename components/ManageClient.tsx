@@ -10,7 +10,7 @@ import { AddonsTab, type AddonsData } from '@/components/addons/AddonsTab';
 import { RenewTab } from '@/components/renew/RenewTab';
 import { AppInstallBanner, AppInstallCard } from '@/components/AppInstall';
 import { ScreensPanel } from '@/components/ScreensPanel';
-import { MailboxExtras } from '@/components/MailboxExtras';
+import { InboxButton, MailboxExtras } from '@/components/MailboxExtras';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
@@ -471,10 +471,11 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
                     <Switch on={r.box.active} onChange={(v) => setActive(r, v)} />
+                    <InboxButton box={r.box} />
                     <button type="button" onClick={() => remove(r)} title="ลบอีเมลนี้" className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center transition-all"><i className="fa-regular fa-trash-can text-xs" /></button>
                   </div>
                 </div>
-                {/* กล่องข้อความ (เมลล่าสุดทั้งหมด) + แก้ App Password */}
+                {/* แก้ App Password (Gmail / IMAP) */}
                 <MailboxExtras box={r.box} toast={toast} />
                 <div className="flex flex-wrap items-center gap-1.5">
                   {isMaily(r.box) && <button type="button" onClick={() => setMailyPin(r)} title="PIN 6 หลักของกล่องนี้ใน maily.space (ถ้ากล่องตั้ง PIN ไว้)"
