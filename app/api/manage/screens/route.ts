@@ -16,10 +16,11 @@ export const dynamic = 'force-dynamic';
 const UUID = /^[0-9a-f-]{36}$/i;
 const MAX_SCREENS = 30;
 const limit = z.coerce.number().int().min(0).max(1000);
-const period = z.enum(['day', 'month']);
+const period = z.enum(['day', 'month', 'total']);
 
 function dbError(e: { code?: string; message: string }) {
   const schemaErr = e.code === '42P01' || e.code === '42703' || /does not exist|schema cache/i.test(e.message);
+  if (e.code === '23514') return NextResponse.json({ error: 'แบบ "ล็อกจนกว่าแอดมินเพิ่มให้" ยังใช้ไม่ได้ — แจ้งแอดมิน SysRent ให้รัน 0047_otp_limit_total.sql' }, { status: 500 });
   if (e.code === '23505') return NextResponse.json({ error: 'รหัสนี้มีจออื่นใช้อยู่แล้ว — ตั้งรหัสไม่ให้ซ้ำกัน' }, { status: 400 });
   return NextResponse.json({ error: schemaErr ? 'ยังไม่ได้สร้างตารางรหัสแยกจอ — แจ้งแอดมิน SysRent ให้รัน 0043_otp_screens.sql' : 'บันทึกไม่สำเร็จ' }, { status: 500 });
 }
@@ -50,7 +51,7 @@ export async function GET(req: Request) {
   const [{ data, error }, main, uses] = await Promise.all([
     db.from('otp_screens').select(COLS).eq('account_id', id).eq('tenant_id', g.t.id).order('created_at'),
     db.from('otp_accounts').select('use_limit, limit_period').eq('id', id).eq('tenant_id', g.t.id).maybeSingle(),
-    db.from('otp_uses').select('who, used_at').eq('account_id', id).eq('tenant_id', g.t.id).gte('used_at', monthStart < dayStart ? monthStart : dayStart).limit(5000),
+    db.from('otp_uses').select('who, used_at').eq('account_id', id).eq('tenant_id', g.t.id).limit(20000),   // ทั้งหมด (แบบ total นับตั้งแต่แรก)
   ]);
   if (main.error || error) {
     if (!main.data && !main.error) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
@@ -58,7 +59,8 @@ export async function GET(req: Request) {
   }
   if (!main.data) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
   const rows = (uses.data ?? []) as { who: string; used_at: string }[];
-  const count = (who: string, p: 'day' | 'month') => rows.filter((u) => u.who === who && u.used_at >= (p === 'day' ? dayStart : monthStart)).length;
+  const since = { day: dayStart, month: monthStart, total: '' } as const;
+  const count = (who: string, p: 'day' | 'month' | 'total') => rows.filter((u) => u.who === who && u.used_at >= since[p]).length;
   const mainLimit = Number(main.data.use_limit ?? 0), mainPeriod = periodOf(main.data.limit_period);
   return NextResponse.json({
     ready: true,

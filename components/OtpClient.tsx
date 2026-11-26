@@ -66,7 +66,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   const [errMsg, setErrMsg] = useState('');
   const [badImg, setBadImg] = useState<Set<string>>(() => new Set());   // รูปแอปที่โหลดไม่ขึ้น
   // จำกัดจำนวนรหัสต่อคน (ร้านตั้งให้รหัสหลัก / รหัสแยกจอ) — ได้รหัสใหม่กี่ครั้งแล้วในรอบนี้
-  const [quota, setQuota] = useState<{ used: number; limit: number; period: 'day' | 'month' } | null>(null);
+  const [quota, setQuota] = useState<{ used: number; limit: number; period: 'day' | 'month' | 'total' } | null>(null);
   const [quotaMsg, setQuotaMsg] = useState('');
   const [emails, setEmails] = useState<Hit[]>([]);
   const [detail, setDetail] = useState<Hit | null>(null);
@@ -242,7 +242,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
               <button className="backbtn" onClick={backToSearch}>← ย้อนกลับ</button>
               <span className="who">{email}</span>
             </div>
-            {quota && <div style={{ margin: '10px 16px 0', padding: '6px 10px', borderRadius: 10, background: quota.used >= quota.limit ? '#fef2f2' : '#ecfdf5', color: quota.used >= quota.limit ? '#be123c' : '#047857', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>รับรหัสแล้ว {quota.used}/{quota.limit} ครั้ง{quota.period === 'day' ? 'วันนี้' : 'เดือนนี้'}</div>}
+            {quota && <div style={{ margin: '10px 16px 0', padding: '6px 10px', borderRadius: 10, background: quota.used >= quota.limit ? '#fef2f2' : '#ecfdf5', color: quota.used >= quota.limit ? '#be123c' : '#047857', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>รับรหัสแล้ว {quota.used}/{quota.limit} ครั้ง{quota.period === 'day' ? 'วันนี้' : quota.period === 'month' ? 'เดือนนี้' : ''}</div>}
             {quotaMsg && <div className="errbox" style={{ margin: '0 16px 12px' }}>{quotaMsg}</div>}
             {!detail ? (
               <div className="result-body">

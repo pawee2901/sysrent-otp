@@ -6,11 +6,11 @@ import { ACCESS_LABEL, type AccessType } from '@/lib/access';
  * รหัสแยกจอ + จำกัดจำนวนรหัสต่อคน (หน้าต่าง "ลูกค้ายืนยันด้วยอะไร" ในแท็บอีเมล)
  * เช่น Disney+ 1 อีเมล 4 จอ → ตั้งรหัส 4 หลักแยกให้แต่ละจอ + จำกัดได้วันละกี่รหัส
  */
-type Period = 'day' | 'month';
+type Period = 'day' | 'month' | 'total';
 type Screen = { id: string; label: string; pin: string; use_limit: number; limit_period: Period; active: boolean; used: number };
 type Main = { use_limit: number; limit_period: Period; used: number };
 
-const PER: Record<Period, string> = { day: 'ต่อวัน', month: 'ต่อเดือน' };
+const PER: Record<Period, string> = { day: 'ต่อวัน', month: 'ต่อเดือน', total: 'ล็อกจนกว่าแอดมินเพิ่ม' };
 const inp = 'rounded-lg border border-gray-200 px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-purple-600';
 
 async function call(method: string, body?: unknown, qs = '') {
@@ -22,7 +22,7 @@ async function call(method: string, body?: unknown, qs = '') {
 function Usage({ used, limit, period }: { used: number; limit: number; period: Period }) {
   if (!limit) return <span className="text-[10px] text-gray-400">ไม่จำกัด</span>;
   const full = used >= limit;
-  return <span className={`text-[10px] font-bold ${full ? 'text-rose-600' : 'text-emerald-600'}`}>ใช้ {used}/{limit} {period === 'day' ? 'วันนี้' : 'เดือนนี้'}</span>;
+  return <span className={`text-[10px] font-bold ${full ? 'text-rose-600' : 'text-emerald-600'}`}>ใช้ {used}/{limit} {period === 'day' ? 'วันนี้' : period === 'month' ? 'เดือนนี้' : ''}</span>;
 }
 
 function LimitInput({ limit, period, onLimit, onPeriod }: { limit: string; period: Period; onLimit: (v: string) => void; onPeriod: (p: Period) => void }) {
@@ -30,7 +30,7 @@ function LimitInput({ limit, period, onLimit, onPeriod }: { limit: string; perio
     <span className="inline-flex items-center gap-1">
       <input className={`${inp} w-14 text-center`} inputMode="numeric" value={limit} placeholder="0" onChange={(e) => onLimit(e.target.value.replace(/\D/g, '').slice(0, 4))} aria-label="จำนวนรหัสสูงสุด" />
       <select className={inp} value={period} onChange={(e) => onPeriod(e.target.value as Period)} aria-label="รอบการนับ">
-        <option value="day">ครั้ง/วัน</option><option value="month">ครั้ง/เดือน</option>
+        <option value="total">ครั้ง (ล็อกจนกว่าแอดมินเพิ่ม)</option><option value="day">ครั้ง/วัน</option><option value="month">ครั้ง/เดือน</option>
       </select>
     </span>
   );
@@ -42,6 +42,8 @@ function ScreenRow({ s, type, onSaved, onDeleted, onErr }: { s: Screen; type: Ac
   const [limit, setLimit] = useState(String(s.use_limit || ''));
   const [period, setPeriod] = useState<Period>(s.limit_period);
   const [busy, setBusy] = useState(false);
+  // กด +1 / บันทึกแล้ว → ค่าในช่องตามค่าจริงที่บันทึก (ไม่ขึ้นปุ่มบันทึกค้าง)
+  useEffect(() => { setLimit(String(s.use_limit || '')); setPeriod(s.limit_period); }, [s.use_limit, s.limit_period]);
   const dirty = label !== s.label || pin !== s.pin || Number(limit || 0) !== s.use_limit || period !== s.limit_period;
   async function patch(f: Record<string, unknown>) {
     setBusy(true);
@@ -71,6 +73,8 @@ function ScreenRow({ s, type, onSaved, onDeleted, onErr }: { s: Screen; type: Ac
       <div className="flex items-center justify-between gap-1.5 flex-wrap">
         <LimitInput limit={limit} period={period} onLimit={setLimit} onPeriod={setPeriod} />
         <Usage used={s.used} limit={s.use_limit} period={s.limit_period} />
+        {s.use_limit > 0 && !dirty && <button type="button" disabled={busy} onClick={() => patch({ use_limit: s.use_limit + 1 })} title="ให้ขอรหัสได้เพิ่มอีก 1 ครั้ง"
+          className="text-[10px] font-black px-2 py-1 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-60">+1</button>}
         {dirty && <button type="button" disabled={busy} onClick={() => patch({ label, pin, use_limit: Number(limit || 0), limit_period: period })}
           className="text-[10px] font-bold px-3 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-60">บันทึก</button>}
       </div>
@@ -94,7 +98,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
   const [nLabel, setNLabel] = useState('');
   const [nPin, setNPin] = useState('');
   const [nLimit, setNLimit] = useState('');
-  const [nPeriod, setNPeriod] = useState<Period>('day');
+  const [nPeriod, setNPeriod] = useState<Period>('total');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const errRef = useRef(onErr);
@@ -112,7 +116,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
       if (error) { errRef.current(error); return; }
       setState(j as Loaded);
       setMainLimit(j.main?.use_limit ? String(j.main.use_limit) : '');
-      setMainPeriod(j.main?.limit_period === 'month' ? 'month' : 'day');
+      setMainPeriod(j.main?.limit_period === 'month' || j.main?.limit_period === 'total' ? j.main.limit_period : 'day');
     });
     return () => { off = true; };
   }, [accountId]);
@@ -122,13 +126,16 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
 
   const flash = (t: string) => { setNote(t); setTimeout(() => setNote(''), 2500); };
 
-  async function saveMain() {
+  async function saveMain(plusOne = false) {
     setBusy(true);
-    const { j, error } = await call('PUT', { account_id: accountId, use_limit: Number(mainLimit || 0), limit_period: mainPeriod });
+    const lim = plusOne ? (state?.main.use_limit ?? 0) + 1 : Number(mainLimit || 0);
+    const per = plusOne ? state?.main.limit_period ?? mainPeriod : mainPeriod;
+    const { j, error } = await call('PUT', { account_id: accountId, use_limit: lim, limit_period: per });
     setBusy(false);
     if (error) { onErr(error); return; }
     setState((s) => s && { ...s, main: j.main as Main });
-    flash('บันทึกการจำกัดแล้ว');
+    setMainLimit(lim ? String(lim) : ''); setMainPeriod(per);
+    flash(plusOne ? 'เพิ่มสิทธิ์ขอรหัสอีก 1 ครั้งแล้ว' : 'บันทึกการจำกัดแล้ว');
   }
   async function add() {
     setBusy(true);
@@ -153,8 +160,10 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
           <span className="text-[11px] font-bold text-gray-700">จำกัดรหัสหลัก</span>
           <LimitInput limit={mainLimit} period={mainPeriod} onLimit={setMainLimit} onPeriod={setMainPeriod} />
           <Usage used={main.used} limit={main.use_limit} period={main.limit_period} />
+          {main.use_limit > 0 && Number(mainLimit || 0) === main.use_limit && mainPeriod === main.limit_period &&
+            <button type="button" disabled={busy} onClick={() => saveMain(true)} title="ให้ขอรหัสได้เพิ่มอีก 1 ครั้ง" className="text-[10px] font-black px-2 py-1 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-60">+1</button>}
           {(Number(mainLimit || 0) !== main.use_limit || mainPeriod !== main.limit_period) &&
-            <button type="button" disabled={busy} onClick={saveMain} className="text-[10px] font-bold px-3 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-60">บันทึก</button>}
+            <button type="button" disabled={busy} onClick={() => saveMain()} className="text-[10px] font-bold px-3 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-60">บันทึก</button>}
         </div>
       ) : (
         <p className="text-[10px] text-amber-700 bg-amber-50 rounded-lg px-2 py-1.5">แยกจอแล้ว: รหัสหลักด้านบนใช้ขอ OTP ไม่ได้ ลูกค้าแต่ละจอกรอกรหัสของจอตัวเอง</p>
@@ -183,7 +192,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
         </div>
       </div>
       {note && <p className="text-[11px] text-emerald-600 font-bold text-center" role="status">{note}</p>}
-      <p className="text-[10px] text-gray-400">{PER.day}: เริ่มนับใหม่เที่ยงคืน · {PER.month}: เริ่มนับใหม่วันที่ 1 (เวลาไทย)</p>
+      <p className="text-[10px] text-gray-400">ล็อกจนกว่าแอดมินเพิ่ม: ครบแล้วล็อกไว้ กด +1 เพื่อให้ขอรหัสได้อีกครั้ง · {PER.day}: เริ่มนับใหม่เที่ยงคืน · {PER.month}: เริ่มนับใหม่วันที่ 1 (เวลาไทย)</p>
     </div>
   );
 }

@@ -6,15 +6,16 @@ import type { OtpHit } from '@/lib/imap';
  * จำกัดจำนวนรหัสต่อคน (รหัสหลักของอีเมล หรือรหัสแยกจอ) — ตาราง otp_uses (0043)
  * นับ "รหัสใหม่" ที่ลูกค้าได้รับ · ครบแล้วล็อกการกดค้นหา (app/api/otp) — ยังไม่ครบ กดซ้ำเจอฉบับเดิมไม่นับเพิ่ม
  */
-export type Period = 'day' | 'month';
+export type Period = 'day' | 'month' | 'total';   // total = ล็อกจนกว่าแอดมินเพิ่มให้ (ไม่รีเซ็ตเอง · 0047)
 export type Cred = { accountId: string; who: string; limit: number; period: Period; label: string };
 export type Quota = { used: number; limit: number; period: Period };
 
-export const periodOf = (v: unknown): Period => (v === 'month' ? 'month' : 'day');
-export const PERIOD_LABEL: Record<Period, string> = { day: 'วันนี้', month: 'เดือนนี้' };
+export const periodOf = (v: unknown): Period => (v === 'month' || v === 'total' ? v : 'day');
+export const PERIOD_LABEL: Record<Period, string> = { day: 'วันนี้', month: 'เดือนนี้', total: 'ทั้งหมด' };
 
 /** เวลาเริ่มรอบ (เที่ยงคืนวันนี้ / วันที่ 1 ของเดือน ตามเวลาไทย) */
 export function periodStart(period: Period, now = new Date()): Date {
+  if (period === 'total') return new Date(0);
   const th = new Date(now.getTime() + 7 * 3_600_000);
   const d = Date.UTC(th.getUTCFullYear(), th.getUTCMonth(), period === 'month' ? 1 : th.getUTCDate());
   return new Date(d - 7 * 3_600_000);
@@ -46,11 +47,11 @@ export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[], p
   if (used >= cred.limit) return { hits: [], quota, full: true };
   await db.from('otp_uses').upsert({ tenant_id: tenantId, account_id: cred.accountId, who: cred.who, mail_key: key },
     { onConflict: 'account_id,who,mail_key', ignoreDuplicates: true });
-  // ล้างประวัติเก่ากว่า 40 วัน (นาน ๆ ครั้ง)
-  if (Math.random() < 0.02) void db.from('otp_uses').delete().eq('tenant_id', tenantId).lt('used_at', new Date(Date.now() - 40 * 86_400_000).toISOString()).then(() => {}, () => {});
+  // ไม่ลบประวัติเก่า — แบบ "ล็อกจนกว่าแอดมินเพิ่มให้" นับจากประวัติทั้งหมด (ลบแล้วจะปลดล็อกเอง)
   return { hits: [top], quota: { ...quota, used: used + 1 } };
 }
 
 export function quotaFullMsg(q: Quota): string {
+  if (q.period === 'total') return `🔒 รหัสนี้รับ OTP ครบ ${q.limit} ครั้งแล้ว — กรุณาติดต่อแอดมินร้านเพื่อขอเพิ่มสิทธิ์รับรหัสค่ะ`;
   return `🔒 รหัสนี้รับ OTP ครบ ${q.limit} ครั้งของ${PERIOD_LABEL[q.period]}แล้ว (เริ่มนับใหม่${q.period === 'day' ? 'เที่ยงคืน' : 'วันที่ 1 ของเดือนหน้า'}) — หากต้องการเพิ่ม กรุณาติดต่อแอดมินร้านค่ะ`;
 }
