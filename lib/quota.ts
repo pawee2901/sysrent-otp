@@ -51,6 +51,28 @@ export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[], p
   return { hits: [top], quota: { ...quota, used: used + 1 } };
 }
 
+/**
+ * ปุ่ม "รีรหัส OTP": หลังได้รหัสไปแล้ว ขอรหัสใหม่ได้อีก 1 ครั้งภายใน RETRY_MIN นาที โดยไม่นับโควตา
+ * (เช่น รหัสแรกหมดอายุ / ลูกค้ากดขอซ้ำจากแอป) · บันทึกใน otp_uses ด้วย who = "<who>:retry" (ไม่ถูกนับใน usedCount)
+ */
+export const RETRY_MIN = 5;
+export async function applyRetry(tenantId: string, cred: Cred, hits: OtpHit[]): Promise<{ hits: OtpHit[]; error?: string; waiting?: boolean }> {
+  const db = admin();
+  const { data: last } = await db.from('otp_uses').select('mail_key, used_at').eq('account_id', cred.accountId).eq('who', cred.who)
+    .order('used_at', { ascending: false }).limit(1).maybeSingle();
+  if (!last || Date.now() - new Date(last.used_at as string).getTime() > RETRY_MIN * 60_000) {
+    return { hits: [], error: `รีรหัส OTP ได้ภายใน ${RETRY_MIN} นาทีหลังได้รหัสเท่านั้น — กรุณาติดต่อแอดมินร้านค่ะ` };
+  }
+  const { count } = await db.from('otp_uses').select('id', { count: 'exact', head: true })
+    .eq('account_id', cred.accountId).eq('who', `${cred.who}:retry`).gte('used_at', last.used_at as string);
+  if ((count ?? 0) > 0) return { hits: [], error: 'รีรหัส OTP ได้แค่ 1 ครั้ง — ใช้ไปแล้ว กรุณาติดต่อแอดมินร้านค่ะ' };
+  const top = hits[0];
+  if (!top || keyOf(top) === last.mail_key) return { hits: [], waiting: true };   // ยังไม่มีรหัสใหม่ → ยังไม่ใช้สิทธิ์รี
+  await db.from('otp_uses').upsert({ tenant_id: tenantId, account_id: cred.accountId, who: `${cred.who}:retry`, mail_key: keyOf(top) },
+    { onConflict: 'account_id,who,mail_key', ignoreDuplicates: true });
+  return { hits: [top] };
+}
+
 export function quotaFullMsg(q: Quota): string {
   if (q.period === 'total') return `🔒 รหัสนี้รับ OTP ครบ ${q.limit} ครั้งแล้ว — กรุณาติดต่อแอดมินร้านเพื่อขอเพิ่มสิทธิ์รับรหัสค่ะ`;
   return `🔒 รหัสนี้รับ OTP ครบ ${q.limit} ครั้งของ${PERIOD_LABEL[q.period]}แล้ว (เริ่มนับใหม่${q.period === 'day' ? 'เที่ยงคืน' : 'วันที่ 1 ของเดือนหน้า'}) — หากต้องการเพิ่ม กรุณาติดต่อแอดมินร้านค่ะ`;

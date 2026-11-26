@@ -8,7 +8,7 @@ import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from
 import { notifyShopOtp } from '@/lib/notify';
 import { deviceLabel } from '@/lib/device';
 import { ACCESS_LABEL, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
-import { applyQuota, periodOf, quotaFullMsg, usedCount, type Cred, type Quota } from '@/lib/quota';
+import { applyQuota, applyRetry, periodOf, quotaFullMsg, usedCount, type Cred, type Quota } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -19,6 +19,7 @@ const schema = z.object({
   pin: z.string().trim().max(120).optional(),       // รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน (ตามที่ร้านตั้งให้อีเมลนี้)
   pinType: z.enum(['pin', 'username', 'email']).optional(),
   poll: z.boolean().optional(),   // หน้ารหัสค้นซ้ำอัตโนมัติ (ไม่นับเป็นการค้นหาของลูกค้า)
+  retry: z.boolean().optional(),  // ปุ่ม "รีรหัส OTP" บนหน้ารหัส: ขอรหัสใหม่ได้อีก 1 ครั้ง (ไม่นับโควตา)
   device: z.object({ model: z.string().max(80).optional(), platform: z.string().max(40).optional(), platformVersion: z.string().max(40).optional() }).optional(),
 });
 
@@ -137,8 +138,9 @@ export async function POST(req: Request) {
 
   // กันเรียกถี่ (ค้นซ้ำอัตโนมัติมีเพดานของตัวเอง ไม่กินโควตา 6 ครั้ง/นาที ของลูกค้า)
   const poll = parsed.data.poll === true;
+  const retry = !poll && parsed.data.retry === true && !!cred?.limit;
   // ครบจำนวนรหัสของรอบนี้แล้ว → ล็อกการกดค้นหาทันที (ไม่ต้องอ่านกล่องเมล) · การค้นซ้ำอัตโนมัติบนหน้ารหัสยังแสดงรหัสเดิมที่ได้ไปแล้วได้
-  if (cred?.limit && !poll) {
+  if (cred?.limit && !poll && !retry) {
     const used = await usedCount(cred.accountId, cred.who, cred.period);
     if (used !== null && used >= cred.limit) {
       const q = { used, limit: cred.limit, period: cred.period };
@@ -195,7 +197,12 @@ export async function POST(req: Request) {
 
   // จำกัดจำนวนรหัสต่อคน: ได้ทีละฉบับล่าสุด · เจอฉบับเดิมไม่นับ · ครบแล้วไม่ให้รหัสใหม่
   let quota: Quota | undefined;
-  if (cred?.limit) {
+  if (retry && cred) {
+    const r = await applyRetry(tenant.id, cred, hits);
+    if (r.error) return NextResponse.json({ error: r.error, retry_used: true }, { status: 429 });
+    if (r.waiting) return NextResponse.json({ error: 'ยังไม่มีรหัสใหม่ — กดขอรหัสจากแอปก่อน แล้วกด "รีรหัส OTP" อีกครั้ง (ยังไม่เสียสิทธิ์)' }, { status: 404 });
+    hits = r.hits;
+  } else if (cred?.limit) {
     const q = await applyQuota(tenant.id, cred, hits, poll);
     if (q.full && q.quota) return NextResponse.json({ error: quotaFullMsg(q.quota), quota_full: true, quota: q.quota }, { status: 429 });
     hits = q.hits; quota = q.quota;
