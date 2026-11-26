@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { postDiscord } from '@/lib/notify';
+import { pushShop } from '@/lib/push';
 import { renderMsg, type MsgKey } from '@/lib/renew-messages';
 
 /**
@@ -175,6 +176,7 @@ export async function notifyAdmin(ctx: Ctx, title: string, lines: string[] = [])
   const text = `🔔 ${title}\n${lines.join('\n')}`.slice(0, 4900);
   await Promise.all([
     ...(admins ?? []).map((a) => linePush(ctx, a.line_user_id as string, [lineText(text)])),
+    pushShop(ctx.shop.id, { title: `🔁 ${title}`, body: lines.join(' · ') || 'ระบบแจ้งต่อเมล', tag: 'renew' }).catch(() => 0),
     t?.notify_discord ? postDiscord(t.notify_discord as string, { title: `🔁 แจ้งต่อเมล — ${title}`.slice(0, 250), description: lines.join('\n').slice(0, 3900), color: 0xec4899 }) : null,
   ]);
 }
@@ -293,6 +295,25 @@ export async function extend(ctx: Ctx, c: Customer, packageId: string | null, da
     reminded_for: null, lapsed_for: null, removed_at: null, status: 'active', updated_at: new Date().toISOString(),
   }).eq('id', c.id).eq('tenant_id', ctx.shop.id);
   return exp;
+}
+
+/**
+ * แถบเตือนในหลังบ้าน (ขึ้นทุกครั้งจนกว่าจะแก้): ซื้อฟังก์ชันแจ้งต่อเมลแล้วแต่ยังไม่เชื่อม LINE OA ของร้าน
+ * และ/หรือ มีลูกค้าที่ยังไม่ผูก LINE (ระบบส่งเตือนก่อนหมดอายุไม่ได้) · null = ไม่ต้องเตือน / ยังไม่มีตาราง
+ */
+export async function renewAlert(tenantId: string): Promise<{ lineMissing: boolean; unlinked: number } | null> {
+  try {
+    if (!(await renewAddon(tenantId)).live) return null;
+    const db = admin();
+    const [{ data: st, error: e1 }, { count, error: e2 }] = await Promise.all([
+      db.from('renew_settings').select('line_oa_id, line_token_enc, line_secret_enc').eq('tenant_id', tenantId).maybeSingle(),
+      db.from('renew_customers').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'active').is('line_user_id', null),
+    ]);
+    if (e1 || e2) return null;
+    const lineMissing = !st?.line_token_enc || !st?.line_secret_enc || !String(st?.line_oa_id ?? '').trim();
+    const unlinked = count ?? 0;
+    return lineMissing || unlinked ? { lineMissing, unlinked } : null;
+  } catch { return null; }
 }
 
 // ---------------------------------------------------------------- ข้อความที่ส่งให้ลูกค้า

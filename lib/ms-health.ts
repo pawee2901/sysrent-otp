@@ -2,6 +2,7 @@ import 'server-only';
 import { admin } from '@/lib/supabase';
 import { graphAccess, markGraphBox, tenantMsApp } from '@/lib/msgraph';
 import { postDiscord } from '@/lib/notify';
+import { pushShop } from '@/lib/push';
 
 export type HealthResult = { total: number; ok: number; broken: { email: string; error: string }[]; noApp?: boolean };
 
@@ -47,6 +48,7 @@ export async function checkAllTenants(): Promise<{ tenants: number; ok: number; 
     const r = await checkTenantGraph(id);
     ok += r.ok; broken += r.broken.length;
     if (!r.broken.length) continue;
+    await pushShop(id, { title: `⚠️ กล่อง Hotmail ต้องเชื่อมใหม่ ${r.broken.length} กล่อง`, body: r.broken.slice(0, 5).map((b) => b.email).join(', ') + ' — แตะเพื่อเชื่อมใหม่', tag: 'ms-health' }).catch(() => 0);
     const { data: t } = await db.from('otp_tenants').select('slug, notify_discord').eq('id', id).maybeSingle();
     if (!t?.notify_discord) continue;
     const list = r.broken.slice(0, 25).map((b) => `• ${b.email}`).join('\n') + (r.broken.length > 25 ? `\n… และอีก ${r.broken.length - 25} กล่อง` : '');

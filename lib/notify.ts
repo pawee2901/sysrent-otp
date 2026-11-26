@@ -1,5 +1,6 @@
 import 'server-only';
 import { admin } from '@/lib/supabase';
+import { pushShop } from '@/lib/push';
 
 /** ลิงก์ Webhook ของ Discord ที่รับได้ (กันร้านใส่ URL อื่นให้เซิร์ฟเวอร์ไปเรียก) */
 export const DISCORD_WEBHOOK_RE = /^https:\/\/(?:ptb\.|canary\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
@@ -49,8 +50,7 @@ export async function notifyShopOtp(tenantId: string, o: {
   if (recent.size > 5000) recent.clear();
   const { data } = await admin().from('otp_tenants').select('notify_discord').eq('id', tenantId).maybeSingle();
   const webhook = data?.notify_discord as string | null | undefined;
-  if (!webhook) return;
-  const s = await o.stats?.().catch(() => null);
+  const s = webhook ? await o.stats?.().catch(() => null) : null;
   const extra = [
     s ? `ค้นหาอีเมลนี้: วันนี้ ${s.today} ครั้ง · ทั้งหมด ${s.total} ครั้ง` : '',
     o.device ? `อุปกรณ์: ${o.device}` : '',
@@ -64,5 +64,9 @@ ${o.error}`, color: 0xc92a2a }
 พบรหัส ${o.found} รายการ`, color: 0x1e7a57 }
       : { title: `⚠️ ลูกค้าขอรหัส ${o.app} แต่ยังไม่พบ`, description: `อีเมล: ${o.account}
 ยังไม่มีอีเมลรหัสเข้ามาใน 15 นาทีล่าสุด`, color: 0xf5821f };
-  await postDiscord(webhook, { ...msg, description: msg.description + extra });
+  // แอปหลังบ้านในเครื่อง (Web Push) + Discord (ถ้าตั้งไว้)
+  await Promise.all([
+    pushShop(tenantId, { title: msg.title, body: o.error ? `${o.account} — อ่านกล่องอีเมลไม่ได้ เข้าหลังบ้านเพื่อแก้ไข` : msg.description.replace(/\s*\n\s*/g, ' · '), tag: o.error ? 'mailbox' : undefined }).catch(() => 0),
+    webhook ? postDiscord(webhook, { ...msg, description: msg.description + extra }) : null,
+  ]);
 }

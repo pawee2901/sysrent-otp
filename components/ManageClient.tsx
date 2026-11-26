@@ -8,6 +8,7 @@ import { GmailGuide, HotmailGuide } from '@/components/MailGuides';
 import { WhatsNew } from '@/components/WhatsNew';
 import { AddonsTab, type AddonsData } from '@/components/addons/AddonsTab';
 import { RenewTab } from '@/components/renew/RenewTab';
+import { AppInstallBanner, AppInstallCard } from '@/components/AppInstall';
 import { ScreensPanel } from '@/components/ScreensPanel';
 import { MailboxExtras } from '@/components/MailboxExtras';
 
@@ -46,7 +47,7 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, renewWarn = null, pushKey = '' }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -55,7 +56,9 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   screenCounts?: Record<string, number>; // จำนวนรหัสแยกจอของแต่ละอีเมล (otp_accounts.id → จำนวนจอ)
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
-  expiry?: { expiresAt: string | null; renewUrl: string };   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
+  expiry?: { expiresAt: string | null; renewUrl: string };
+  renewWarn?: { lineMissing: boolean; unlinked: number } | null;   // แถบเตือนระบบแจ้งต่อเมล (ยังไม่เชื่อม LINE)
+  pushKey?: string;   // VAPID public key — ว่าง = ระบบแจ้งเตือนเข้าเครื่องยังไม่เปิด   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('imap');
@@ -147,6 +150,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
         {expiry && <ExpiryBanner {...expiry} />}
+        {renewWarn && <RenewLineBanner {...renewWarn} onOpen={() => setTab('renew')} />}
+        {!demo && tab !== 'api' && <AppInstallBanner pushKey={pushKey} openSettings={() => setTab('api')} />}
         {demo && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-sm">
             <i className="fa-solid fa-eye text-amber-500 text-base" />
@@ -171,7 +176,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'renew' && <RenewTab toast={toast} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
-        {tab === 'api' && <><DiscordNotifyCard initial={discordWebhook} toast={toast} /><ApiTab tenant={tenant} limited={!!mailLimit} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
+        {tab === 'api' && <>{!demo && <AppInstallCard pushKey={pushKey} toast={toast} />}<DiscordNotifyCard initial={discordWebhook} toast={toast} /><ApiTab tenant={tenant} limited={!!mailLimit} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
@@ -1161,6 +1166,22 @@ function MsHealthBar({ toast, broken, onShowBroken }: { toast: (m: string) => vo
  * แถบเตือนต่ออายุเว็บ (หลังบ้านร้าน) — ลูกค้าแจ้งว่าไม่ได้รับแจ้งเตือน (ไม่ได้ผูก LINE / อีเมลตกสแปม) → เห็นทุกครั้งที่เข้าหลังบ้าน
  * ก่อนหมด 7 วัน = สีส้ม · เหลือ ≤ 1 วัน หรือหมดแล้ว (ยังใช้ได้อีก 2 วันก่อนระงับ) = สีแดง
  */
+/** แจ้งต่อเมล: ยังไม่เชื่อม LINE OA ของร้าน / มีลูกค้ายังไม่ผูก LINE — ขึ้นทุกครั้งที่เข้าหลังบ้าน จนกว่าจะแก้ (ปิดไม่ได้) */
+function RenewLineBanner({ lineMissing, unlinked, onOpen }: { lineMissing: boolean; unlinked: number; onOpen: () => void }) {
+  return (
+    <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-wrap items-center gap-3 shadow-sm" role="alert">
+      <i className="fa-brands fa-line text-[#06C755] text-2xl" />
+      <div className="flex-1 min-w-[200px] space-y-0.5">
+        {lineMissing && <p className="text-sm font-extrabold text-rose-800">ระบบแจ้งต่อเมลยังไม่ได้เชื่อม LINE OA ของร้าน</p>}
+        {lineMissing && <p className="text-xs text-rose-700">ลูกค้าจะไม่ได้รับแจ้งเตือนก่อนหมดอายุ — ใส่ Channel access token / Channel secret / LINE OA ID ที่แท็บแจ้งต่อเมล → ตั้งค่า</p>}
+        {unlinked > 0 && <p className={lineMissing ? 'text-xs font-bold text-rose-800' : 'text-sm font-extrabold text-rose-800'}>มีลูกค้า {unlinked} คนยังไม่ผูก LINE{lineMissing ? '' : ' — ระบบส่งเตือนก่อนหมดอายุให้ไม่ได้'}</p>}
+        {unlinked > 0 && !lineMissing && <p className="text-xs text-rose-700">ส่งรหัสผูกแชท (เช่น R12345) ให้ลูกค้าพิมพ์ในแชท LINE ร้าน — ดูรายชื่อที่ตัวกรอง &quot;ยังไม่ผูก LINE&quot;</p>}
+      </div>
+      <button type="button" onClick={onOpen} className="flex-shrink-0 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl">{lineMissing ? 'ไปเชื่อม LINE' : 'ดูรายชื่อ'}</button>
+    </div>
+  );
+}
+
 function ExpiryBanner({ expiresAt, renewUrl }: { expiresAt: string | null; renewUrl: string }) {
   const [now, setNow] = useState<number | null>(null);   // คำนวณหลังโหลดหน้า (เวลาเซิร์ฟเวอร์กับเครื่องลูกค้าต่างกัน → กัน hydration ไม่ตรง)
   useEffect(() => { setNow(Date.now()); }, []);

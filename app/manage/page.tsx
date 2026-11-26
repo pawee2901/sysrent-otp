@@ -10,6 +10,8 @@ import { headers } from 'next/headers';
 import { maskToken } from '@/lib/mask';
 import { cleanTexts } from '@/lib/shop-texts';
 import { addonCatalog, shopAddons } from '@/lib/addons';
+import { renewAlert } from '@/lib/renew';
+import { vapidPublicKey } from '@/lib/push';
 
 export const dynamic = 'force-dynamic';
 /** ไอคอนแท็บ = โลโก้ร้าน (เหมือนหน้าลูกค้า) */
@@ -17,7 +19,10 @@ export async function generateMetadata(): Promise<Metadata> {
   const t = await getTenant();
   return {
     title: t ? `หลังบ้าน — ${t.shop_name}` : 'ระบบจัดการหลังบ้าน Admin',
-    ...(t?.logo_path ? { icons: { icon: t.logo_path, apple: t.logo_path } } : {}),
+    // ติดตั้งหลังบ้านเป็นแอปในเครื่อง (รับแจ้งเตือน) — public/sw.js + app/api/pwa
+    manifest: '/api/pwa/manifest',
+    appleWebApp: { capable: true, title: t ? t.shop_name.slice(0, 12) : 'หลังบ้าน', statusBarStyle: 'default' },
+    icons: { ...(t?.logo_path ? { icon: t.logo_path } : {}), apple: '/api/pwa/icon?s=180' },
   };
 }
 
@@ -67,10 +72,13 @@ export default async function ManagePage() {
   const { data: scr } = await db.from('otp_screens').select('account_id').eq('tenant_id', t.id);
   const screenCounts: Record<string, number> = {};
   for (const s of (scr ?? []) as { account_id: string }[]) screenCounts[s.account_id] = (screenCounts[s.account_id] ?? 0) + 1;
+  const renewWarn = isDemoSlug(slug) ? null : await renewAlert(t.id);
 
   return (
     <ManageClient
       demo={isDemoSlug(slug)}
+      renewWarn={renewWarn}
+      pushKey={vapidPublicKey()}
       addons={{ catalog, owned: addonData.owned, settings: addonData.settings, icons: addonData.icons,
         apps: ((apps ?? []) as { id: string; name: string; logo_path: string | null }[]).map((a) => ({ id: a.id, name: a.name, logo_path: a.logo_path, premium_icon: premium.get(a.id) ?? '' })),
         buyUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/addons/${t.id}` }}
