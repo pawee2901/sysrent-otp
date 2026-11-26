@@ -4,7 +4,7 @@ import type { OtpHit } from '@/lib/imap';
 
 /**
  * จำกัดจำนวนรหัสต่อคน (รหัสหลักของอีเมล หรือรหัสแยกจอ) — ตาราง otp_uses (0043)
- * นับ "รหัสใหม่" ที่ลูกค้าได้รับ: กดค้นซ้ำแล้วเจอเมลฉบับเดิม ไม่นับเพิ่ม
+ * นับ "รหัสใหม่" ที่ลูกค้าได้รับ · ครบแล้วล็อกการกดค้นหา (app/api/otp) — ยังไม่ครบ กดซ้ำเจอฉบับเดิมไม่นับเพิ่ม
  */
 export type Period = 'day' | 'month';
 export type Cred = { accountId: string; who: string; limit: number; period: Period; label: string };
@@ -51,5 +51,5 @@ export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[]): 
 }
 
 export function quotaFullMsg(q: Quota): string {
-  return `รหัสนี้รับ OTP ครบ ${q.limit} ครั้งของ${PERIOD_LABEL[q.period]}แล้ว (เริ่มนับใหม่${q.period === 'day' ? 'เที่ยงคืน' : 'วันที่ 1 ของเดือนหน้า'}) — หากต้องการเพิ่ม กรุณาติดต่อแอดมินร้านค่ะ`;
+  return `🔒 รหัสนี้รับ OTP ครบ ${q.limit} ครั้งของ${PERIOD_LABEL[q.period]}แล้ว (เริ่มนับใหม่${q.period === 'day' ? 'เที่ยงคืน' : 'วันที่ 1 ของเดือนหน้า'}) — หากต้องการเพิ่ม กรุณาติดต่อแอดมินร้านค่ะ`;
 }

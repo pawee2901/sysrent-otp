@@ -145,7 +145,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
     <div className="border-t border-gray-100 pt-4 space-y-3">
       <div>
         <h4 className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5"><i className="fa-solid fa-tv text-purple-600" />แยกจอ / จำกัดจำนวนรหัส</h4>
-        <p className="text-[10px] text-gray-500 mt-0.5">เช่น 1 อีเมลขาย 4 จอ → ตั้ง{ACCESS_LABEL[type]}แยกให้แต่ละจอ และจำกัดว่าแต่ละคนรับ OTP ได้กี่ครั้ง (กดค้นซ้ำแล้วเจอรหัสเดิมไม่นับ · 0 = ไม่จำกัด)</p>
+        <p className="text-[10px] text-gray-500 mt-0.5">เช่น 1 อีเมลขาย 4 จอ → ตั้ง{ACCESS_LABEL[type]}แยกให้แต่ละจอ และจำกัดว่าแต่ละคนรับ OTP ได้กี่ครั้ง (ครบแล้วล็อก กดค้นหาไม่ได้จนเริ่มรอบใหม่ · 0 = ไม่จำกัด)</p>
       </div>
 
       {screens.length === 0 ? (
