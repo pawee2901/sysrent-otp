@@ -12,7 +12,7 @@ import { ScreensPanel } from '@/components/ScreensPanel';
 import { MailboxExtras } from '@/components/MailboxExtras';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
-export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean; note?: string };
+export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
 export type MAcc = { id: string; email: string; access_pin: string; access_type?: AccessType; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
@@ -233,7 +233,7 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
     if (f === '__maily') return isMaily(r.box);
     if (f === '__hotmail') return isHotmail(r.box);
     if (f === '__broken') return r.box.ms_status === 'broken';
-    if (f === '__nopin') return !r.acc?.access_pin;
+    if (f === '__nopin') return !r.acc?.access_pin && !(r.acc && screens[r.acc.id]);   // แยกจอแล้ว = มีรหัสแล้ว
     return (r.acc?.app_id && appIds.has(r.acc.app_id) ? r.acc.app_id : '__none') === f;
   };
   const filtered = rows.filter((r) => match(r, filter) && r.box.email.toLowerCase().includes(q.trim().toLowerCase()));
@@ -469,16 +469,16 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                     <button type="button" onClick={() => remove(r)} title="ลบอีเมลนี้" className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center transition-all"><i className="fa-regular fa-trash-can text-xs" /></button>
                   </div>
                 </div>
-                {/* ข้อความโน้ตของอีเมล + แก้ App Password */}
-                <MailboxExtras box={r.box} toast={toast} onNote={(note) => setBoxes((l) => l.map((b) => b.id === r.box.id ? { ...b, note } : b))} />
+                {/* กล่องข้อความ (เมลล่าสุดทั้งหมด) + แก้ App Password */}
+                <MailboxExtras box={r.box} toast={toast} />
                 <div className="flex flex-wrap items-center gap-1.5">
                   {isMaily(r.box) && <button type="button" onClick={() => setMailyPin(r)} title="PIN 6 หลักของกล่องนี้ใน maily.space (ถ้ากล่องตั้ง PIN ไว้)"
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${r.box.has_pin ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
                     <i className="fa-solid fa-lock" /><span>{r.box.has_pin ? 'PIN Maily ✓' : 'ตั้ง PIN Maily'}</span>
                   </button>}
                   {agent && <button type="button" onClick={() => openPin({ email: r.box.email, acc })} title="สิ่งที่ลูกค้าต้องกรอกก่อนกดขอรหัส (รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน)"
-                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
-                    <i className={`fa-solid ${accessTypeOf(acc?.access_type) === 'pin' ? 'fa-key' : accessTypeOf(acc?.access_type) === 'email' ? 'fa-at' : 'fa-user'}`} /><span className="max-w-[160px] truncate">{acc?.access_pin ? accessBadge(accessTypeOf(acc.access_type), acc.access_pin) : 'ตั้งรหัสยืนยัน'}</span>
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : acc && screens[acc.id] ? 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
+                    <i className={`fa-solid ${accessTypeOf(acc?.access_type) === 'pin' ? 'fa-key' : accessTypeOf(acc?.access_type) === 'email' ? 'fa-at' : 'fa-user'}`} /><span className="max-w-[160px] truncate">{acc?.access_pin ? accessBadge(accessTypeOf(acc.access_type), acc.access_pin) : acc && screens[acc.id] ? 'ใช้รหัสแยกจอ' : 'ตั้งรหัสยืนยัน'}</span>
                   </button>}
                   {/* หมวดแอป — ทุกแพ็กเกจ (เว็บปกติยังไม่มีแถวตั้งค่า → สร้างให้ตอนเลือก) */}
                   {(acc || !agent) && !mailLimit && (
@@ -504,7 +504,7 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                   {/* แยกจอ / จำกัดจำนวนรหัส — ต้องตั้งรหัสหลักก่อน */}
                   {agent && (
                     <button type="button" aria-expanded={openScr === r.box.id}
-                      onClick={() => { if (!acc?.access_pin) { toast('ตั้งรหัสยืนยันของอีเมลนี้ก่อน แล้วค่อยแยกจอ'); return; } setOpenScr((o) => o === r.box.id ? null : r.box.id); }}
+                      onClick={async () => { if (!acc && !(await ensureAcc(r.box.email))) return; setOpenScr((o) => o === r.box.id ? null : r.box.id); }}
                       title="1 อีเมลหลายจอ: รหัสแยกให้แต่ละจอ + จำกัดจำนวนรหัสต่อคน"
                       className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc && screens[acc.id] ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
                       <i className="fa-solid fa-tv" /><span>{acc && screens[acc.id] ? `แยก ${screens[acc.id]} จอ` : 'แยกจอ / จำกัด'}</span>
@@ -512,7 +512,8 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                     </button>
                   )}
                 </div>
-                {openScr === r.box.id && acc?.access_pin && (
+                {/* แยกจอได้เลย ไม่ต้องตั้งรหัสหลักก่อน (ยังไม่มีแถวอีเมล → สร้างให้ตอนกด) */}
+                {openScr === r.box.id && acc && (
                   <ScreensPanel accountId={acc.id} type={accessTypeOf(acc.access_type)} onErr={toast}
                     onCount={(n) => setScreens((c) => (c[acc.id] === n ? c : { ...c, [acc.id]: n }))} />
                 )}

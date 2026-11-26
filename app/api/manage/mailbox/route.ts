@@ -105,7 +105,6 @@ function toClient({ pass_enc, ...b }: { pass_enc: string | null; provider?: stri
 const toggleSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), active: z.boolean() });
 const mailyPinSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), maily_pin: z.string().trim().regex(/^(\d{6})?$/) });
 const passSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), password: z.string().trim().min(4).max(200) });
-const noteSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), note: z.string().max(1000) });
 
 /** ลองล็อกอิน IMAP ด้วยรหัสใหม่ก่อนบันทึก (กันบันทึกรหัสผิดแล้วลูกค้าขอรหัสไม่ได้) → ข้อความผิดพลาด หรือ null */
 async function tryImapLogin(host: string, port: number, user: string, pass: string): Promise<string | null> {
@@ -127,17 +126,6 @@ export async function PATCH(req: Request) {
   const t = await requireManager();
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
   const body = await req.json().catch(() => null);
-
-  // ข้อความโน้ตของอีเมล (0047) — เห็นเฉพาะหลังบ้าน
-  const note = noteSchema.safeParse(body);
-  if (note.success) {
-    const { error } = await admin().from('otp_mailboxes').update({ note: note.data.note.trim() }).eq('id', note.data.id).eq('tenant_id', t.id);
-    if (error) {
-      const schemaErr = error.code === '42703' || /does not exist|schema cache/i.test(error.message);
-      return NextResponse.json({ error: schemaErr ? 'ยังเพิ่มข้อความไม่ได้ — แจ้งแอดมิน SysRent ให้รัน 0047_mailbox_note.sql' : 'บันทึกข้อความไม่สำเร็จ' }, { status: 500 });
-    }
-    return NextResponse.json({ ok: true, note: note.data.note.trim() });
-  }
 
   // เปลี่ยน App Password ของกล่อง Gmail/IMAP โดยไม่ต้องลบแล้วเพิ่มใหม่ (ลองล็อกอินก่อนบันทึก)
   const pass = passSchema.safeParse(body);

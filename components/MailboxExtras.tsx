@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
  *  - กล่องข้อความ: เปิดดูเมลล่าสุดทั้งหมดที่เข้ากล่องนี้ (เหมือนกล่องอีเมล) ในหลังบ้าน
  *  - เปลี่ยน App Password ของกล่อง Gmail/IMAP โดยไม่ต้องลบแล้วเพิ่มใหม่ (ระบบลองล็อกอินก่อนบันทึก)
  */
-type Box = { id: string; email: string; provider?: string; note?: string };
+type Box = { id: string; email: string; provider?: string };
 
 async function patch(body: Record<string, unknown>) {
   const r = await fetch('/api/manage/mailbox', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -18,21 +18,13 @@ async function patch(body: Record<string, unknown>) {
 const linkBtn = 'inline-flex items-center gap-1 text-[10px] font-bold text-gray-400 hover:text-purple-600';
 const btn = 'text-[11px] font-bold px-3 py-1.5 rounded-lg disabled:opacity-60';
 
-export function MailboxExtras({ box, onNote, toast }: { box: Box; onNote: (note: string) => void; toast: (t: string) => void }) {
-  const [mode, setMode] = useState<'' | 'note' | 'pass'>('');
+export function MailboxExtras({ box, toast }: { box: Box; toast: (t: string) => void }) {
+  const [mode, setMode] = useState<'' | 'pass'>('');
   const [inbox, setInbox] = useState(false);
-  const [note, setNote] = useState(box.note ?? '');
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const imap = box.provider !== 'graph' && box.provider !== 'maily';
 
-  async function saveNote() {
-    setBusy(true);
-    const { j, error } = await patch({ id: box.id, note });
-    setBusy(false);
-    if (error) { toast(error); return; }
-    onNote(j.note as string); setMode(''); toast('บันทึกข้อความแล้ว');
-  }
   async function savePass() {
     if (pw.trim().length < 4) { toast('กรอก App Password ใหม่ก่อน'); return; }
     setBusy(true);

@@ -66,9 +66,6 @@ export default async function ManagePage() {
   // จำนวนรหัสแยกจอต่ออีเมล (ป้ายบนการ์ดอีเมล) — ยังไม่รัน 0043 = ไม่มีตาราง ไม่แสดงจำนวน
   const { data: scr } = await db.from('otp_screens').select('account_id').eq('tenant_id', t.id);
   const screenCounts: Record<string, number> = {};
-  // ข้อความโน้ตของแต่ละอีเมล (0047) — ยังไม่รัน = ไม่มีคอลัมน์ ไม่แสดง
-  const { data: notes } = await db.from('otp_mailboxes').select('id, note').eq('tenant_id', t.id);
-  const noteOf = new Map(((notes ?? []) as { id: string; note: string | null }[]).map((n) => [n.id, n.note ?? '']));
   for (const s of (scr ?? []) as { account_id: string }[]) screenCounts[s.account_id] = (screenCounts[s.account_id] ?? 0) + 1;
 
   return (
@@ -81,7 +78,7 @@ export default async function ManagePage() {
       apps={(apps ?? []) as MApp[]}
       // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง
       boxes={((boxes ?? []) as (MBox & { pass_enc?: string | null })[]).map(({ pass_enc, ...b }) => ({
-        ...b, ms_status: msStatus.get(b.id) ?? null, note: noteOf.get(b.id) ?? '', ...(b.provider === 'maily' ? { has_pin: !!pass_enc } : {}),
+        ...b, ms_status: msStatus.get(b.id) ?? null, ...(b.provider === 'maily' ? { has_pin: !!pass_enc } : {}),
       }))}
       // คีย์ API ส่งไปหน้าเว็บแบบปิดบังไว้ (ตัวจริงใช้ฝั่งเซิร์ฟเวอร์เท่านั้น)
       apis={((apis ?? []) as MApi[]).map((a) => ({ ...a, token: maskToken(a.token) }))}
