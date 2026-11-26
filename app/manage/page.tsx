@@ -10,7 +10,6 @@ import { headers } from 'next/headers';
 import { maskToken } from '@/lib/mask';
 import { cleanTexts } from '@/lib/shop-texts';
 import { addonCatalog, shopAddons } from '@/lib/addons';
-import { renewAlert } from '@/lib/renew';
 import { vapidPublicKey } from '@/lib/push';
 import { pwaIcon } from '@/lib/pwa';
 
@@ -73,12 +72,21 @@ export default async function ManagePage() {
   const { data: scr } = await db.from('otp_screens').select('account_id').eq('tenant_id', t.id);
   const screenCounts: Record<string, number> = {};
   for (const s of (scr ?? []) as { account_id: string }[]) screenCounts[s.account_id] = (screenCounts[s.account_id] ?? 0) + 1;
-  const renewWarn = isDemoSlug(slug) ? null : await renewAlert(t.id);
+  // เจ้าของเว็บยังไม่เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent: LINE ที่ล็อกอิน หรือ LINE รับแจ้งเตือนอย่างเดียว)
+  let ownerLineMissing = false;
+  if (!isDemoSlug(slug)) {
+    const { data: own } = await db.from('otp_tenants').select('owner_id').eq('id', t.id).maybeSingle();
+    if (own?.owner_id) {
+      const { data: p, error: pErr } = await db.from('profiles').select('*').eq('id', own.owner_id).maybeSingle();
+      const pr = p as { line_user_id?: string | null; notify_line_id?: string | null } | null;
+      ownerLineMissing = !pErr && !!pr && !pr.line_user_id && !pr.notify_line_id;
+    }
+  }
 
   return (
     <ManageClient
       demo={isDemoSlug(slug)}
-      renewWarn={renewWarn}
+      ownerLine={ownerLineMissing ? `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account#line` : ''}
       pushKey={vapidPublicKey()}
       addons={{ catalog, owned: addonData.owned, settings: addonData.settings, icons: addonData.icons,
         apps: ((apps ?? []) as { id: string; name: string; logo_path: string | null }[]).map((a) => ({ id: a.id, name: a.name, logo_path: a.logo_path, premium_icon: premium.get(a.id) ?? '' })),

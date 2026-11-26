@@ -47,7 +47,7 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, renewWarn = null, pushKey = '' }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '' }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -57,7 +57,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
   expiry?: { expiresAt: string | null; renewUrl: string };
-  renewWarn?: { lineMissing: boolean; unlinked: number } | null;   // แถบเตือนระบบแจ้งต่อเมล (ยังไม่เชื่อม LINE)
+  ownerLine?: string;   // ลิงก์เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent) — '' = เชื่อมแล้ว ไม่ต้องเตือน
   pushKey?: string;   // VAPID public key — ว่าง = ระบบแจ้งเตือนเข้าเครื่องยังไม่เปิด   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
 }) {
   const router = useRouter();
@@ -150,7 +150,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
         {expiry && <ExpiryBanner {...expiry} />}
-        {renewWarn && <RenewLineBanner {...renewWarn} onOpen={() => setTab('renew')} />}
+        {ownerLine && <OwnerLineBanner url={ownerLine} />}
         {!demo && tab !== 'api' && <AppInstallBanner pushKey={pushKey} openSettings={() => setTab('api')} />}
         {demo && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-sm">
@@ -1167,6 +1167,20 @@ function MsHealthBar({ toast, broken, onShowBroken }: { toast: (m: string) => vo
  * แถบเตือนต่ออายุเว็บ (หลังบ้านร้าน) — ลูกค้าแจ้งว่าไม่ได้รับแจ้งเตือน (ไม่ได้ผูก LINE / อีเมลตกสแปม) → เห็นทุกครั้งที่เข้าหลังบ้าน
  * ก่อนหมด 7 วัน = สีส้ม · เหลือ ≤ 1 วัน หรือหมดแล้ว (ยังใช้ได้อีก 2 วันก่อนระงับ) = สีแดง
  */
+/** เจ้าของเว็บยังไม่เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent) — ขึ้นทุกครั้งที่เข้าหลังบ้าน จนกว่าจะเชื่อม */
+function OwnerLineBanner({ url }: { url: string }) {
+  return (
+    <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-wrap items-center gap-3 shadow-sm" role="alert">
+      <i className="fa-brands fa-line text-[#06C755] text-2xl" />
+      <div className="flex-1 min-w-[200px] space-y-0.5">
+        <p className="text-sm font-extrabold text-rose-800">ยังไม่ได้เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ</p>
+        <p className="text-xs text-rose-700">เชื่อม LINE กับบัญชี SysRent เพื่อรับแจ้งเตือนก่อนเว็บนี้หมดอายุ — เว็บจะได้ไม่ถูกระงับโดยไม่รู้ตัว</p>
+      </div>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl">ไปเชื่อม LINE</a>
+    </div>
+  );
+}
+
 /** แจ้งต่อเมล: ยังไม่เชื่อม LINE OA ของร้าน / มีลูกค้ายังไม่ผูก LINE — ขึ้นทุกครั้งที่เข้าหลังบ้าน จนกว่าจะแก้ (ปิดไม่ได้) */
 function RenewLineBanner({ lineMissing, unlinked, onOpen }: { lineMissing: boolean; unlinked: number; onOpen: () => void }) {
   return (

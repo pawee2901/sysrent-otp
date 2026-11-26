@@ -10,6 +10,9 @@ type Period = 'day' | 'month' | 'total';
 type Screen = { id: string; label: string; pin: string; use_limit: number; limit_period: Period; active: boolean; used: number; grants?: number };
 type Main = { use_limit: number; limit_period: Period; used: number; grants?: number };
 
+const randomPin = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+const dice = 'flex-shrink-0 text-[10px] font-bold px-2 py-1.5 rounded-lg text-purple-700 bg-purple-50 hover:bg-purple-100';
+
 const PER: Record<Period, string> = { day: 'ต่อวัน', month: 'ต่อเดือน', total: 'ล็อกจนกว่าแอดมินเพิ่ม' };
 const inp = 'rounded-lg border border-gray-200 px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-purple-600';
 
@@ -73,6 +76,7 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
         <input className={`${inp} w-20 font-bold`} value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} aria-label="ชื่อจอ" />
         <input className={`${inp} flex-1 min-w-0 font-mono`} value={pin} maxLength={type === 'pin' ? 4 : 120}
           inputMode={type === 'pin' ? 'numeric' : 'text'} onChange={(e) => setPin(type === 'pin' ? e.target.value.replace(/\D/g, '') : e.target.value)} aria-label={ACCESS_LABEL[type]} />
+        {type === 'pin' && <button type="button" onClick={() => setPin(randomPin())} title="สุ่มรหัส 4 หลักใหม่ (กดบันทึกเพื่อใช้)" className={dice}>🎲 สุ่ม</button>}
         <button type="button" disabled={busy} onClick={() => patch({ active: !s.active })} title={s.active ? 'ปิดรหัสนี้ชั่วคราว' : 'เปิดใช้รหัสนี้'}
           className={`text-[10px] font-bold px-2 py-1.5 rounded-lg border ${s.active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-500 border-gray-200'}`}>{s.active ? 'เปิด' : 'ปิด'}</button>
         <button type="button" disabled={busy} onClick={del} className="text-rose-500 hover:text-rose-700 px-1" aria-label="ลบจอ"><i className="fa-solid fa-trash-can text-xs" /></button>
@@ -201,6 +205,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
           <input className={`${inp} w-20`} value={nLabel} maxLength={40} placeholder={`จอ ${screens.length + 1}`} onChange={(e) => setNLabel(e.target.value)} aria-label="ชื่อจอใหม่" />
           <input className={`${inp} flex-1 min-w-0 font-mono`} value={nPin} maxLength={type === 'pin' ? 4 : 120} inputMode={type === 'pin' ? 'numeric' : 'text'}
             placeholder={type === 'pin' ? 'รหัส 4 หลัก' : ACCESS_LABEL[type]} onChange={(e) => setNPin(type === 'pin' ? e.target.value.replace(/\D/g, '') : e.target.value)} aria-label={`${ACCESS_LABEL[type]}ของจอใหม่`} />
+          {type === 'pin' && <button type="button" onClick={() => setNPin(randomPin())} title="สุ่มรหัส 4 หลัก" className={dice}>🎲 สุ่ม</button>}
         </div>
         <div className="flex items-center justify-between gap-1.5 flex-wrap">
           <LimitInput limit={nLimit} period={nPeriod} onLimit={setNLimit} onPeriod={setNPeriod} />
