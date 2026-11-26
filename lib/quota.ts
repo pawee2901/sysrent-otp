@@ -24,16 +24,31 @@ export function periodStart(period: Period, now = new Date()): Date {
 const keyOf = (h: OtpHit) => createHash('sha256').update(`${h.date}|${h.subject}|${h.code ?? h.link ?? ''}`).digest('hex').slice(0, 32);
 
 /**
- * จำนวนรหัสที่ใช้ไปในรอบนี้ = รหัสที่ได้ − สิทธิ์ที่แอดมินกด "รี OTP" ให้ (who = "<who>:grant")
+ * "รี OTP" ที่แอดมินกดให้ = สิทธิ์ต่อครั้ง (ไม่หมดตอนเที่ยงคืน/ต้นเดือน ใช้เมื่อไหร่ก็ได้)
+ *   <who>:grant    = แอดมินกดให้ 1 สิทธิ์
+ *   <who>:grantuse = ลูกค้าใช้สิทธิ์รี 1 ครั้ง (ตอนได้รหัสเกินจำนวนที่ตั้งไว้) — รหัสนี้ไม่นับในจำนวนปกติของรอบ
  */
+const countWho = async (accountId: string, w: string, since?: string) => {
+  let q = admin().from('otp_uses').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('who', w);
+  if (since) q = q.gte('used_at', since);
+  const { count, error } = await q;
+  return error ? null : count ?? 0;
+};
+
+/** จำนวนรหัสที่ใช้ไปในรอบนี้ (ไม่รวมรหัสที่ได้จากสิทธิ์รี) */
 export async function usedCount(accountId: string, who: string, period: Period): Promise<number | null> {
   const since = periodStart(period).toISOString();
-  const q = (w: string) => admin().from('otp_uses').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('who', w).gte('used_at', since);
-  const [used, grant] = await Promise.all([q(who), q(`${who}:grant`)]);
-  return used.error ? null : Math.max(0, (used.count ?? 0) - (grant.count ?? 0));
+  const [used, viaGrant] = await Promise.all([countWho(accountId, who, since), countWho(accountId, `${who}:grantuse`, since)]);
+  return used === null ? null : Math.max(0, used - (viaGrant ?? 0));
 }
 
-/** แอดมินกด "รี OTP": ให้รหัสนี้ขอ OTP ได้อีก 1 ครั้งในรอบนี้ (ไม่เปลี่ยนจำนวนที่ตั้งไว้) */
+/** สิทธิ์ "รี OTP" ที่ยังไม่ได้ใช้ */
+export async function grantsLeft(accountId: string, who: string): Promise<number> {
+  const [g, u] = await Promise.all([countWho(accountId, `${who}:grant`), countWho(accountId, `${who}:grantuse`)]);
+  return Math.max(0, (g ?? 0) - (u ?? 0));
+}
+
+/** แอดมินกด "รี OTP": ให้รหัสนี้ขอ OTP ได้อีก 1 ครั้ง (ต่อครั้ง ไม่หมดอายุ · ไม่เปลี่ยนจำนวนที่ตั้งไว้) */
 export async function grantRetry(tenantId: string, accountId: string, who: string) {
   return admin().from('otp_uses').insert({ tenant_id: tenantId, account_id: accountId, who: `${who}:grant`, mail_key: `grant:${Date.now()}` });
 }
@@ -53,9 +68,14 @@ export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[], p
   const quota = { used, limit: cred.limit, period: cred.period };
   if (seen) return { hits: [top], quota };
   if (poll) return { hits: [], quota };   // ค้นซ้ำอัตโนมัติไม่ให้รหัสใหม่ (ไม่นับโควตา) — ต้องกดค้นหาเอง
-  if (used >= cred.limit) return { hits: [], quota, full: true };
+  const viaGrant = used >= cred.limit;
+  if (viaGrant && (await grantsLeft(cred.accountId, cred.who)) <= 0) return { hits: [], quota, full: true };
   await db.from('otp_uses').upsert({ tenant_id: tenantId, account_id: cred.accountId, who: cred.who, mail_key: key },
     { onConflict: 'account_id,who,mail_key', ignoreDuplicates: true });
+  if (viaGrant) {   // ครบจำนวนแล้ว แต่มีสิทธิ์รีที่แอดมินให้ → ใช้สิทธิ์ 1 ครั้ง
+    await db.from('otp_uses').insert({ tenant_id: tenantId, account_id: cred.accountId, who: `${cred.who}:grantuse`, mail_key: key });
+    return { hits: [top], quota };
+  }
   // ไม่ลบประวัติเก่า — แบบ "ล็อกจนกว่าแอดมินเพิ่มให้" นับจากประวัติทั้งหมด (ลบแล้วจะปลดล็อกเอง)
   return { hits: [top], quota: { ...quota, used: used + 1 } };
 }

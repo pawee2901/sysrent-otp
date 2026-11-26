@@ -8,7 +8,7 @@ import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from
 import { notifyShopOtp } from '@/lib/notify';
 import { deviceLabel } from '@/lib/device';
 import { ACCESS_LABEL, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
-import { applyQuota, periodOf, quotaFullMsg, usedCount, type Cred, type Quota } from '@/lib/quota';
+import { applyQuota, grantsLeft, periodOf, quotaFullMsg, usedCount, type Cred, type Quota } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -140,7 +140,7 @@ export async function POST(req: Request) {
   // ครบจำนวนรหัสของรอบนี้แล้ว → ล็อกการกดค้นหาทันที (ไม่ต้องอ่านกล่องเมล) · การค้นซ้ำอัตโนมัติบนหน้ารหัสยังแสดงรหัสเดิมที่ได้ไปแล้วได้
   if (cred?.limit && !poll) {
     const used = await usedCount(cred.accountId, cred.who, cred.period);
-    if (used !== null && used >= cred.limit) {
+    if (used !== null && used >= cred.limit && (await grantsLeft(cred.accountId, cred.who)) <= 0) {
       const q = { used, limit: cred.limit, period: cred.period };
       return NextResponse.json({ error: quotaFullMsg(q), quota_full: true, quota: q }, { status: 429 });
     }

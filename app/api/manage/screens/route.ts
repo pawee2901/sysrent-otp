@@ -4,7 +4,7 @@ import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { needsPin } from '@/lib/tenant';
 import { accessProblem, accessTypeOf, normalizeAccess } from '@/lib/access';
-import { grantRetry, periodOf, periodStart, usedCount } from '@/lib/quota';
+import { grantRetry, grantsLeft, periodOf, periodStart, usedCount } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,7 +39,7 @@ async function accountOf(tenantId: string, id: string) {
 
 type Row = { id: string; label: string; pin: string; use_limit: number; limit_period: string; active: boolean };
 const COLS = 'id, label, pin, use_limit, limit_period, active';
-const withUsed = async (accountId: string, r: Row) => ({ ...r, used: r.use_limit ? (await usedCount(accountId, r.id, periodOf(r.limit_period))) ?? 0 : 0 });
+const withUsed = async (accountId: string, r: Row) => ({ ...r, used: r.use_limit ? (await usedCount(accountId, r.id, periodOf(r.limit_period))) ?? 0 : 0, grants: await grantsLeft(accountId, r.id) });
 
 /** โหลดทีเดียว (1 รอบหลังตรวจสิทธิ์): จอ + การจำกัดรหัสหลัก + ประวัติรหัสตั้งแต่ต้นเดือน แล้วนับเอง — เดิมนับทีละจอ ช้า */
 export async function GET(req: Request) {
@@ -61,12 +61,13 @@ export async function GET(req: Request) {
   const rows = (uses.data ?? []) as { who: string; used_at: string }[];
   const since = { day: dayStart, month: monthStart, total: '' } as const;
   const n = (who: string, p: 'day' | 'month' | 'total') => rows.filter((u) => u.who === who && u.used_at >= since[p]).length;
-  const count = (who: string, p: 'day' | 'month' | 'total') => Math.max(0, n(who, p) - n(`${who}:grant`, p));   // หักสิทธิ์ที่แอดมินกด "รี OTP"
+  const count = (who: string, p: 'day' | 'month' | 'total') => Math.max(0, n(who, p) - n(`${who}:grantuse`, p));   // ไม่นับรหัสที่ได้จากสิทธิ์รี
+  const grants = (who: string) => Math.max(0, n(`${who}:grant`, 'total') - n(`${who}:grantuse`, 'total'));   // สิทธิ์ "รี OTP" ที่ยังไม่ได้ใช้
   const mainLimit = Number(main.data.use_limit ?? 0), mainPeriod = periodOf(main.data.limit_period);
   return NextResponse.json({
     ready: true,
-    screens: ((data ?? []) as Row[]).map((r) => ({ ...r, used: r.use_limit ? count(r.id, periodOf(r.limit_period)) : 0 })),
-    main: { use_limit: mainLimit, limit_period: mainPeriod, used: mainLimit ? count('main', mainPeriod) : 0 },
+    screens: ((data ?? []) as Row[]).map((r) => ({ ...r, used: r.use_limit ? count(r.id, periodOf(r.limit_period)) : 0, grants: grants(r.id) })),
+    main: { use_limit: mainLimit, limit_period: mainPeriod, used: mainLimit ? count('main', mainPeriod) : 0, grants: grants('main') },
   });
 }
 
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
     }
     const { error } = await grantRetry(g.t.id, account_id, who);
     if (error) return dbError(error);
-    return NextResponse.json({ ok: true, used: (await usedCount(account_id, who, period)) ?? 0 });
+    return NextResponse.json({ ok: true, used: (await usedCount(account_id, who, period)) ?? 0, grants: await grantsLeft(account_id, who) });
   }
   const p = addSchema.safeParse(body);
   if (!p.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });

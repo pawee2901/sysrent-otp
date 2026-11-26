@@ -68,15 +68,16 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   // จำกัดจำนวนรหัสต่อคน (ร้านตั้งให้รหัสหลัก / รหัสแยกจอ) — ได้รหัสใหม่กี่ครั้งแล้วในรอบนี้
   const [quota, setQuota] = useState<{ used: number; limit: number; period: 'day' | 'month' | 'total' } | null>(null);
   const [quotaMsg, setQuotaMsg] = useState('');
-  // ไม่ได้ใช้งานหน้าเว็บ 1 นาที → โหลดหน้าใหม่ (กลับหน้าแรก ไม่ค้างรหัสไว้บนจอ)
+  // เว็บที่ใช้รหัสยืนยัน: ไม่ได้ใช้งานหน้าเว็บ 1 นาที → โหลดหน้าใหม่ (กลับหน้าแรก ไม่ค้างรหัสไว้บนจอ)
   useEffect(() => {
+    if (!needPin) return;
     let t: ReturnType<typeof setTimeout>;
     const arm = () => { clearTimeout(t); t = setTimeout(() => window.location.reload(), 60_000); };
     const evs = ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart', 'wheel'] as const;
     evs.forEach((e) => window.addEventListener(e, arm, { passive: true }));
     arm();
     return () => { clearTimeout(t); evs.forEach((e) => window.removeEventListener(e, arm)); };
-  }, []);
+  }, [needPin]);
   const [emails, setEmails] = useState<Hit[]>([]);
   const [detail, setDetail] = useState<Hit | null>(null);
   const [showPreview, setShowPreview] = useState(false);

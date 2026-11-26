@@ -7,8 +7,8 @@ import { ACCESS_LABEL, type AccessType } from '@/lib/access';
  * เช่น Disney+ 1 อีเมล 4 จอ → ตั้งรหัส 4 หลักแยกให้แต่ละจอ + จำกัดได้วันละกี่รหัส
  */
 type Period = 'day' | 'month' | 'total';
-type Screen = { id: string; label: string; pin: string; use_limit: number; limit_period: Period; active: boolean; used: number };
-type Main = { use_limit: number; limit_period: Period; used: number };
+type Screen = { id: string; label: string; pin: string; use_limit: number; limit_period: Period; active: boolean; used: number; grants?: number };
+type Main = { use_limit: number; limit_period: Period; used: number; grants?: number };
 
 const PER: Record<Period, string> = { day: 'ต่อวัน', month: 'ต่อเดือน', total: 'ล็อกจนกว่าแอดมินเพิ่ม' };
 const inp = 'rounded-lg border border-gray-200 px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-purple-600';
@@ -57,7 +57,7 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
     const { j, error } = await call('POST', { grant: true, account_id: accountId, who: s.id });
     setBusy(false);
     if (error) { onErr(error); return; }
-    onSaved({ ...s, used: j.used as number });
+    onSaved({ ...s, used: j.used as number, grants: j.grants as number });
   }
   async function del() {
     if (!confirm(`ลบ "${s.label}"? ลูกค้าที่ใช้รหัสนี้จะขอ OTP ไม่ได้`)) return;
@@ -80,7 +80,8 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
       <div className="flex items-center justify-between gap-1.5 flex-wrap">
         <LimitInput limit={limit} period={period} onLimit={setLimit} onPeriod={setPeriod} />
         <Usage used={s.used} limit={s.use_limit} period={s.limit_period} />
-        {s.use_limit > 0 && !dirty && <button type="button" disabled={busy || s.used === 0} onClick={grant} title="ให้ลูกค้าจอนี้ขอ OTP ได้อีก 1 ครั้ง (ไม่เปลี่ยนจำนวนที่ตั้งไว้)"
+        {!!s.grants && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded" title="สิทธิ์รี OTP ที่ลูกค้ายังไม่ได้ใช้">รีค้าง {s.grants}</span>}
+        {s.use_limit > 0 && !dirty && <button type="button" disabled={busy} onClick={grant} title="ให้ลูกค้าจอนี้ขอ OTP ได้อีก 1 ครั้ง (ไม่เปลี่ยนจำนวนที่ตั้งไว้)"
           className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-40">🔄 รี OTP</button>}
         {dirty && <button type="button" disabled={busy} onClick={() => patch({ label, pin, use_limit: Number(limit || 0), limit_period: period })}
           className="text-[10px] font-bold px-3 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-60">บันทึก</button>}
@@ -149,7 +150,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
     const { j, error } = await call('POST', { grant: true, account_id: accountId, who: 'main' });
     setBusy(false);
     if (error) { onErr(error); return; }
-    setState((s) => s && { ...s, main: { ...s.main, used: j.used as number } });
+    setState((s) => s && { ...s, main: { ...s.main, used: j.used as number, grants: j.grants as number } });
     flash('ให้ขอ OTP ได้อีก 1 ครั้งแล้ว');
   }
   async function add() {
@@ -175,8 +176,9 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
           <span className="text-[11px] font-bold text-gray-700">จำกัดรหัสหลัก</span>
           <LimitInput limit={mainLimit} period={mainPeriod} onLimit={setMainLimit} onPeriod={setMainPeriod} />
           <Usage used={main.used} limit={main.use_limit} period={main.limit_period} />
+          {!!main.grants && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded" title="สิทธิ์รี OTP ที่ลูกค้ายังไม่ได้ใช้">รีค้าง {main.grants}</span>}
           {main.use_limit > 0 && Number(mainLimit || 0) === main.use_limit && mainPeriod === main.limit_period &&
-            <button type="button" disabled={busy || main.used === 0} onClick={grantMain} title="ให้ลูกค้าขอ OTP ได้อีก 1 ครั้ง (ไม่เปลี่ยนจำนวนที่ตั้งไว้)" className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-40">🔄 รี OTP</button>}
+            <button type="button" disabled={busy} onClick={grantMain} title="ให้ลูกค้าขอ OTP ได้อีก 1 ครั้ง (ไม่เปลี่ยนจำนวนที่ตั้งไว้)" className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-40">🔄 รี OTP</button>}
           {(Number(mainLimit || 0) !== main.use_limit || mainPeriod !== main.limit_period) &&
             <button type="button" disabled={busy} onClick={() => saveMain()} className="text-[10px] font-bold px-3 py-1.5 rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-60">บันทึก</button>}
         </div>
@@ -207,7 +209,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
         </div>
       </div>
       {note && <p className="text-[11px] text-emerald-600 font-bold text-center" role="status">{note}</p>}
-      <p className="text-[10px] text-gray-400">ล็อกจนกว่าแอดมินเพิ่ม: ครบแล้วล็อกไว้ กด 🔄 รี OTP เพื่อให้ลูกค้าขอรหัสได้อีก 1 ครั้ง · {PER.day}: เริ่มนับใหม่เที่ยงคืน · {PER.month}: เริ่มนับใหม่วันที่ 1 (เวลาไทย)</p>
+      <p className="text-[10px] text-gray-400">ล็อกจนกว่าแอดมินเพิ่ม: ครบแล้วล็อกไว้ กด 🔄 รี OTP = ลูกค้าขอรหัสได้อีก 1 ครั้ง (ต่อครั้ง ไม่หมดอายุ ใช้เมื่อไหร่ก็ได้) · {PER.day}: เริ่มนับใหม่เที่ยงคืน · {PER.month}: เริ่มนับใหม่วันที่ 1 (เวลาไทย)</p>
     </div>
   );
 }
