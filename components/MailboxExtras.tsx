@@ -1,9 +1,10 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * แถวใต้อีเมลในแท็บอีเมล (หลังบ้านร้าน)
- *  - ข้อความโน้ตของอีเมล (เห็นเฉพาะแอดมิน) แสดงเต็ม ๆ ใต้อีเมล กดแก้ได้ทันที
+ *  - กล่องข้อความ: เปิดดูเมลล่าสุดทั้งหมดที่เข้ากล่องนี้ (เหมือนกล่องอีเมล) ในหลังบ้าน
  *  - เปลี่ยน App Password ของกล่อง Gmail/IMAP โดยไม่ต้องลบแล้วเพิ่มใหม่ (ระบบลองล็อกอินก่อนบันทึก)
  */
 type Box = { id: string; email: string; provider?: string; note?: string };
@@ -19,6 +20,7 @@ const btn = 'text-[11px] font-bold px-3 py-1.5 rounded-lg disabled:opacity-60';
 
 export function MailboxExtras({ box, onNote, toast }: { box: Box; onNote: (note: string) => void; toast: (t: string) => void }) {
   const [mode, setMode] = useState<'' | 'note' | 'pass'>('');
+  const [inbox, setInbox] = useState(false);
   const [note, setNote] = useState(box.note ?? '');
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,23 +44,6 @@ export function MailboxExtras({ box, onNote, toast }: { box: Box; onNote: (note:
 
   return (
     <div className="space-y-1.5">
-      {mode !== 'note' && box.note && (
-        <button type="button" onClick={() => { setNote(box.note ?? ''); setMode('note'); }} title="กดเพื่อแก้ข้อความ"
-          className="block w-full text-left text-[11px] text-gray-600 bg-amber-50/70 border border-amber-100 rounded-lg px-2 py-1.5 whitespace-pre-wrap break-words hover:border-amber-300">
-          {box.note}
-        </button>
-      )}
-      {mode === 'note' && (
-        <div className="space-y-1.5">
-          <textarea value={note} maxLength={1000} rows={3} autoFocus onChange={(e) => setNote(e.target.value)}
-            placeholder="ข้อความของอีเมลนี้ (เห็นเฉพาะหลังบ้าน) เช่น รหัสเข้าบัญชี / ชื่อลูกค้า / วันหมดอายุ"
-            className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-purple-600 resize-y" />
-          <div className="flex justify-end gap-1.5">
-            <button type="button" onClick={() => setMode('')} className={`${btn} text-gray-500 hover:bg-gray-100`}>ยกเลิก</button>
-            <button type="button" disabled={busy} onClick={saveNote} className={`${btn} bg-purple-600 text-white hover:bg-purple-700`}>{busy ? 'กำลังบันทึก…' : 'บันทึกข้อความ'}</button>
-          </div>
-        </div>
-      )}
       {mode === 'pass' && (
         <div className="space-y-1.5 rounded-lg bg-gray-50 p-2">
           <input type="password" value={pw} autoFocus autoComplete="new-password" onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') savePass(); }}
@@ -75,10 +60,90 @@ export function MailboxExtras({ box, onNote, toast }: { box: Box; onNote: (note:
       )}
       {mode === '' && (
         <div className="flex items-center gap-3">
-          {!box.note && <button type="button" onClick={() => { setNote(''); setMode('note'); }} className={linkBtn}><i className="fa-regular fa-note-sticky" />เพิ่มข้อความ</button>}
+          <button type="button" onClick={() => setInbox(true)} className={linkBtn}><i className="fa-regular fa-envelope-open" />กล่องข้อความ</button>
           {imap && <button type="button" onClick={() => setMode('pass')} className={linkBtn}><i className="fa-solid fa-key" />แก้ไขรหัสผ่าน</button>}
         </div>
       )}
+      {inbox && <InboxModal box={box} onClose={() => setInbox(false)} />}
     </div>
+  );
+}
+
+type InboxMail = { from: string; subject: string; date: string; to: string[]; code: string | null; html: string };
+const fmt = (d: string) => new Date(d).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** กล่องข้อความของอีเมลร้าน: รายการเมลล่าสุดทั้งหมด → กดดูเนื้อหาเต็ม (แสดงใน portal กันกรอบเบลอดักตำแหน่ง) */
+function InboxModal({ box, onClose }: { box: Box; onClose: () => void }) {
+  const [items, setItems] = useState<InboxMail[] | null>(null);
+  const [err, setErr] = useState('');
+  const [open, setOpen] = useState<InboxMail | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let off = false;
+    setErr('');
+    fetch(`/api/manage/inbox?id=${box.id}`).then((r) => r.json().then((j) => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (off) return;
+      if (!ok) { setErr(j.error ?? 'โหลดไม่สำเร็จ'); setItems([]); return; }
+      setItems(j.items as InboxMail[]);
+    }).catch(() => { if (!off) { setErr('โหลดไม่สำเร็จ'); setItems([]); } });
+    return () => { off = true; };
+  }, [box.id, tick]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="adm fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3" onClick={onClose}>
+      <div className="bg-white w-full max-w-2xl h-[85vh] rounded-3xl shadow-xl flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-100">
+          <div className="min-w-0">
+            <h3 className="text-sm font-extrabold text-gray-900 flex items-center gap-2"><i className="fa-regular fa-envelope-open text-purple-600" />กล่องข้อความ</h3>
+            <p className="text-[11px] text-gray-500 truncate">{box.email} · เมลทั้งหมด 3 วันล่าสุด (สูงสุด 20 ฉบับ)</p>
+          </div>
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <button type="button" onClick={() => { setItems(null); setOpen(null); setTick((n) => n + 1); }} title="โหลดใหม่" className="w-8 h-8 rounded-full text-gray-500 hover:bg-gray-100"><i className="fa-solid fa-rotate-right" /></button>
+            <button type="button" onClick={onClose} title="ปิด" className="w-8 h-8 rounded-full text-gray-500 hover:bg-gray-100"><i className="fa-solid fa-xmark" /></button>
+          </div>
+        </div>
+        {open ? (
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="px-4 py-2 border-b border-gray-100 space-y-1">
+              <button type="button" onClick={() => setOpen(null)} className="text-[11px] font-bold text-purple-600">← กลับไปรายการ</button>
+              <p className="text-sm font-bold text-gray-900 break-words">{open.subject || '(ไม่มีหัวข้อ)'}</p>
+              <p className="text-[11px] text-gray-500 break-all">จาก {open.from} · ถึง {open.to.join(', ') || '-'} · {fmt(open.date)}</p>
+              {open.code && <p className="text-xs">รหัส: <b className="font-mono text-base text-purple-700 select-all">{open.code}</b></p>}
+            </div>
+            <iframe title="เนื้อหาอีเมล" sandbox="" srcDoc={open.html} className="flex-1 w-full bg-white" />
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+            {items === null && <p className="text-center text-xs text-gray-400 py-10">กำลังดึงเมล…</p>}
+            {err && <p className="text-center text-xs text-rose-600 py-6 px-4">{err}</p>}
+            {items && !err && items.length === 0 && <p className="text-center text-xs text-gray-400 py-10">ไม่มีเมลเข้าใน 3 วันล่าสุด</p>}
+            {items?.map((m, i) => (
+              <button key={i} type="button" onClick={() => setOpen(m)} className="w-full text-left px-4 py-2.5 hover:bg-purple-50/50 flex items-start gap-3">
+                <span className="mt-0.5 w-7 h-7 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center text-[11px] font-black flex-shrink-0">
+                  {(m.from.replace(/"/g, '').trim()[0] ?? '?').toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-gray-800 truncate">{m.from.split('<')[0].replace(/"/g, '').trim() || m.from}</span>
+                    <span className="text-[10px] text-gray-400 flex-shrink-0">{fmt(m.date)}</span>
+                  </span>
+                  <span className="block text-[11px] text-gray-600 truncate">{m.subject || '(ไม่มีหัวข้อ)'}</span>
+                  <span className="flex items-center gap-2 text-[10px] text-gray-400 truncate">
+                    {m.code && <span className="font-mono font-bold text-purple-700 bg-purple-50 px-1.5 rounded">{m.code}</span>}
+                    <span className="truncate">ถึง {m.to.join(', ') || '-'}</span>
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }

@@ -25,6 +25,47 @@ const RETURN_MAX = 6;             // ส่งคืนสูงสุดกี�
 type Box = { id: string; email: string; host: string; port: number | null; pass_enc: string | null; provider: string | null; refresh_enc: string | null; active?: boolean };
 type Mail = { subject: string; from: string; date: Date; text: string; html: string; to: string[] };
 
+export type InboxMail = { from: string; subject: string; date: string; to: string[]; code: string | null; html: string };
+
+/**
+ * กล่องข้อความของอีเมลร้าน (หลังบ้าน): เมลล่าสุดทั้งหมดของกล่องนี้ ไม่กรองแอป/ผู้รับ — ให้แอดมินเปิดดูเหมือนกล่องอีเมล
+ * อ่านไม่ได้ → MailboxError
+ */
+export async function boxInbox(tenantId: string, boxId: string, max = 15, days = 3): Promise<InboxMail[]> {
+  const db = admin();
+  const { data: b } = await db.from('otp_mailboxes').select('id, email, host, port, pass_enc, provider, refresh_enc').eq('id', boxId).eq('tenant_id', tenantId).maybeSingle();
+  const box = b as Box | null;
+  if (!box) return [];
+  const since = new Date(Date.now() - days * 86_400_000);
+  const out: Mail[] = [];
+  try {
+    if (box.provider === 'graph') {
+      const ms = await tenantMsApp(tenantId);
+      if (!ms || !box.refresh_enc) throw new Error('ยังไม่ได้เชื่อมต่อ Microsoft');
+      for (const m of await graphRecent({ id: box.id, email: box.email, refresh_enc: box.refresh_enc }, ms, max)) out.push({ ...m, text: '' });
+    } else if (box.provider === 'maily') {
+      const { data: apis } = await db.from('otp_api_providers').select('type, token').eq('tenant_id', tenantId);
+      const tokens = (apis ?? []).filter((p) => (p.type ?? 'maily') === 'maily' && p.token).map((p) => cleanToken(String(p.token))).filter(Boolean);
+      out.push(...await mailyRecent(box.email, tokens, box.email, since, box.pass_enc ? decryptSecret(box.pass_enc) : ''));
+    } else {
+      if (!box.pass_enc) throw new Error('ยังไม่ได้ตั้ง App Password');
+      await scanImap(box, since, () => true, (m) => out.push(m), max);
+    }
+  } catch (e) {
+    const kind = box.provider === 'graph' || box.provider === 'maily' ? box.provider : 'imap';
+    throw new MailboxError(kind, box.email, (e as Error).message);
+  }
+  return out
+    .filter((m) => m.date.getTime() >= since.getTime())
+    .sort((a, b) => b.date.getTime() - a.date.getTime())
+    .slice(0, max)
+    .map((m) => ({
+      from: m.from, subject: m.subject, date: m.date.toISOString(), to: m.to,
+      code: extractOtp(m.subject, m.text, m.html).code ?? null,
+      html: m.html || `<pre style="font-family:system-ui;white-space:pre-wrap;padding:16px">${esc(m.text)}</pre>`,
+    }));
+}
+
 /**
  * ดึงรายการอีเมล OTP ล่าสุดของบริการ (ตาม keywords) จากทุกช่องทางของร้านพร้อมกัน
  * - กล่อง IMAP (Gmail App Password), Hotmail/Outlook ผ่าน Microsoft Graph, กล่อง Maily.space (ใช้ token ในหน้า API)
@@ -196,7 +237,7 @@ type Env = { subject?: string; from?: { name?: string; address?: string }[]; to?
  * อ่านกล่อง IMAP: ดูแค่หัวจดหมาย (ผู้ส่ง/หัวข้อ/ผู้รับ) ก่อน แล้วโหลดเนื้อหาเต็มเฉพาะฉบับที่น่าจะเป็นรหัส
  * keep = กรองจากหัวจดหมาย (คืน false = ไม่ต้องโหลดฉบับนี้)
  */
-async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject: string; to: string[]; date: Date }) => boolean, onMail: (m: Mail) => void) {
+async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject: string; to: string[]; date: Date }) => boolean, onMail: (m: Mail) => void, max = SCAN_RECENT) {
   for (let attempt = 0; attempt < 2; attempt++) {
     let client: ImapFlow;
     try {
@@ -212,7 +253,7 @@ async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject
         // กันปัญหา "มีเมลใหม่แต่ระบบยังเห็นแต่ฉบับเก่า" แล้วคืนรหัสเดิม
         await client.noop().catch(() => {});
         const uids = ((await client.search({ since }, { uid: true })) || []) as number[];
-        const pick = uids.slice(-SCAN_RECENT);
+        const pick = uids.slice(-max);
         if (!pick.length) return;
         // 1) หัวจดหมายของทุกฉบับในคำสั่งเดียว (เบา)
         const want: number[] = [];
