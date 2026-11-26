@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-11-26-1',
+    date: '26 พ.ย. 2569',
+    title: 'เชื่อม Hotmail / Outlook ได้ทันที ไม่ต้องตั้งค่า',
+    items: [
+      'ไม่ต้องสร้าง Microsoft App หรือกรอก Client ID / Secret เองแล้ว — ระบบใช้ตัวกลางของ SysRent ให้',
+      'ไปที่แท็บอีเมล → การ์ด Hotmail → กด "เชื่อมต่อ" แล้วล็อกอิน Microsoft ได้เลย',
+    ],
+  },
+  {
     id: '2026-11-24-1',
     date: '24 พ.ย. 2569',
     title: 'รหัสแยกจอ + จำกัดจำนวนรหัสต่อคน',
