@@ -10,8 +10,7 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'แจ้งเตือน', body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'แจ้งเตือนร้าน', {
     body: d.body || '',
-    icon: '/api/pwa/icon?s=192',
-    badge: '/api/pwa/icon?s=96',
+    icon: d.icon || '/api/pwa/icon?s=192',
     tag: d.tag || undefined,
     data: { url: d.url || '/manage' },
   }));

@@ -12,6 +12,7 @@ import { cleanTexts } from '@/lib/shop-texts';
 import { addonCatalog, shopAddons } from '@/lib/addons';
 import { renewAlert } from '@/lib/renew';
 import { vapidPublicKey } from '@/lib/push';
+import { pwaIcon } from '@/lib/pwa';
 
 export const dynamic = 'force-dynamic';
 /** ไอคอนแท็บ = โลโก้ร้าน (เหมือนหน้าลูกค้า) */
@@ -22,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
     // ติดตั้งหลังบ้านเป็นแอปในเครื่อง (รับแจ้งเตือน) — public/sw.js + app/api/pwa
     manifest: '/api/pwa/manifest',
     appleWebApp: { capable: true, title: t ? t.shop_name.slice(0, 12) : 'หลังบ้าน', statusBarStyle: 'default' },
-    icons: { ...(t?.logo_path ? { icon: t.logo_path } : {}), apple: '/api/pwa/icon?s=180' },
+    icons: { ...(t?.logo_path ? { icon: t.logo_path } : {}), apple: pwaIcon(t?.logo_path, 180) },
   };
 }
 

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getTenant } from '@/lib/tenant';
+import { pwaIcon } from '@/lib/pwa';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,9 +23,9 @@ export async function GET(req: Request) {
     theme_color: shop ? '#ffffff' : '#7E22CE',
     lang: 'th',
     icons: [
-      { src: '/api/pwa/icon?s=192', sizes: '192x192', type: 'image/png', purpose: 'any' },
-      { src: '/api/pwa/icon?s=512', sizes: '512x512', type: 'image/png', purpose: 'any' },
-      { src: '/api/pwa/icon?s=512&m=1', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      { src: pwaIcon(t?.logo_path, 192), sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: pwaIcon(t?.logo_path, 512), sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: pwaIcon(t?.logo_path, 512, true), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
-  }, { headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'public, max-age=3600' } });
+  }, { headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'public, max-age=300' } });
 }

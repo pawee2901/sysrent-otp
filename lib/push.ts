@@ -1,6 +1,7 @@
 import 'server-only';
 import webpush from 'web-push';
 import { admin } from '@/lib/supabase';
+import { pwaIcon } from '@/lib/pwa';
 
 /**
  * แจ้งเตือนเข้าเครื่องแอดมินร้าน (Web Push) — แอปหลังบ้านที่ติดตั้งลงมือถือ/คอม (public/sw.js)
@@ -32,7 +33,8 @@ export async function pushShop(tenantId: string, m: PushMsg): Promise<number> {
   const db = admin();
   const { data, error } = await db.from('otp_push_subs').select('id, endpoint, p256dh, auth').eq('tenant_id', tenantId);
   if (error || !data?.length) return 0;
-  const payload = JSON.stringify({ title: m.title.slice(0, 120), body: m.body.slice(0, 400), url: m.url ?? '/manage', tag: m.tag });
+  const { data: t } = await db.from('otp_tenants').select('logo_path').eq('id', tenantId).maybeSingle();
+  const payload = JSON.stringify({ title: m.title.slice(0, 120), body: m.body.slice(0, 400), url: m.url ?? '/manage', tag: m.tag, icon: pwaIcon(t?.logo_path as string | null, 192) });
   let sent = 0;
   const dead: string[] = [];
   await Promise.all(data.map(async (s) => {
