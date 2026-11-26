@@ -23,10 +23,19 @@ export function periodStart(period: Period, now = new Date()): Date {
 
 const keyOf = (h: OtpHit) => createHash('sha256').update(`${h.date}|${h.subject}|${h.code ?? h.link ?? ''}`).digest('hex').slice(0, 32);
 
+/**
+ * จำนวนรหัสที่ใช้ไปในรอบนี้ = รหัสที่ได้ − สิทธิ์ที่แอดมินกด "รี OTP" ให้ (who = "<who>:grant")
+ */
 export async function usedCount(accountId: string, who: string, period: Period): Promise<number | null> {
-  const { count, error } = await admin().from('otp_uses').select('id', { count: 'exact', head: true })
-    .eq('account_id', accountId).eq('who', who).gte('used_at', periodStart(period).toISOString());
-  return error ? null : count ?? 0;
+  const since = periodStart(period).toISOString();
+  const q = (w: string) => admin().from('otp_uses').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('who', w).gte('used_at', since);
+  const [used, grant] = await Promise.all([q(who), q(`${who}:grant`)]);
+  return used.error ? null : Math.max(0, (used.count ?? 0) - (grant.count ?? 0));
+}
+
+/** แอดมินกด "รี OTP": ให้รหัสนี้ขอ OTP ได้อีก 1 ครั้งในรอบนี้ (ไม่เปลี่ยนจำนวนที่ตั้งไว้) */
+export async function grantRetry(tenantId: string, accountId: string, who: string) {
+  return admin().from('otp_uses').insert({ tenant_id: tenantId, account_id: accountId, who: `${who}:grant`, mail_key: `grant:${Date.now()}` });
 }
 
 /**
@@ -49,28 +58,6 @@ export async function applyQuota(tenantId: string, cred: Cred, hits: OtpHit[], p
     { onConflict: 'account_id,who,mail_key', ignoreDuplicates: true });
   // ไม่ลบประวัติเก่า — แบบ "ล็อกจนกว่าแอดมินเพิ่มให้" นับจากประวัติทั้งหมด (ลบแล้วจะปลดล็อกเอง)
   return { hits: [top], quota: { ...quota, used: used + 1 } };
-}
-
-/**
- * ปุ่ม "รีรหัส OTP": หลังได้รหัสไปแล้ว ขอรหัสใหม่ได้อีก 1 ครั้งภายใน RETRY_MIN นาที โดยไม่นับโควตา
- * (เช่น รหัสแรกหมดอายุ / ลูกค้ากดขอซ้ำจากแอป) · บันทึกใน otp_uses ด้วย who = "<who>:retry" (ไม่ถูกนับใน usedCount)
- */
-export const RETRY_MIN = 5;
-export async function applyRetry(tenantId: string, cred: Cred, hits: OtpHit[]): Promise<{ hits: OtpHit[]; error?: string; waiting?: boolean }> {
-  const db = admin();
-  const { data: last } = await db.from('otp_uses').select('mail_key, used_at').eq('account_id', cred.accountId).eq('who', cred.who)
-    .order('used_at', { ascending: false }).limit(1).maybeSingle();
-  if (!last || Date.now() - new Date(last.used_at as string).getTime() > RETRY_MIN * 60_000) {
-    return { hits: [], error: `รีรหัส OTP ได้ภายใน ${RETRY_MIN} นาทีหลังได้รหัสเท่านั้น — กรุณาติดต่อแอดมินร้านค่ะ` };
-  }
-  const { count } = await db.from('otp_uses').select('id', { count: 'exact', head: true })
-    .eq('account_id', cred.accountId).eq('who', `${cred.who}:retry`).gte('used_at', last.used_at as string);
-  if ((count ?? 0) > 0) return { hits: [], error: 'รีรหัส OTP ได้แค่ 1 ครั้ง — ใช้ไปแล้ว กรุณาติดต่อแอดมินร้านค่ะ' };
-  const top = hits[0];
-  if (!top || keyOf(top) === last.mail_key) return { hits: [], waiting: true };   // ยังไม่มีรหัสใหม่ → ยังไม่ใช้สิทธิ์รี
-  await db.from('otp_uses').upsert({ tenant_id: tenantId, account_id: cred.accountId, who: `${cred.who}:retry`, mail_key: keyOf(top) },
-    { onConflict: 'account_id,who,mail_key', ignoreDuplicates: true });
-  return { hits: [top] };
 }
 
 export function quotaFullMsg(q: Quota): string {

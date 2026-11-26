@@ -68,10 +68,6 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   // จำกัดจำนวนรหัสต่อคน (ร้านตั้งให้รหัสหลัก / รหัสแยกจอ) — ได้รหัสใหม่กี่ครั้งแล้วในรอบนี้
   const [quota, setQuota] = useState<{ used: number; limit: number; period: 'day' | 'month' | 'total' } | null>(null);
   const [quotaMsg, setQuotaMsg] = useState('');
-  // ปุ่ม "รีรหัส OTP" (เว็บที่ใช้รหัสยืนยัน): ขอรหัสใหม่ได้อีก 1 ครั้งภายใน 5 นาทีหลังได้รหัส
-  const [retry, setRetry] = useState<'ready' | 'busy' | 'used'>('ready');
-  const [retryMsg, setRetryMsg] = useState('');
-
   // ไม่ได้ใช้งานหน้าเว็บ 1 นาที → โหลดหน้าใหม่ (กลับหน้าแรก ไม่ค้างรหัสไว้บนจอ)
   useEffect(() => {
     let t: ReturnType<typeof setTimeout>;
@@ -129,7 +125,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acc)) { setStatus('error'); setErrMsg('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
     if (needPin && !anyCode && pinStr.length !== 4) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
     if (needPin && anyCode && !secret) { setStatus('error'); setErrMsg('กรุณากรอกรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินก่อนนะคะ'); return; }
-    setStatus('loading'); setErrMsg(''); setQuotaMsg(''); setRetry('ready'); setRetryMsg('');
+    setStatus('loading'); setErrMsg(''); setQuotaMsg('');
     const first = await query(app.id, acc);
     if (first === null) { setStatus('error'); return; }
     stop();
@@ -158,24 +154,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   }
 
   /** ย้อนกลับจากหน้าผลลัพธ์ → หน้ากรอกอีเมล (อีเมล/รหัส 4 หลักยังอยู่ กดค้นหาใหม่ได้ทันที) */
-  async function reOtp() {
-    if (!app || retry !== 'ready') return;
-    setRetry('busy'); setRetryMsg('');
-    const device = await deviceHints();
-    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appId: app.id, account: email.trim(), ...(needPin ? { pin: secret } : {}), retry: true, device }) });
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j.items?.length) {
-      setEmails(j.items); setDetail(j.items[0]); setShowPreview(false);
-      if (j.quota) setQuota(j.quota);
-      setRetry(quota ? 'used' : 'ready'); setRetryMsg('ได้รหัสใหม่แล้วค่ะ');
-      return;
-    }
-    setRetry(j.retry_used ? 'used' : 'ready');
-    setRetryMsg(j.error ?? 'ยังไม่มีรหัสใหม่ — กดขอรหัสจากแอปก่อน แล้วลองอีกครั้ง');
-  }
-
-  function backToSearch() { stop(); setQuotaMsg(''); setRetryMsg(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('search'); }
+  function backToSearch() { stop(); setQuotaMsg(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('search'); }
 
   function copy(code: string) {
     navigator.clipboard?.writeText(code).then(() => { setToast('คัดลอกรหัส OTP สำเร็จแล้วค่ะ!'); setTimeout(() => setToast(''), 2000); }).catch(() => {});
@@ -313,17 +292,6 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
                     {showPreview ? '🙈 ซ่อนจดหมายฉบับจริง' : '👁 แสดงจดหมายฉบับจริง (Show Email Preview)'}
                   </button>
                 </div>
-                {needPin && (
-                  <div style={{ textAlign: 'center' }}>
-                    {retry !== 'used' && (
-                      <button className="otp-btn" style={{ background: '#7c3aed', maxWidth: 320, margin: '0 auto' }} disabled={retry === 'busy'} onClick={reOtp}>
-                        {retry === 'busy' ? 'กำลังขอรหัสใหม่…' : '🔄 รีรหัส OTP'}
-                      </button>
-                    )}
-                    {quota && retry === 'ready' && <p style={{ fontSize: 11, color: '#6b7280', marginTop: 6 }}>รหัสใช้ไม่ได้? ขอรหัสใหม่จากแอป แล้วกดรีได้อีก 1 ครั้ง ภายใน 5 นาที</p>}
-                    {retryMsg && <p style={{ fontSize: 12, fontWeight: 700, marginTop: 6, color: retryMsg.startsWith('ได้รหัสใหม่') ? '#047857' : '#be123c' }}>{retryMsg}</p>}
-                  </div>
-                )}
                 {showPreview && <div className="previewbox"><iframe title="email" sandbox="" srcDoc={detail.html} /></div>}
               </div>
             )}

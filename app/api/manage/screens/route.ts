@@ -4,7 +4,7 @@ import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { needsPin } from '@/lib/tenant';
 import { accessProblem, accessTypeOf, normalizeAccess } from '@/lib/access';
-import { periodOf, periodStart, usedCount } from '@/lib/quota';
+import { grantRetry, periodOf, periodStart, usedCount } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,7 +60,8 @@ export async function GET(req: Request) {
   if (!main.data) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
   const rows = (uses.data ?? []) as { who: string; used_at: string }[];
   const since = { day: dayStart, month: monthStart, total: '' } as const;
-  const count = (who: string, p: 'day' | 'month' | 'total') => rows.filter((u) => u.who === who && u.used_at >= since[p]).length;
+  const n = (who: string, p: 'day' | 'month' | 'total') => rows.filter((u) => u.who === who && u.used_at >= since[p]).length;
+  const count = (who: string, p: 'day' | 'month' | 'total') => Math.max(0, n(who, p) - n(`${who}:grant`, p));   // หักสิทธิ์ที่แอดมินกด "รี OTP"
   const mainLimit = Number(main.data.use_limit ?? 0), mainPeriod = periodOf(main.data.limit_period);
   return NextResponse.json({
     ready: true,
@@ -71,9 +72,31 @@ export async function GET(req: Request) {
 
 const addSchema = z.object({ account_id: z.string().regex(UUID), label: z.string().trim().max(40).default(''), pin: z.string().trim().max(120), use_limit: limit.default(0), limit_period: period.default('day') });
 
+const grantSchema = z.object({ grant: z.literal(true), account_id: z.string().regex(UUID), who: z.string().regex(/^(main|[0-9a-f-]{36})$/i) });
+
 export async function POST(req: Request) {
   const g = await guard(); if (!g.t) return g.res;
-  const p = addSchema.safeParse(await req.json().catch(() => null));
+  const body = await req.json().catch(() => null);
+  // แอดมินกด "รี OTP": ให้รหัสนี้ขอ OTP ได้อีก 1 ครั้ง
+  const gr = grantSchema.safeParse(body);
+  if (gr.success) {
+    const { account_id, who } = gr.data;
+    const acc = await accountOf(g.t.id, account_id);
+    if (!acc) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
+    let period = periodOf(undefined);
+    if (who === 'main') {
+      const { data } = await admin().from('otp_accounts').select('limit_period').eq('id', account_id).maybeSingle();
+      period = periodOf(data?.limit_period);
+    } else {
+      const { data } = await admin().from('otp_screens').select('limit_period').eq('id', who).eq('account_id', account_id).maybeSingle();
+      if (!data) return NextResponse.json({ error: 'ไม่พบจอนี้' }, { status: 404 });
+      period = periodOf(data.limit_period);
+    }
+    const { error } = await grantRetry(g.t.id, account_id, who);
+    if (error) return dbError(error);
+    return NextResponse.json({ ok: true, used: (await usedCount(account_id, who, period)) ?? 0 });
+  }
+  const p = addSchema.safeParse(body);
   if (!p.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   const d = p.data;
   const acc = await accountOf(g.t.id, d.account_id);
