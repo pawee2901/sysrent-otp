@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
+import { ImapFlow } from 'imapflow';
 import { canAddMailbox, mailLimitMsg, mailLimitOf, needsPin } from '@/lib/tenant';
 import { isMailyEmail, MAILY_DOMAINS } from '@/lib/otp-sources';
 import { ACCESS_TYPES, accessProblem, normalizeAccess } from '@/lib/access';
@@ -103,12 +104,58 @@ function toClient({ pass_enc, ...b }: { pass_enc: string | null; provider?: stri
 
 const toggleSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), active: z.boolean() });
 const mailyPinSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), maily_pin: z.string().trim().regex(/^(\d{6})?$/) });
+const passSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), password: z.string().trim().min(4).max(200) });
+const noteSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), note: z.string().max(1000) });
+
+/** ลองล็อกอิน IMAP ด้วยรหัสใหม่ก่อนบันทึก (กันบันทึกรหัสผิดแล้วลูกค้าขอรหัสไม่ได้) → ข้อความผิดพลาด หรือ null */
+async function tryImapLogin(host: string, port: number, user: string, pass: string): Promise<string | null> {
+  const client = new ImapFlow({ host, port, secure: true, auth: { user, pass }, logger: false, socketTimeout: 15_000 });
+  client.on('error', () => {});
+  try {
+    await Promise.race([client.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 15_000))]);
+    await client.logout().catch(() => client.close());
+    return null;
+  } catch (e) {
+    client.close();
+    const m = (e as Error & { authenticationFailed?: boolean }).authenticationFailed || /auth|credentials|invalid/i.test((e as Error).message);
+    return m ? 'ล็อกอินไม่ผ่าน — App Password ไม่ถูกต้อง (ตรวจว่าคัดลอกครบ 16 ตัว และเป็น App Password ไม่ใช่รหัสผ่าน Gmail ปกติ)' : 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่';
+  }
+}
 
 /** เปิด-ปิดการใช้งานกล่องอีเมล · หรือตั้ง/ลบ PIN 6 หลักของกล่อง Maily ('' = ลบ) */
 export async function PATCH(req: Request) {
   const t = await requireManager();
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
   const body = await req.json().catch(() => null);
+
+  // ข้อความโน้ตของอีเมล (0047) — เห็นเฉพาะหลังบ้าน
+  const note = noteSchema.safeParse(body);
+  if (note.success) {
+    const { error } = await admin().from('otp_mailboxes').update({ note: note.data.note.trim() }).eq('id', note.data.id).eq('tenant_id', t.id);
+    if (error) {
+      const schemaErr = error.code === '42703' || /does not exist|schema cache/i.test(error.message);
+      return NextResponse.json({ error: schemaErr ? 'ยังเพิ่มข้อความไม่ได้ — แจ้งแอดมิน SysRent ให้รัน 0047_mailbox_note.sql' : 'บันทึกข้อความไม่สำเร็จ' }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, note: note.data.note.trim() });
+  }
+
+  // เปลี่ยน App Password ของกล่อง Gmail/IMAP โดยไม่ต้องลบแล้วเพิ่มใหม่ (ลองล็อกอินก่อนบันทึก)
+  const pass = passSchema.safeParse(body);
+  if (pass.success) {
+    const { data: box } = await admin().from('otp_mailboxes').select('id, email, host, port, provider').eq('id', pass.data.id).eq('tenant_id', t.id).maybeSingle();
+    if (!box) return NextResponse.json({ error: 'ไม่พบอีเมลนี้' }, { status: 404 });
+    if (box.provider === 'graph' || box.provider === 'maily') return NextResponse.json({ error: 'อีเมลนี้ไม่ได้ใช้ App Password' }, { status: 400 });
+    const pw = box.host === 'imap.gmail.com' ? pass.data.password.replace(/\s+/g, '') : pass.data.password;
+    const bad = await tryImapLogin(box.host as string, Number(box.port ?? 993), box.email as string, pw);
+    if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+    let passEnc: string;
+    try { passEnc = encryptSecret(pw); }
+    catch { return NextResponse.json({ error: 'ยังไม่ได้ตั้ง OTP_ENC_KEY จึงบันทึกรหัสผ่านไม่ได้' }, { status: 500 }); }
+    const { error } = await admin().from('otp_mailboxes').update({ pass_enc: passEnc }).eq('id', box.id).eq('tenant_id', t.id);
+    if (error) return NextResponse.json({ error: 'บันทึกรหัสผ่านไม่สำเร็จ' }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
   const pin = mailyPinSchema.safeParse(body);
   if (pin.success) {
     let passEnc: string | null = null;

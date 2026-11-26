@@ -4,7 +4,7 @@ import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { needsPin } from '@/lib/tenant';
 import { accessProblem, accessTypeOf, normalizeAccess } from '@/lib/access';
-import { periodOf, usedCount } from '@/lib/quota';
+import { periodOf, periodStart, usedCount } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,23 +40,30 @@ type Row = { id: string; label: string; pin: string; use_limit: number; limit_pe
 const COLS = 'id, label, pin, use_limit, limit_period, active';
 const withUsed = async (accountId: string, r: Row) => ({ ...r, used: r.use_limit ? (await usedCount(accountId, r.id, periodOf(r.limit_period))) ?? 0 : 0 });
 
+/** โหลดทีเดียว (1 รอบหลังตรวจสิทธิ์): จอ + การจำกัดรหัสหลัก + ประวัติรหัสตั้งแต่ต้นเดือน แล้วนับเอง — เดิมนับทีละจอ ช้า */
 export async function GET(req: Request) {
   const g = await guard(); if (!g.t) return g.res;
   const id = new URL(req.url).searchParams.get('account') ?? '';
   if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 400 });
-  const acc = await accountOf(g.t.id, id);
-  if (!acc) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
   const db = admin();
-  const [{ data, error }, main] = await Promise.all([
-    db.from('otp_screens').select(COLS).eq('account_id', id).order('created_at'),
-    db.from('otp_accounts').select('use_limit, limit_period').eq('id', id).maybeSingle(),
+  const monthStart = periodStart('month').toISOString(), dayStart = periodStart('day').toISOString();
+  const [{ data, error }, main, uses] = await Promise.all([
+    db.from('otp_screens').select(COLS).eq('account_id', id).eq('tenant_id', g.t.id).order('created_at'),
+    db.from('otp_accounts').select('use_limit, limit_period').eq('id', id).eq('tenant_id', g.t.id).maybeSingle(),
+    db.from('otp_uses').select('who, used_at').eq('account_id', id).eq('tenant_id', g.t.id).gte('used_at', monthStart < dayStart ? monthStart : dayStart).limit(5000),
   ]);
-  if (error || main.error) return NextResponse.json({ ready: false, screens: [], main: { use_limit: 0, limit_period: 'day', used: 0 } });
-  const mainLimit = Number(main.data?.use_limit ?? 0), mainPeriod = periodOf(main.data?.limit_period);
+  if (main.error || error) {
+    if (!main.data && !main.error) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
+    return NextResponse.json({ ready: false, screens: [], main: { use_limit: 0, limit_period: 'day', used: 0 } });
+  }
+  if (!main.data) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
+  const rows = (uses.data ?? []) as { who: string; used_at: string }[];
+  const count = (who: string, p: 'day' | 'month') => rows.filter((u) => u.who === who && u.used_at >= (p === 'day' ? dayStart : monthStart)).length;
+  const mainLimit = Number(main.data.use_limit ?? 0), mainPeriod = periodOf(main.data.limit_period);
   return NextResponse.json({
     ready: true,
-    screens: await Promise.all(((data ?? []) as Row[]).map((r) => withUsed(id, r))),
-    main: { use_limit: mainLimit, limit_period: mainPeriod, used: mainLimit ? (await usedCount(id, 'main', mainPeriod)) ?? 0 : 0 },
+    screens: ((data ?? []) as Row[]).map((r) => ({ ...r, used: r.use_limit ? count(r.id, periodOf(r.limit_period)) : 0 })),
+    main: { use_limit: mainLimit, limit_period: mainPeriod, used: mainLimit ? count('main', mainPeriod) : 0 },
   });
 }
 

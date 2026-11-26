@@ -78,10 +78,19 @@ function ScreenRow({ s, type, onSaved, onDeleted, onErr }: { s: Screen; type: Ac
   );
 }
 
+/** จำข้อมูลที่โหลดแล้ว — เปิดซ้ำขึ้นทันที แล้วค่อยอัปเดตเบื้องหลัง */
+type Loaded = { ready: boolean; screens: Screen[]; main: Main };
+const cache = new Map<string, Loaded>();
+
 export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: string; type: AccessType; onErr: (t: string) => void; onCount?: (n: number) => void }) {
-  const [state, setState] = useState<{ ready: boolean; screens: Screen[]; main: Main } | null>(null);
-  const [mainLimit, setMainLimit] = useState('');
-  const [mainPeriod, setMainPeriod] = useState<Period>('day');
+  const [state, setStateRaw] = useState<Loaded | null>(() => cache.get(accountId) ?? null);
+  const setState = (u: Loaded | null | ((s: Loaded | null) => Loaded | null)) => setStateRaw((cur) => {
+    const next = typeof u === 'function' ? u(cur) : u;
+    if (next) cache.set(accountId, next);
+    return next;
+  });
+  const [mainLimit, setMainLimit] = useState(() => { const c = cache.get(accountId); return c?.main.use_limit ? String(c.main.use_limit) : ''; });
+  const [mainPeriod, setMainPeriod] = useState<Period>(() => cache.get(accountId)?.main.limit_period ?? 'day');
   const [nLabel, setNLabel] = useState('');
   const [nPin, setNPin] = useState('');
   const [nLimit, setNLimit] = useState('');
@@ -101,7 +110,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount }: { accountId: s
     call('GET', undefined, `?account=${accountId}`).then(({ j, error }) => {
       if (off) return;
       if (error) { errRef.current(error); return; }
-      setState(j as { ready: boolean; screens: Screen[]; main: Main });
+      setState(j as Loaded);
       setMainLimit(j.main?.use_limit ? String(j.main.use_limit) : '');
       setMainPeriod(j.main?.limit_period === 'month' ? 'month' : 'day');
     });

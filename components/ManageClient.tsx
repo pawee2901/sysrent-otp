@@ -9,9 +9,10 @@ import { WhatsNew } from '@/components/WhatsNew';
 import { AddonsTab, type AddonsData } from '@/components/addons/AddonsTab';
 import { RenewTab } from '@/components/renew/RenewTab';
 import { ScreensPanel } from '@/components/ScreensPanel';
+import { MailboxExtras } from '@/components/MailboxExtras';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
-export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
+export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean; note?: string };
 export type MAcc = { id: string; email: string; access_pin: string; access_type?: AccessType; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
@@ -468,6 +469,8 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
                     <button type="button" onClick={() => remove(r)} title="ลบอีเมลนี้" className="w-7 h-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center transition-all"><i className="fa-regular fa-trash-can text-xs" /></button>
                   </div>
                 </div>
+                {/* ข้อความโน้ตของอีเมล + แก้ App Password */}
+                <MailboxExtras box={r.box} toast={toast} onNote={(note) => setBoxes((l) => l.map((b) => b.id === r.box.id ? { ...b, note } : b))} />
                 <div className="flex flex-wrap items-center gap-1.5">
                   {isMaily(r.box) && <button type="button" onClick={() => setMailyPin(r)} title="PIN 6 หลักของกล่องนี้ใน maily.space (ถ้ากล่องตั้ง PIN ไว้)"
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${r.box.has_pin ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
