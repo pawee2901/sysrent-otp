@@ -13,7 +13,7 @@ export const SHOP_TEXTS = [
 ] as const;
 
 export type TextKey = (typeof SHOP_TEXTS)[number]['key'];
-export type ShopTexts = Partial<Record<TextKey, string>>;
+export type ShopTexts = Partial<Record<TextKey, string>> & { text_color?: string };   // text_color = สีตัวหนังสือหน้าร้าน (#RRGGBB · ว่าง = ตามพื้นหลัง/ธีม)
 export const TEXT_MAX = 120;
 
 /** เก็บเฉพาะคีย์ที่รู้จักและไม่ว่าง (ตัดช่องว่าง/ความยาวเกิน) */
@@ -24,7 +24,17 @@ export function cleanTexts(raw: unknown): ShopTexts {
     const v = (raw as Record<string, unknown>)[key];
     if (typeof v === 'string' && v.trim()) out[key] = v.trim().slice(0, TEXT_MAX);
   }
+  const ink = (raw as Record<string, unknown>).text_color;
+  if (typeof ink === 'string' && /^#[0-9a-fA-F]{6}$/.test(ink)) out.text_color = ink.toLowerCase();
   return out;
+}
+
+/** สีตัวหนังสือหน้าร้าน → CSS vars (--ink + เงาตัวอักษรสีตรงข้าม ให้อ่านออกบนรูปพื้นหลัง) */
+export function inkVars(color?: string): CSSProperties | undefined {
+  if (!color || !/^#[0-9a-fA-F]{6}$/.test(color)) return undefined;
+  const n = parseInt(color.slice(1), 16);
+  const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return { '--ink': color, '--ink-shadow': lum > 0.55 ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.7)' } as CSSProperties;
 }
 
 const BG_URL = /^https:\/\/[^\s"'()\\]+$/;

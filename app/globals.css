@@ -292,6 +292,11 @@ body { font-family:'Inter','Mitr',system-ui,-apple-system,'Segoe UI',sans-serif;
 .otp-inner { position:relative; z-index:1; }
 .theme-dark .otp-shopname, .theme-dark .otp-h2 { color:#fff; text-shadow:0 2px 12px rgba(0,0,0,.35); }
 .theme-dark .otp-tag { color:rgba(255,255,255,.75); }
+.apps-empty { color:#9ca3af; }
+/* สีตัวหนังสือที่ร้านเลือก (หลังบ้าน → ตั้งค่า) — ทับสีเดิม/ธีม · เงาสีตรงข้ามให้อ่านออกบนรูปพื้นหลัง */
+.otp-wrap.has-ink .otp-shopname, .otp-wrap.has-ink .otp-h2, .otp-wrap.has-ink .apps-empty,
+.otp-wrap.has-ink .appcard.img-only .nm { color:var(--ink); text-shadow:0 1px 10px var(--ink-shadow); }
+.otp-wrap.has-ink .otp-tag { color:var(--ink); opacity:.85; text-shadow:0 1px 8px var(--ink-shadow); }
 .music-fab { position:fixed; left:16px; bottom:16px; z-index:30; display:flex; align-items:center; gap:8px; max-width:min(70vw,260px); padding:8px 14px 8px 8px; border:0; border-radius:999px; background:rgba(17,24,39,.82); color:#fff; font:inherit; font-size:13px; font-weight:700; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,.2); backdrop-filter:blur(8px); }
 .music-fab:hover { background:rgba(17,24,39,.92); }
 .music-disc { width:30px; height:30px; flex:none; display:grid; place-items:center; border-radius:50%; background:linear-gradient(135deg,#a855f7,#ec4899); font-size:16px; }

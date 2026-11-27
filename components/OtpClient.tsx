@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EffectLayer, LoaderArt, ThemeBackdrop, resolveTheme } from '@/components/addons/AddonArt';
 import { MusicPlayer } from '@/components/addons/MusicPlayer';
 import { InstallFab } from '@/components/InstallFab';
-import { SHOP_TEXTS, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
+import { SHOP_TEXTS, inkVars, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
 type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
@@ -162,7 +162,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   }
 
   return (
-    <div className={`otp-wrap${theme?.dark ? ' theme-dark' : ''}`} style={theme ? { background: theme.bg, backgroundAttachment: 'fixed' } : shopBackground(bgType, bgValue)}>
+    // สีตัวหนังสือที่ร้านเลือก (ชื่อร้าน / หัวข้อ / ชื่อแอป) ทับสีตามธีม
+    <div className={`otp-wrap${theme?.dark ? ' theme-dark' : ''}${inkVars(texts.text_color) ? ' has-ink' : ''}`}
+      style={{ ...(theme ? { background: theme.bg, backgroundAttachment: 'fixed' } : shopBackground(bgType, bgValue)), ...inkVars(texts.text_color) }}>
       {!theme && shopBgLayer(bgType, bgValue) && <div className="shop-bg" style={shopBgLayer(bgType, bgValue)} aria-hidden="true" />}
       {theme && <ThemeBackdrop theme={theme} />}
       {theme && <EffectLayer theme={theme} />}
@@ -197,7 +199,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
                   <div className="nm">{a.name}</div>
                 </div>
               ))}
-              {apps.length === 0 && <p style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#9ca3af' }}>ร้านนี้ยังไม่ได้เปิดบริการ</p>}
+              {apps.length === 0 && <p className="apps-empty" style={{ gridColumn: '1 / -1', textAlign: 'center' }}>ร้านนี้ยังไม่ได้เปิดบริการ</p>}
             </div>
           </>
         )}

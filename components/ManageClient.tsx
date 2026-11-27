@@ -862,6 +862,24 @@ function ApiTab({ tenant, limited, apiList, setApiList, toast, upload, openApi, 
             </div>
           </div>}
         </div>
+        {!limited && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-600 pl-1">สีตัวหนังสือหน้าร้าน <span className="font-normal text-gray-400">(ชื่อร้าน · หัวข้อ · ชื่อแอป)</span></label>
+            <div className="flex flex-wrap items-center gap-2">
+              {([['', 'ตามพื้นหลัง'], ['#ffffff', 'ขาว'], ['#111827', 'ดำ']] as const).map(([v, l]) => (
+                <button key={l} type="button" onClick={() => setTexts((t) => ({ ...t, text_color: v || undefined }))}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${(texts.text_color ?? '') === v ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}>
+                  {v && <span className="w-3.5 h-3.5 rounded-full border border-gray-300" style={{ background: v }} />}{l}
+                </button>
+              ))}
+              <label className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-xl border text-xs font-bold cursor-pointer ${texts.text_color && !['#ffffff', '#111827'].includes(texts.text_color) ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-gray-200 bg-white text-gray-600'}`}>
+                <input type="color" value={texts.text_color ?? '#ffffff'} onChange={(e) => setTexts((t) => ({ ...t, text_color: e.target.value.toLowerCase() }))} className="w-6 h-6 p-0 border-0 bg-transparent cursor-pointer" />เลือกสีเอง
+              </label>
+              <span className="px-3 py-1.5 rounded-xl text-xs font-extrabold" style={{ background: bgType === 'color' ? bgColor : '#334155', color: texts.text_color || (bgType === 'color' ? '#111827' : '#fff') }}>ตัวอย่าง {shopName || 'ชื่อร้าน'}</span>
+            </div>
+            <p className="text-[10px] text-gray-400 pl-1">ใช้รูปพื้นหลังสีเข้ม แนะนำสีขาว · ระบบใส่เงาให้ตัวหนังสืออ่านออกบนรูป · กด &quot;บันทึกการตั้งค่าทั้งหมด&quot;</p>
+          </div>
+        )}
         {limited ? (
           <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5"><i className="fa-solid fa-lock mr-1.5" />แพ็กเกจจำกัดเมลใช้พื้นหลังและข้อความหน้าร้านแบบมาตรฐาน — อัปเกรดเป็นแพ็กเกจไม่จำกัดที่เว็บ SysRent เพื่อปรับแต่งได้</p>
         ) : bgType === 'color' ? (
