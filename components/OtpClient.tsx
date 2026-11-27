@@ -57,6 +57,19 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   const [screen, setScreen] = useState<'apps' | 'search' | 'result'>('apps');
   const [app, setApp] = useState<AppItem | null>(null);
   const [email, setEmail] = useState('');
+  // อีเมลที่ร้านปิดรหัสไว้ (0048) → ซ่อนช่องรหัส 4 หลักหลังพิมพ์อีเมล
+  const [mailNoPin, setMailNoPin] = useState(false);
+  useEffect(() => {
+    if (!needPin || !pinOptional) return;
+    const e = email.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { setMailNoPin(false); return; }
+    let off = false;
+    const t = setTimeout(() => {
+      fetch(`/api/otp/pin?email=${encodeURIComponent(e)}`).then((r) => r.json()).then((j) => { if (!off) setMailNoPin(j.pin === false); }).catch(() => {});
+    }, 350);
+    return () => { off = true; clearTimeout(t); };
+  }, [email, needPin, pinOptional]);
+  const showPin = needPin && !mailNoPin;
   const [pin, setPin] = useState(['', '', '', '']);
   const [pinVisible, setPinVisible] = useState(false);
   // เว็บตัวแทน: ร้านตั้งวิธียืนยันรายอีเมล (รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน) — ลูกค้าไม่ต้องเลือก เซิร์ฟเวอร์ตรวจตามที่ร้านตั้ง
@@ -105,7 +118,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
 
   async function query(appId: string, acc: string, poll = false): Promise<Hit[] | null> {
     const device = await deviceHints();
-    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, ...(needPin ? { pin: secret } : {}), poll, device }) });
+    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, ...(showPin ? { pin: secret } : {}), poll, device }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
@@ -125,8 +138,8 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     if (!app) return;
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acc)) { setStatus('error'); setErrMsg('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
     // pinOptional: บางอีเมลร้านไม่ใช้รหัส → เว้นว่างได้ (กรอกไม่ครบ 4 หลักยังเตือน)
-    if (needPin && !anyCode && pinStr.length !== 4 && !(pinOptional && pinStr.length === 0)) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
-    if (needPin && anyCode && !secret && !pinOptional) { setStatus('error'); setErrMsg('กรุณากรอกรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินก่อนนะคะ'); return; }
+    if (showPin && !anyCode && pinStr.length !== 4 && !(pinOptional && pinStr.length === 0)) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
+    if (showPin && anyCode && !secret && !pinOptional) { setStatus('error'); setErrMsg('กรุณากรอกรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินก่อนนะคะ'); return; }
     setStatus('loading'); setErrMsg(''); setQuotaMsg('');
     const first = await query(app.id, acc);
     if (first === null) { setStatus('error'); return; }
@@ -218,7 +231,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
                 <input className="otp-input" type="email" value={email} placeholder="กรอกอีเมลของคุณ เช่น example@gmail.com"
                   onChange={(e) => { setEmail(e.target.value); setStatus(''); }} />
               </div>
-              {needPin && (
+              {showPin && (
                 <div className="pin-wrap">
                   {anyCode ? (
                     <input className="otp-input pin-word" type="text" value={word} autoComplete="off" autoCapitalize="none" spellCheck={false}
