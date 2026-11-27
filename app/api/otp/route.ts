@@ -72,6 +72,15 @@ export async function POST(req: Request) {
       .select('id, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active')
       .eq('tenant_id', tenant.id).eq('email', account).maybeSingle();
     acc = (data as Account | null) ?? null;
+    // อีเมลนี้ร้านปิดการกรอกรหัสไว้ (0048) → ค้นด้วยอีเมลอย่างเดียว ไม่จำกัดจำนวน
+    let mailPinOff = false;
+    if (acc) {
+      const { data: po, error: poErr } = await db.from('otp_accounts').select('pin_off').eq('id', acc.id).maybeSingle();
+      mailPinOff = !poErr && po?.pin_off === true;
+    }
+    if (acc && mailPinOff) {
+      if (!acc.active) return NextResponse.json({ error: 'อีเมลนี้ถูกปิดล็อกการใช้งานชั่วคราวจากผู้ดูแลระบบ (กรุณาติดต่อแอดมิน)' }, { status: 403 });
+    } else {
     const pinFail = (error: string, extra: Record<string, unknown> = {}) =>
       NextResponse.json({ error, pin_error: true, ...extra }, { status: 401 });
 
@@ -116,6 +125,7 @@ export async function POST(req: Request) {
     } else {
       const { data: lim, error: limErr } = await db.from('otp_accounts').select('use_limit, limit_period').eq('id', acc.id).maybeSingle();
       cred = { accountId: acc.id, who: 'main', limit: limErr ? 0 : Number(lim?.use_limit ?? 0), period: periodOf(lim?.limit_period), label: '' };
+    }
     }
   } else {
     // เว็บปกติ: ไม่มีรหัส 4 หลัก แต่ร้านตั้งค่า Netflix 4/6 หลักรายอีเมลได้

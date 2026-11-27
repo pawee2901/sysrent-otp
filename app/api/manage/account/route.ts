@@ -82,6 +82,7 @@ const editSchema = z.object({
   active: z.boolean().optional(),
   netflix_4digit: z.boolean().optional(),
   netflix_6digit_allowed: z.boolean().optional(),
+  pin_off: z.boolean().optional(),   // ปิดการกรอกรหัสของอีเมลนี้ (0048)
 });
 
 /** แก้ไขทีละอีเมล: รหัส 4 หลัก / หมวดแอป / ล็อก / Netflix 4-6 */
@@ -99,7 +100,12 @@ export async function PATCH(req: Request) {
 
   const { data, error } = await admin().from('otp_accounts').update(fields)
     .eq('id', id).eq('tenant_id', t.id).select(COLS).single();
-  if (error) return dbError(error);
+  if (error) {
+    if (fields.pin_off !== undefined && (error.code === '42703' || /pin_off/i.test(error.message))) {
+      return NextResponse.json({ error: 'ปิดรหัสแยกรายอีเมลยังใช้ไม่ได้ — แจ้งแอดมิน SysRent ให้รัน 0048_otp_pin_off.sql' }, { status: 500 });
+    }
+    return dbError(error);
+  }
   return NextResponse.json({ ok: true, item: data });
 }
 

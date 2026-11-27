@@ -65,6 +65,11 @@ export default async function Home() {
   // เว็บตัวแทน: ทุกอีเมลใช้รหัส 4 หลัก → ช่องรหัส 4 ช่องแบบเดิม · มีชื่อยูส/อีเมลตัวแทน → ช่องเดียวรับได้ทุกแบบ (ลูกค้าไม่ต้องเลือก)
   // ยังไม่รัน 0009 (ไม่มีคอลัมน์ access_type) = รหัส 4 หลักทั้งหมด
   const agent = await pinRequired(tenant);   // เว็บตัวแทน / ซื้อฟังก์ชันตั้ง PIN และร้านไม่ได้ปิดการกรอกรหัสไว้
+  // มีอีเมลที่ร้านปิดรหัสไว้ (0048) → ช่องรหัสไม่บังคับ (อีเมลที่ต้องใช้รหัส เซิร์ฟเวอร์ยังตรวจเหมือนเดิม)
+  const { count: offCount, error: offErr } = agent
+    ? await admin().from('otp_accounts').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('pin_off', true)
+    : { count: 0, error: null };
+  const pinOptional = !offErr && (offCount ?? 0) > 0;
   const { count: nonPin } = agent
     ? await admin().from('otp_accounts').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).neq('access_type', 'pin').neq('access_pin', '')
     : { count: 0 };
@@ -77,6 +82,7 @@ export default async function Home() {
       apps={(apps ?? []) as AppItem[]}
       needPin={agent} // เว็บ OTP สำหรับตัวแทน: ใส่รหัสยืนยันเฉพาะเมล
       anyCode={(nonPin ?? 0) > 0}
+      pinOptional={pinOptional}
       texts={textRes.error || limited ? {} : cleanTexts(textRes.data?.texts)}
       bgType={limited ? 'color' : tenant.bg_type}
       bgValue={limited ? '#ffffff' : tenant.bg_value}

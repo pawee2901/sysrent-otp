@@ -65,6 +65,9 @@ export default async function ManagePage() {
     ? (await db.from('otp_mailboxes').select('id, email, host, active').eq('tenant_id', t.id).order('created_at')).data
     : boxRes.data;
   const needMigration = !!accRes.error;
+  // อีเมลที่ปิดรหัสไว้ (0048) — ยังไม่รัน = ไม่มีคอลัมน์ ถือว่าเปิดรหัสทุกอีเมล
+  const { data: offRows } = await db.from('otp_accounts').select('id').eq('tenant_id', t.id).eq('pin_off', true);
+  const pinOffIds = new Set(((offRows ?? []) as { id: string }[]).map((r) => r.id));
   // สถานะกล่อง Hotmail (ต้องเชื่อมใหม่หรือไม่) — ยังไม่รัน 0022 = ไม่มีข้อมูล ไม่แสดงป้าย
   const { data: health } = await db.from('otp_mailboxes').select('id, ms_status').eq('tenant_id', t.id).eq('provider', 'graph');
   const msStatus = new Map((health ?? []).map((h) => [h.id as string, h.ms_status as string | null]));
@@ -99,7 +102,7 @@ export default async function ManagePage() {
       }))}
       // คีย์ API ส่งไปหน้าเว็บแบบปิดบังไว้ (ตัวจริงใช้ฝั่งเซิร์ฟเวอร์เท่านั้น)
       apis={((apis ?? []) as MApi[]).map((a) => ({ ...a, token: maskToken(a.token) }))}
-      accounts={(accRes.data ?? []) as MAcc[]}
+      accounts={((accRes.data ?? []) as MAcc[]).map((a) => ({ ...a, pin_off: pinOffIds.has(a.id) }))}
       needMigration={needMigration}
       msReady={(!!ownMs.client_id && ownMs.has_secret) || platformMs}
       ms={{ ...ownMs, platform: platformMs, redirect_uri: redirectUri(host) }}

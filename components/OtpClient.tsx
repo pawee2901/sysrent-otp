@@ -42,8 +42,8 @@ export type LiveAddons = {
   theme: { code: string; image_url: string; effect: string; name: string } | null;
 };
 
-export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = false, texts = {}, bgType = 'color', bgValue = '', addons }: {
-  shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean;
+export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = false, pinOptional = false, texts = {}, bgType = 'color', bgValue = '', addons }: {
+  shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean; pinOptional?: boolean;
   anyCode?: boolean; // เว็บตัวแทนที่มีอีเมลยืนยันด้วยชื่อยูส/อีเมลตัวแทน → ช่องเดียวรับได้ทุกแบบ (ไม่มี = ช่องรหัส 4 หลัก)
   texts?: ShopTexts; bgType?: string; bgValue?: string; addons?: LiveAddons;
 }) {
@@ -124,8 +124,9 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     const acc = email.trim();
     if (!app) return;
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acc)) { setStatus('error'); setErrMsg('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
-    if (needPin && !anyCode && pinStr.length !== 4) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
-    if (needPin && anyCode && !secret) { setStatus('error'); setErrMsg('กรุณากรอกรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินก่อนนะคะ'); return; }
+    // pinOptional: บางอีเมลร้านไม่ใช้รหัส → เว้นว่างได้ (กรอกไม่ครบ 4 หลักยังเตือน)
+    if (needPin && !anyCode && pinStr.length !== 4 && !(pinOptional && pinStr.length === 0)) { setStatus('error'); setErrMsg('กรุณากรอกรหัสผ่าน 4 หลักให้ครบก่อนนะคะ'); pinRefs.current[pinStr.length]?.focus(); return; }
+    if (needPin && anyCode && !secret && !pinOptional) { setStatus('error'); setErrMsg('กรุณากรอกรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินก่อนนะคะ'); return; }
     setStatus('loading'); setErrMsg(''); setQuotaMsg('');
     const first = await query(app.id, acc);
     if (first === null) { setStatus('error'); return; }

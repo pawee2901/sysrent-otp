@@ -15,7 +15,7 @@ import { InboxButton, MailboxExtras } from '@/components/MailboxExtras';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
-export type MAcc = { id: string; email: string; access_pin: string; access_type?: AccessType; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean };
+export type MAcc = { id: string; email: string; access_pin: string; access_type?: AccessType; app_id: string | null; netflix_4digit: boolean; netflix_6digit_allowed: boolean; active: boolean; pin_off?: boolean };
 export type MApi = { id: string; name: string; type: string; token: string };
 type MTenant = { shop_name: string; logo_path: string | null; theme_color: string; bg_type: string; bg_value: string; admin_username: string | null; texts: ShopTexts };
 
@@ -530,6 +530,14 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
                     className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.access_pin ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : acc && screens[acc.id] ? 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50' : 'bg-rose-500 text-white border-rose-500 hover:bg-rose-600'}`}>
                     <i className={`fa-solid ${accessTypeOf(acc?.access_type) === 'pin' ? 'fa-key' : accessTypeOf(acc?.access_type) === 'email' ? 'fa-at' : 'fa-user'}`} /><span className="max-w-[160px] truncate">{acc?.access_pin ? accessBadge(accessTypeOf(acc.access_type), acc.access_pin) : acc && screens[acc.id] ? 'ใช้รหัสแยกจอ' : 'ตั้งรหัสยืนยัน'}</span>
                   </button>}
+                  {/* เปิด/ปิดรหัสของอีเมลนี้ (0048) — ปิด = ลูกค้ากรอกแค่อีเมลนี้ก็ค้นได้ */}
+                  {agent && (
+                    <button type="button" title={acc?.pin_off ? 'อีเมลนี้ลูกค้าไม่ต้องกรอกรหัส — กดเพื่อเปิดใช้รหัส' : 'กดเพื่อปิดรหัส (ลูกค้ากรอกแค่อีเมลนี้ก็ค้นหาได้)'}
+                      onClick={async () => { const a = acc ?? (await ensureAcc(r.box.email)); if (a) await updateAcc(a, { pin_off: !a.pin_off }, a.pin_off ? 'เปิดรหัสแล้ว — อีเมลนี้ต้องกรอกรหัสก่อนค้นหา' : 'ปิดรหัสแล้ว — อีเมลนี้กรอกแค่อีเมลก็ค้นหาได้'); }}
+                      className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border ${acc?.pin_off ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
+                      <i className={`fa-solid ${acc?.pin_off ? 'fa-lock-open' : 'fa-lock'}`} /><span>{acc?.pin_off ? 'ไม่ใช้รหัส' : 'ใช้รหัส'}</span>
+                    </button>
+                  )}
                   {/* หมวดแอป — ทุกแพ็กเกจ (เว็บปกติยังไม่มีแถวตั้งค่า → สร้างให้ตอนเลือก) */}
                   {(acc || !agent) && !mailLimit && (
                     <select value={acc?.app_id && appIds.has(acc.app_id) ? acc.app_id : ''}
