@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { Pop } from '@/components/PopNotice';
 
 /**
  * แอปหลังบ้านในเครื่อง (PWA) + แจ้งเตือนเข้าเครื่อง (Web Push)
@@ -113,18 +114,12 @@ export function AppInstallBanner({ pushKey, openSettings }: { pushKey: string; o
   useEffect(() => { try { setHidden(localStorage.getItem(HIDE_KEY) === '1'); } catch { setHidden(false); } }, []);
   if (hidden || p.subscribed || (p.installed && !pushKey)) return null;
   const hide = () => { setHidden(true); try { localStorage.setItem(HIDE_KEY, '1'); } catch { /* ignore */ } };
+  // แจ้งเตือนเด้งมุมจอ (อยู่ใน PopStack ของหลังบ้าน) — ปิดแล้วไม่เด้งอีก
   return (
-    <div className="bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 shadow-sm">
-      <i className="fa-solid fa-mobile-screen-button text-violet-600 text-xl" />
-      <div className="flex-1 min-w-[180px]">
-        <p className="text-sm font-extrabold text-violet-900">{p.installed ? 'เปิดแจ้งเตือนเข้าเครื่อง' : 'ติดตั้งแอปหลังบ้านลงเครื่อง'}</p>
-        <p className="text-xs text-violet-700">รับแจ้งเตือนทันทีเมื่อลูกค้าขอรหัส OTP, กล่องอีเมลมีปัญหา และระบบแจ้งต่อเมล</p>
-      </div>
-      <button type="button" onClick={openSettings} className="bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl">
-        {p.installed ? 'เปิดแจ้งเตือน' : 'ติดตั้งแอป'}
-      </button>
-      <button type="button" onClick={hide} aria-label="ซ่อน" className="text-violet-400 hover:text-violet-700 px-1"><i className="fa-solid fa-xmark" /></button>
-    </div>
+    <Pop tone="violet" icon="fa-solid fa-mobile-screen-button" delay={500} onClose={hide}
+      title={p.installed ? 'เปิดแจ้งเตือนเข้าเครื่อง' : 'ติดตั้งแอปหลังบ้านลงเครื่อง'}
+      text="รับแจ้งเตือนทันทีเมื่อลูกค้าขอรหัส OTP, กล่องอีเมลมีปัญหา และระบบแจ้งต่อเมล"
+      action={{ label: p.installed ? 'เปิดแจ้งเตือน' : 'ติดตั้งแอป', onClick: openSettings, icon: 'fa-solid fa-download' }} />
   );
 }
 

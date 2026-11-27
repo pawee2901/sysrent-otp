@@ -9,6 +9,7 @@ import { WhatsNew } from '@/components/WhatsNew';
 import { AddonsTab, type AddonsData } from '@/components/addons/AddonsTab';
 import { RenewTab } from '@/components/renew/RenewTab';
 import { AppInstallBanner, AppInstallCard } from '@/components/AppInstall';
+import { Pop, PopStack, usePopHidden } from '@/components/PopNotice';
 import { ScreensPanel } from '@/components/ScreensPanel';
 import { InboxButton, MailboxExtras } from '@/components/MailboxExtras';
 
@@ -149,9 +150,12 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
       </header>
 
       <main className="w-full max-w-4xl mx-auto p-3 md:p-6 flex flex-col gap-5">
-        {expiry && <ExpiryBanner {...expiry} />}
-        {ownerLine && <OwnerLineBanner url={ownerLine} />}
-        {!demo && tab !== 'api' && <AppInstallBanner pushKey={pushKey} openSettings={() => setTab('api')} />}
+        {/* แจ้งเตือนเด้งมุมจอ (ต่ออายุเว็บ / เชื่อม LINE / ติดตั้งแอป) — ปิดได้ เด้งใหม่ตอนเข้าหลังบ้านครั้งหน้า */}
+        <PopStack>
+          {expiry && <ExpiryBanner {...expiry} />}
+          {ownerLine && <OwnerLineBanner url={ownerLine} />}
+          {!demo && tab !== 'api' && <AppInstallBanner pushKey={pushKey} openSettings={() => setTab('api')} />}
+        </PopStack>
         {demo && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-sm">
             <i className="fa-solid fa-eye text-amber-500 text-base" />
@@ -1169,15 +1173,13 @@ function MsHealthBar({ toast, broken, onShowBroken }: { toast: (m: string) => vo
  */
 /** เจ้าของเว็บยังไม่เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent) — ขึ้นทุกครั้งที่เข้าหลังบ้าน จนกว่าจะเชื่อม */
 function OwnerLineBanner({ url }: { url: string }) {
+  const [hidden, hide] = usePopHidden('owner-line');
+  if (hidden) return null;
   return (
-    <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-wrap items-center gap-3 shadow-sm" role="alert">
-      <i className="fa-brands fa-line text-[#06C755] text-2xl" />
-      <div className="flex-1 min-w-[200px] space-y-0.5">
-        <p className="text-sm font-extrabold text-rose-800">ยังไม่ได้เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ</p>
-        <p className="text-xs text-rose-700">เชื่อม LINE กับบัญชี SysRent เพื่อรับแจ้งเตือนก่อนเว็บนี้หมดอายุ — เว็บจะได้ไม่ถูกระงับโดยไม่รู้ตัว</p>
-      </div>
-      <a href={url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl">ไปเชื่อม LINE</a>
-    </div>
+    <Pop tone="rose" icon="fa-brands fa-line" delay={250} onClose={hide}
+      title="ยังไม่ได้เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ"
+      text="เชื่อม LINE กับบัญชี SysRent เพื่อรับแจ้งเตือนก่อนเว็บหมดอายุ"
+      action={{ label: 'ไปเชื่อม LINE', href: url, icon: 'fa-brands fa-line' }} />
   );
 }
 
@@ -1200,31 +1202,24 @@ function RenewLineBanner({ lineMissing, unlinked, onOpen }: { lineMissing: boole
 function ExpiryBanner({ expiresAt, renewUrl }: { expiresAt: string | null; renewUrl: string }) {
   const [now, setNow] = useState<number | null>(null);   // คำนวณหลังโหลดหน้า (เวลาเซิร์ฟเวอร์กับเครื่องลูกค้าต่างกัน → กัน hydration ไม่ตรง)
   useEffect(() => { setNow(Date.now()); }, []);
-  if (!expiresAt || now === null) return null;
+  const [hidden, hide] = usePopHidden('expiry');
+  if (!expiresAt || now === null || hidden) return null;
   const exp = new Date(expiresAt).getTime();
   const DAY = 86_400_000;
   const left = exp - now;
   if (left > 7 * DAY) return null;
-  const fmt = (t: number) => new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const fmt = (t: number) => new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const expired = left <= 0;
   const urgent = left <= DAY;
-  const days = Math.ceil(left / DAY);
-  const title = expired ? `เว็บหมดอายุแล้วเมื่อ ${fmt(exp)}`
-    : urgent ? `เว็บจะหมดอายุภายใน ${Math.max(1, Math.ceil(left / 3_600_000))} ชั่วโมง (${fmt(exp)})`
-    : `เว็บจะหมดอายุในอีก ${days} วัน (${fmt(exp)})`;
-  const detail = expired
-    ? `ยังใช้ได้ถึง ${fmt(exp + 2 * DAY)} หลังจากนั้นระบบจะระงับเว็บ ลูกค้าจะขอรหัสไม่ได้ — ต่ออายุตอนนี้ ใช้เว็บเดิมต่อได้ทันที ข้อมูลอยู่ครบ`
-    : 'ต่ออายุก่อนวันหมดอายุ เว็บใช้งานต่อได้ทันที ไม่ต้องตั้งค่าใหม่ · ต่อแล้วแถบนี้จะหายไปเอง';
+  const title = expired ? 'เว็บหมดอายุแล้ว'
+    : urgent ? `เว็บจะหมดอายุภายใน ${Math.max(1, Math.ceil(left / 3_600_000))} ชั่วโมง`
+    : `เว็บจะหมดอายุในอีก ${Math.ceil(left / DAY)} วัน`;
+  const text = expired
+    ? `ยังใช้ได้ถึง ${fmt(exp + 2 * DAY)} หลังจากนั้นเว็บจะถูกระงับ — ต่ออายุตอนนี้ ข้อมูลอยู่ครบ`
+    : `หมดอายุ ${fmt(exp)} · ต่ออายุแล้วใช้งานต่อได้ทันที ไม่ต้องตั้งค่าใหม่`;
   return (
-    <div role="alert" className={`rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 ${urgent ? 'border-red-300 bg-red-50' : 'border-amber-300 bg-amber-50'}`}>
-      <div className="min-w-0">
-        <p className={`text-sm font-extrabold ${urgent ? 'text-red-700' : 'text-amber-800'}`}><i className="fa-solid fa-triangle-exclamation mr-1.5" />{title}</p>
-        <p className={`text-xs mt-1 ${urgent ? 'text-red-600' : 'text-amber-700'}`}>{detail}</p>
-      </div>
-      <a href={renewUrl} target="_blank" rel="noreferrer" className={`flex-shrink-0 text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm ${urgent ? 'bg-red-600 hover:bg-red-700' : 'bg-amber-600 hover:bg-amber-700'}`}>
-        <i className="fa-solid fa-rotate mr-1.5" />ต่ออายุเว็บ
-      </a>
-    </div>
+    <Pop tone={urgent ? 'red' : 'amber'} icon="fa-solid fa-triangle-exclamation" onClose={hide}
+      title={title} text={text} action={{ label: 'ต่ออายุเว็บ', href: renewUrl, icon: 'fa-solid fa-rotate' }} />
   );
 }
 
