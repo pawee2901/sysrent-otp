@@ -27,7 +27,7 @@ export async function GET(req: Request) {
   const host = req.headers.get('host') ?? url.host;
   let tok: Awaited<ReturnType<typeof exchangeCode>>;
   try {
-    tok = await exchangeCode(app.clientId, app.clientSecret, code, host);
+    tok = await exchangeCode(app, code, host);
   } catch (e) {
     console.error('[ms] token exchange failed', (e as Error).message);
     return fail('token_failed');

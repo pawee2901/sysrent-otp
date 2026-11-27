@@ -17,13 +17,14 @@ const AUTH_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/author
 const TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 const SCOPE = 'offline_access Mail.Read openid profile email';
 
-export type MsApp = { clientId: string; clientSecret: string };
+/** own = Microsoft App ของร้านเอง (ลงทะเบียน Redirect URI เป็นโดเมนร้าน) · false = ตัวกลางของ SysRent */
+export type MsApp = { clientId: string; clientSecret: string; own?: boolean };
 
 /** Microsoft App กลางของ SysRent (ตั้งใน .env) — null = ไม่ได้ตั้ง */
 export function msApp(): MsApp | null {
   const clientId = process.env.MS_CLIENT_ID?.trim();
   const clientSecret = process.env.MS_CLIENT_SECRET?.trim();
-  return clientId && clientSecret ? { clientId, clientSecret } : null;
+  return clientId && clientSecret ? { clientId, clientSecret, own: false } : null;
 }
 
 /**
@@ -33,14 +34,19 @@ export function msApp(): MsApp | null {
 export async function tenantMsApp(tenantId: string): Promise<MsApp | null> {
   const { data } = await admin().from('otp_tenants').select('ms_client_id, ms_client_secret_enc').eq('id', tenantId).maybeSingle();
   if (data?.ms_client_id && data.ms_client_secret_enc) {
-    try { return { clientId: data.ms_client_id as string, clientSecret: decryptSecret(data.ms_client_secret_enc as string) }; }
+    try { return { clientId: data.ms_client_id as string, clientSecret: decryptSecret(data.ms_client_secret_enc as string), own: true }; }
     catch { /* ถอดรหัสไม่ได้ (OTP_ENC_KEY เปลี่ยน) → ลองตัวกลาง */ }
   }
   return msApp();
 }
 
-export const redirectUri = (host: string) =>
-  process.env.MS_REDIRECT_URI?.trim() || `https://${host}/api/manage/microsoft/callback`;
+/**
+ * ลิงก์ที่ Microsoft ส่งกลับหลังล็อกอิน — ต้องตรงกับที่ลงทะเบียนใน Azure ของ App นั้น
+ * App ของร้านเอง (ตั้งไว้ก่อนมีตัวกลาง) ลงทะเบียนโดเมนร้าน → ใช้ callback ของร้านเสมอ
+ * ตัวกลาง → MS_REDIRECT_URI (ลิงก์กลางลิงก์เดียว) · ไม่ตั้ง = callback ของร้าน
+ */
+export const redirectUri = (host: string, app?: Pick<MsApp, 'own'>) =>
+  (!app?.own && process.env.MS_REDIRECT_URI?.trim()) || `https://${host}/api/manage/microsoft/callback`;
 
 function stateSecret() { return process.env.SUPABASE_SERVICE_ROLE_KEY ?? 'dev-secret'; }
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -63,9 +69,9 @@ export function checkState(tenantId: string, state: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function authorizeUrl(clientId: string, host: string, state: string, loginHint?: string): string {
+export function authorizeUrl(app: MsApp, host: string, state: string, loginHint?: string): string {
   const q = new URLSearchParams({
-    client_id: clientId, response_type: 'code', redirect_uri: redirectUri(host), response_mode: 'query',
+    client_id: app.clientId, response_type: 'code', redirect_uri: redirectUri(host, app), response_mode: 'query',
     scope: SCOPE, state, prompt: 'select_account',
     // เชื่อมใหม่ทีละกล่อง: กรอกอีเมลให้ในหน้าล็อกอิน Microsoft (ใส่แค่รหัสผ่าน)
     ...(loginHint ? { login_hint: loginHint } : {}),
@@ -85,8 +91,8 @@ async function tokenCall(body: Record<string, string>): Promise<TokenRes> {
   return j;
 }
 
-export async function exchangeCode(clientId: string, clientSecret: string, code: string, host: string) {
-  const t = await tokenCall({ client_id: clientId, client_secret: clientSecret, code, grant_type: 'authorization_code', redirect_uri: redirectUri(host) });
+export async function exchangeCode(app: MsApp, code: string, host: string) {
+  const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, code, grant_type: 'authorization_code', redirect_uri: redirectUri(host, app) });
   let email = '';
   if (t.id_token) {
     try {
