@@ -13,7 +13,7 @@ export const SHOP_TEXTS = [
 ] as const;
 
 export type TextKey = (typeof SHOP_TEXTS)[number]['key'];
-export type ShopTexts = Partial<Record<TextKey, string>> & { text_color?: string };   // text_color = สีตัวหนังสือหน้าร้าน (#RRGGBB · ว่าง = ตามพื้นหลัง/ธีม)
+export type ShopTexts = Partial<Record<TextKey, string>> & { text_color?: string; pin_off?: '1' };   // pin_off = ปิดการกรอกรหัส 4 หลักก่อนค้นหา (เว็บตัวแทน / ซื้อ PIN)   // text_color = สีตัวหนังสือหน้าร้าน (#RRGGBB · ว่าง = ตามพื้นหลัง/ธีม)
 export const TEXT_MAX = 120;
 
 /** เก็บเฉพาะคีย์ที่รู้จักและไม่ว่าง (ตัดช่องว่าง/ความยาวเกิน) */
@@ -26,6 +26,7 @@ export function cleanTexts(raw: unknown): ShopTexts {
   }
   const ink = (raw as Record<string, unknown>).text_color;
   if (typeof ink === 'string' && /^#[0-9a-fA-F]{6}$/.test(ink)) out.text_color = ink.toLowerCase();
+  if ((raw as Record<string, unknown>).pin_off === '1') out.pin_off = '1';
   return out;
 }
 

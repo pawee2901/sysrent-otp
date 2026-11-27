@@ -45,6 +45,18 @@ export async function canAddMailbox(t: { id: string; mail_limit?: number | null 
  * ต้องกรอกรหัสยืนยันเฉพาะเมล (รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน) ไหม:
  * เว็บตัวแทน หรือเว็บที่ซื้อฟังก์ชันเสริม "ตั้งรหัส PIN" ที่ SysRent (tenant_addons kind 'pin' ที่ยังไม่หมดอายุ — ขายให้เว็บเริ่มต้น)
  */
+/** ร้านปิดการกรอกรหัส 4 หลักก่อนค้นหาไว้ (สวิตช์ในแท็บอีเมล · เก็บใน otp_tenants.texts.pin_off) */
+export async function pinTurnedOff(tenantId: string): Promise<boolean> {
+  const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  return (data?.texts as Record<string, unknown> | null)?.pin_off === '1';
+}
+
+/** หน้าลูกค้าต้องกรอกรหัสยืนยันก่อนค้นหาไหม = มีระบบ PIN และร้านไม่ได้ปิดไว้ */
+export async function pinRequired(t: { id: string; plan?: string | null }): Promise<boolean> {
+  const [need, off] = await Promise.all([needsPin(t), pinTurnedOff(t.id)]);
+  return need && !off;
+}
+
 export async function needsPin(t: { id: string; plan?: string | null }): Promise<boolean> {
   if (planOf(t) === 'agent') return true;
   const { data } = await admin().from('tenant_addons').select('kind').eq('tenant_id', t.id).eq('kind', 'pin')

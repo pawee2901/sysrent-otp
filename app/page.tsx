@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { admin } from '@/lib/supabase';
-import { getTenant, isExpired, mailLimitOf, needsPin } from '@/lib/tenant';
+import { getTenant, isExpired, mailLimitOf, pinRequired } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
 import { cleanTexts } from '@/lib/shop-texts';
 import { appLogo, shopAddons } from '@/lib/addons';
@@ -64,7 +64,7 @@ export default async function Home() {
 
   // เว็บตัวแทน: ทุกอีเมลใช้รหัส 4 หลัก → ช่องรหัส 4 ช่องแบบเดิม · มีชื่อยูส/อีเมลตัวแทน → ช่องเดียวรับได้ทุกแบบ (ลูกค้าไม่ต้องเลือก)
   // ยังไม่รัน 0009 (ไม่มีคอลัมน์ access_type) = รหัส 4 หลักทั้งหมด
-  const agent = await needsPin(tenant);   // เว็บตัวแทน หรือเว็บที่ซื้อฟังก์ชันตั้ง PIN
+  const agent = await pinRequired(tenant);   // เว็บตัวแทน / ซื้อฟังก์ชันตั้ง PIN และร้านไม่ได้ปิดการกรอกรหัสไว้
   const { count: nonPin } = agent
     ? await admin().from('otp_accounts').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).neq('access_type', 'pin').neq('access_pin', '')
     : { count: 0 };

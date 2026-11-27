@@ -50,7 +50,7 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '' }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '', pinOff = false }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -60,6 +60,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
   expiry?: { expiresAt: string | null; renewUrl: string };
+  pinOff?: boolean;   // ร้านปิดการกรอกรหัส 4 หลักก่อนค้นหา (หน้าลูกค้าค้นด้วยอีเมลอย่างเดียว)
   ownerLine?: string;   // ลิงก์เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent) — '' = เชื่อมแล้ว ไม่ต้องเตือน
   pushKey?: string;   // VAPID public key — ว่าง = ระบบแจ้งเตือนเข้าเครื่องยังไม่เปิด   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
 }) {
@@ -177,7 +178,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
             <span>ฐานข้อมูลยังไม่มีตารางรหัส 4 หลัก — รันไฟล์ supabase/migrations/0006_customer_accounts.sql ใน Supabase SQL Editor ก่อนใช้งาน</span>
           </div>
         )}
-        {tab === 'imap' && <MailboxTab agent={agent} screenCounts={screenCounts} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
+        {tab === 'imap' && <MailboxTab agent={agent} pinOff={pinOff} screenCounts={screenCounts} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'renew' && <RenewTab toast={toast} />}
@@ -209,14 +210,23 @@ async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAc
 type Row = { box: MBox; acc: MAcc | null };
 
 /* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
-function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
-  agent: boolean; screenCounts: Record<string, number>; mailLimit: number | null; buyMailsUrl: string; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
+function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
+  agent: boolean; pinOff: boolean; screenCounts: Record<string, number>; mailLimit: number | null; buyMailsUrl: string; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
   apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void;
   router: ReturnType<typeof useRouter>;
 }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
   const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail' | 'video'>('');
+  // สวิตช์ "ลูกค้าต้องกรอกรหัส 4 หลักก่อนค้นหา" (ปิด = ค้นด้วยอีเมลอย่างเดียว · รหัสที่ตั้งไว้ยังอยู่ เปิดกลับได้)
+  const [pinOff, setPinOff] = useState(pinOffInit);
+  async function togglePin(on: boolean) {
+    const r = await fetch('/api/manage/pin-mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ off: !on }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    setPinOff(!on);
+    toast(on ? 'เปิดแล้ว — ลูกค้าต้องกรอกรหัส 4 หลักก่อนค้นหา' : 'ปิดแล้ว — ลูกค้ากรอกแค่อีเมลก็ค้นหาได้');
+  }
   // รหัสแยกจอ / จำกัดจำนวนรหัส — เปิดใต้การ์ดอีเมล (ทีละการ์ด)
   const [screens, setScreens] = useState<Record<string, number>>(screenCounts);
   const [openScr, setOpenScr] = useState<string | null>(null);   // คู่มือที่เปิดอยู่ในกล่องวิธีใช้งาน
@@ -381,6 +391,16 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
         </div>
+
+        {agent && (
+          <div className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${pinOff ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-200'}`}>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-gray-900"><i className="fa-solid fa-key text-purple-600 mr-1.5" />ลูกค้าต้องกรอกรหัส 4 หลักก่อนกดค้นหา</p>
+              <p className="text-[11px] text-gray-500">{pinOff ? 'ปิดอยู่ — หน้าลูกค้ากรอกแค่อีเมลก็ค้นหาได้ (รหัส / แยกจอ / จำกัดจำนวน ไม่ทำงาน) · รหัสที่ตั้งไว้ยังอยู่ครบ เปิดกลับได้' : 'เปิดอยู่ — ลูกค้าต้องกรอกอีเมล + รหัสที่ได้จากร้าน'}</p>
+            </div>
+            <Switch on={!pinOff} onChange={togglePin} />
+          </div>
+        )}
 
         {/* กล่องวิธีใช้งาน: สรุปสั้น + คู่มือมีภาพ (Gmail = App Password · Hotmail = เชื่อมต่อ Microsoft) */}
         <div className="bg-blue-50/80 border border-blue-200/70 rounded-2xl p-4 text-xs text-blue-900 space-y-3">
