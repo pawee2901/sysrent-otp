@@ -26,6 +26,8 @@ const isHotmail = (b: MBox) => isGraph(b) || /office365|outlook|hotmail|live/i.t
 const isMaily = (b: MBox) => b.provider === 'maily';
 const BOX_ICON = (b: MBox) => isMaily(b) ? { ic: 'fa-solid fa-inbox', cls: 'bg-purple-50 text-purple-600' }
   : isHotmail(b) ? { ic: 'fa-brands fa-microsoft', cls: 'bg-sky-50 text-sky-600' } : { ic: 'fa-brands fa-google', cls: 'bg-red-50 text-red-500' };
+/** วิดีโอสอนเชื่อมอีเมล (ไฟล์ใน Google Drive ของ SysRent — แชร์แบบทุกคนที่มีลิงก์ดูได้) */
+const EMAIL_GUIDE_VIDEO = '1__RVWvpQXg_7OAqAQ_IeuAsX4lICgCke';
 const randomPin = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
 const MS_MSG: Record<string, string> = {
   ok: 'เชื่อมต่อบัญชี Hotmail/Outlook เรียบร้อยแล้ว — กดปุ่มสีแดงเพื่อตั้งรหัส 4 หลักให้อีเมลนี้',
@@ -214,7 +216,7 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
 }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
-  const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail'>('');
+  const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail' | 'video'>('');
   // รหัสแยกจอ / จำกัดจำนวนรหัส — เปิดใต้การ์ดอีเมล (ทีละการ์ด)
   const [screens, setScreens] = useState<Record<string, number>>(screenCounts);
   const [openScr, setOpenScr] = useState<string | null>(null);   // คู่มือที่เปิดอยู่ในกล่องวิธีใช้งาน
@@ -409,6 +411,24 @@ function MailboxTab({ agent, screenCounts, mailLimit, buyMailsUrl, boxes, setBox
               <i className={`fa-solid fa-chevron-down text-gray-400 transition-transform ${howTo === 'hotmail' ? 'rotate-180' : ''}`} />
             </button>
           </div>
+          {/* วิดีโอสอนเชื่อมอีเมล (Google Drive ของ SysRent · เปลี่ยนได้ที่ EMAIL_GUIDE_VIDEO) */}
+          <button type="button" onClick={() => setHowTo(howTo === 'video' ? '' : 'video')} aria-expanded={howTo === 'video'}
+            className={`w-full flex items-center gap-3 text-left rounded-xl border px-3 py-2.5 transition-all ${howTo === 'video' ? 'bg-white border-purple-300 ring-2 ring-purple-100' : 'bg-white/70 border-blue-200 hover:bg-white'}`}>
+            <span className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center text-base flex-shrink-0"><i className="fa-solid fa-circle-play" /></span>
+            <span className="flex-1 min-w-0"><b className="block text-gray-900 text-[13px]">วิดีโอสอนวิธีเชื่อมอีเมล</b><span className="text-[11px] text-gray-500">ดูวิดีโอทีละขั้นตอน กดเล่นได้ในหน้านี้</span></span>
+            <i className={`fa-solid fa-chevron-down text-gray-400 transition-transform ${howTo === 'video' ? 'rotate-180' : ''}`} />
+          </button>
+          {howTo === 'video' && (
+            <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-2 space-y-2">
+              <div className="relative w-full overflow-hidden rounded-xl bg-black" style={{ aspectRatio: '16 / 9' }}>
+                <iframe title="วิดีโอสอนวิธีเชื่อมอีเมล" src={`https://drive.google.com/file/d/${EMAIL_GUIDE_VIDEO}/preview`} allow="autoplay; fullscreen" allowFullScreen
+                  className="absolute inset-0 w-full h-full border-0" />
+              </div>
+              <a href={`https://drive.google.com/file/d/${EMAIL_GUIDE_VIDEO}/view`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 hover:underline px-1">
+                <i className="fa-solid fa-up-right-from-square" />เปิดวิดีโอในหน้าต่างใหม่ (ถ้าเล่นในหน้านี้ไม่ได้)
+              </a>
+            </div>
+          )}
           {howTo === 'gmail' && <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 text-gray-700"><GmailGuide /></div>}
           {howTo === 'hotmail' && (
             <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 text-gray-700 space-y-3">
