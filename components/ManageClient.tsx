@@ -573,6 +573,7 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
                 {/* แยกจอได้เลย ไม่ต้องตั้งรหัสหลักก่อน (ยังไม่มีแถวอีเมล → สร้างให้ตอนกด) */}
                 {openScr === r.box.id && acc && (
                   <ScreensPanel accountId={acc.id} type={accessTypeOf(acc.access_type)} onErr={toast}
+                    onMainPin={(pin) => setAccs((l) => l.map((x) => x.id === acc.id ? { ...x, access_pin: pin } : x))}
                     onCount={(n) => setScreens((c) => (c[acc.id] === n ? c : { ...c, [acc.id]: n }))} />
                 )}
               </div>

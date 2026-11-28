@@ -4,7 +4,7 @@ import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { needsPin } from '@/lib/tenant';
 import { accessProblem, accessTypeOf, normalizeAccess } from '@/lib/access';
-import { grantRetry, grantsLeft, periodOf, periodStart, usedCount } from '@/lib/quota';
+import { grantsLeft, periodOf, periodStart, usedCount } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,24 +78,41 @@ const grantSchema = z.object({ grant: z.literal(true), account_id: z.string().re
 export async function POST(req: Request) {
   const g = await guard(); if (!g.t) return g.res;
   const body = await req.json().catch(() => null);
-  // แอดมินกด "รี OTP": ให้รหัสนี้ขอ OTP ได้อีก 1 ครั้ง
+  // แอดมินกด "รี OTP": เปลี่ยนรหัส 4 หลักเป็นรหัสสุ่มใหม่ + นับครั้งใหม่ (เช่น 1/1 → 0/1)
   const gr = grantSchema.safeParse(body);
   if (gr.success) {
     const { account_id, who } = gr.data;
     const acc = await accountOf(g.t.id, account_id);
     if (!acc) return NextResponse.json({ error: 'ไม่พบอีเมล' }, { status: 404 });
-    let period = periodOf(undefined);
-    if (who === 'main') {
-      const { data } = await admin().from('otp_accounts').select('limit_period').eq('id', account_id).maybeSingle();
-      period = periodOf(data?.limit_period);
-    } else {
-      const { data } = await admin().from('otp_screens').select('limit_period').eq('id', who).eq('account_id', account_id).maybeSingle();
-      if (!data) return NextResponse.json({ error: 'ไม่พบจอนี้' }, { status: 404 });
-      period = periodOf(data.limit_period);
+    const db = admin();
+    const pinType = accessTypeOf(acc.access_type) === 'pin';
+    let pin: string | null = null;
+    if (pinType) {
+      // รหัสใหม่ต้องไม่ซ้ำรหัสเดิม / รหัสจออื่นของอีเมลเดียวกัน
+      const { data: others } = await db.from('otp_screens').select('pin').eq('account_id', account_id);
+      const used = new Set<string>([acc.access_pin, ...((others ?? []) as { pin: string }[]).map((o) => o.pin)]);
+      for (let k = 0; k < 50 && !pin; k++) {
+        const c = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+        if (!used.has(c)) pin = c;
+      }
     }
-    const { error } = await grantRetry(g.t.id, account_id, who);
-    if (error) return dbError(error);
-    return NextResponse.json({ ok: true, used: (await usedCount(account_id, who, period)) ?? 0, grants: await grantsLeft(account_id, who) });
+    if (who === 'main') {
+      if (pin) {
+        const { error } = await db.from('otp_accounts').update({ access_pin: pin }).eq('id', account_id).eq('tenant_id', g.t.id);
+        if (error) return dbError(error);
+      }
+    } else {
+      const { data: sc } = await db.from('otp_screens').select('id').eq('id', who).eq('account_id', account_id).maybeSingle();
+      if (!sc) return NextResponse.json({ error: 'ไม่พบจอนี้' }, { status: 404 });
+      if (pin) {
+        const { error } = await db.from('otp_screens').update({ pin }).eq('id', who).eq('tenant_id', g.t.id);
+        if (error) return dbError(error);
+      }
+    }
+    // นับครั้งใหม่: ลบประวัติรหัสของรหัสนี้ (รวมสิทธิ์รีแบบเดิม)
+    const { error: delErr } = await db.from('otp_uses').delete().eq('account_id', account_id).in('who', [who, `${who}:grant`, `${who}:grantuse`]);
+    if (delErr) return dbError(delErr);
+    return NextResponse.json({ ok: true, used: 0, grants: 0, pin });
   }
   const p = addSchema.safeParse(body);
   if (!p.success) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
