@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { ACCESS_LABEL, type AccessType } from '@/lib/access';
+import { useConfirm } from '@/components/ConfirmDialog';
 
 /**
  * รหัสแยกจอ + จำกัดจำนวนรหัสต่อคน (หน้าต่าง "ลูกค้ายืนยันด้วยอะไร" ในแท็บอีเมล)
@@ -45,6 +46,7 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
   const [limit, setLimit] = useState(String(s.use_limit || ''));
   const [period, setPeriod] = useState<Period>(s.limit_period);
   const [busy, setBusy] = useState(false);
+  const [dialog, ask] = useConfirm();
   // กด +1 / บันทึกแล้ว → ค่าในช่องตามค่าจริงที่บันทึก (ไม่ขึ้นปุ่มบันทึกค้าง)
   useEffect(() => { setLimit(String(s.use_limit || '')); setPeriod(s.limit_period); }, [s.use_limit, s.limit_period]);
   useEffect(() => { setPin(s.pin); }, [s.pin]);   // รี OTP เปลี่ยนรหัสใหม่ → ช่องรหัสตามรหัสใหม่
@@ -57,7 +59,10 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
     onSaved(j.item as Screen);
   }
   async function grant() {
-    if (!confirm(`รี OTP "${s.label}"?\n• ${type === 'pin' ? 'เปลี่ยนเป็นรหัส 4 หลักใหม่ (รหัสเดิมใช้ไม่ได้)' : 'รหัสเดิมยังใช้ได้'}\n• นับครั้งใหม่ ${s.used}/${s.use_limit} → 0/${s.use_limit}`)) return;
+    if (!(await ask({ title: `รี OTP "${s.label}"?`, ok: '🔄 รี OTP', lines: [
+      type === 'pin' ? 'เปลี่ยนเป็นรหัส 4 หลักใหม่ (รหัสเดิมใช้ไม่ได้)' : 'รหัสเดิมยังใช้ได้',
+      <>นับครั้งใหม่ <b>{s.used}/{s.use_limit}</b> → <b className="text-emerald-600">0/{s.use_limit}</b></>,
+    ] }))) return;
     setBusy(true);
     const { j, error } = await call('POST', { grant: true, account_id: accountId, who: s.id });
     setBusy(false);
@@ -65,7 +70,7 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
     onSaved({ ...s, used: 0, grants: 0, pin: (j.pin as string | null) ?? s.pin });
   }
   async function del() {
-    if (!confirm(`ลบ "${s.label}"? ลูกค้าที่ใช้รหัสนี้จะขอ OTP ไม่ได้`)) return;
+    if (!(await ask({ title: `ลบ "${s.label}"?`, ok: 'ลบจอ', tone: 'red', icon: 'fa-solid fa-trash-can', lines: ['ลูกค้าที่ใช้รหัสของจอนี้จะขอ OTP ไม่ได้'] }))) return;
     setBusy(true);
     const { error } = await call('DELETE', undefined, `?id=${s.id}`);
     setBusy(false);
@@ -74,6 +79,7 @@ function ScreenRow({ s, accountId, type, onSaved, onDeleted, onErr }: { s: Scree
   }
   return (
     <div className={`rounded-xl border p-2 space-y-1.5 ${s.active ? 'border-gray-200' : 'border-gray-200 bg-gray-50 opacity-70'}`}>
+      {dialog}
       <div className="flex items-center gap-1.5">
         <input className={`${inp} w-20 font-bold`} value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} aria-label="ชื่อจอ" />
         <input className={`${inp} flex-1 min-w-0 font-mono`} value={pin} maxLength={type === 'pin' ? 4 : 120}
@@ -101,6 +107,7 @@ const cache = new Map<string, Loaded>();
 
 export function ScreensPanel({ accountId, type, onErr, onCount, onMainPin }: { accountId: string; type: AccessType; onErr: (t: string) => void; onCount?: (n: number) => void; onMainPin?: (pin: string) => void }) {
   const [state, setStateRaw] = useState<Loaded | null>(() => cache.get(accountId) ?? null);
+  const [dialog, ask] = useConfirm();
   const setState = (u: Loaded | null | ((s: Loaded | null) => Loaded | null)) => setStateRaw((cur) => {
     const next = typeof u === 'function' ? u(cur) : u;
     if (next) cache.set(accountId, next);
@@ -151,7 +158,10 @@ export function ScreensPanel({ accountId, type, onErr, onCount, onMainPin }: { a
     flash(plusOne ? 'เพิ่มสิทธิ์ขอรหัสอีก 1 ครั้งแล้ว' : 'บันทึกการจำกัดแล้ว');
   }
   async function grantMain() {
-    if (!state || !confirm(`รี OTP รหัสหลัก?\n• ${type === 'pin' ? 'เปลี่ยนเป็นรหัส 4 หลักใหม่ (รหัสเดิมใช้ไม่ได้)' : 'รหัสเดิมยังใช้ได้'}\n• นับครั้งใหม่ ${state.main.used}/${state.main.use_limit} → 0/${state.main.use_limit}`)) return;
+    if (!state || !(await ask({ title: 'รี OTP รหัสหลัก?', ok: '🔄 รี OTP', lines: [
+      type === 'pin' ? 'เปลี่ยนเป็นรหัส 4 หลักใหม่ (รหัสเดิมใช้ไม่ได้)' : 'รหัสเดิมยังใช้ได้',
+      <>นับครั้งใหม่ <b>{state.main.used}/{state.main.use_limit}</b> → <b className="text-emerald-600">0/{state.main.use_limit}</b></>,
+    ] }))) return;
     setBusy(true);
     const { j, error } = await call('POST', { grant: true, account_id: accountId, who: 'main' });
     setBusy(false);
@@ -173,6 +183,7 @@ export function ScreensPanel({ accountId, type, onErr, onCount, onMainPin }: { a
   const { screens, main } = state;
   return (
     <div className="border-t border-gray-100 pt-4 space-y-3">
+      {dialog}
       <div>
         <h4 className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5"><i className="fa-solid fa-tv text-purple-600" />แยกจอ / จำกัดจำนวนรหัส</h4>
         <p className="text-[10px] text-gray-500 mt-0.5">เช่น 1 อีเมลขาย 4 จอ → ตั้ง{ACCESS_LABEL[type]}แยกให้แต่ละจอ และจำกัดว่าแต่ละคนรับ OTP ได้กี่ครั้ง (ครบแล้วล็อก กดค้นหาไม่ได้จนเริ่มรอบใหม่ · 0 = ไม่จำกัด)</p>
