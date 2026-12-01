@@ -80,6 +80,7 @@ const fmt = (d: string) => new Date(d).toLocaleString('th-TH', { day: 'numeric',
 function InboxModal({ box, onClose }: { box: Box; onClose: () => void }) {
   const [items, setItems] = useState<InboxMail[] | null>(null);
   const [err, setErr] = useState('');
+  const [detail, setDetail] = useState('');
   const [open, setOpen] = useState<InboxMail | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -87,7 +88,7 @@ function InboxModal({ box, onClose }: { box: Box; onClose: () => void }) {
     setErr('');
     fetch(`/api/manage/inbox?id=${box.id}`).then((r) => r.json().then((j) => ({ ok: r.ok, j }))).then(({ ok, j }) => {
       if (off) return;
-      if (!ok) { setErr(j.error ?? 'โหลดไม่สำเร็จ'); setItems([]); return; }
+      if (!ok) { setErr(j.error ?? 'โหลดไม่สำเร็จ'); setDetail(j.detail ?? ''); setItems([]); return; }
       setItems(j.items as InboxMail[]);
     }).catch(() => { if (!off) { setErr('โหลดไม่สำเร็จ'); setItems([]); } });
     return () => { off = true; };
@@ -124,7 +125,7 @@ function InboxModal({ box, onClose }: { box: Box; onClose: () => void }) {
         ) : (
           <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
             {items === null && <p className="text-center text-xs text-gray-400 py-10">กำลังดึงเมล…</p>}
-            {err && <p className="text-center text-xs text-rose-600 py-6 px-4">{err}</p>}
+            {err && <div className="text-center py-6 px-4 space-y-1.5"><p className="text-xs text-rose-600">{err}</p>{detail && <p className="text-[10px] text-gray-400 break-all">สาเหตุจากเซิร์ฟเวอร์เมล: {detail}</p>}</div>}
             {items && !err && items.length === 0 && <p className="text-center text-xs text-gray-400 py-10">ไม่มีเมลเข้าใน 3 วันล่าสุด</p>}
             {items?.map((m, i) => (
               <button key={i} type="button" onClick={() => setOpen(m)} className="w-full text-left px-4 py-2.5 hover:bg-purple-50/50 flex items-start gap-3">

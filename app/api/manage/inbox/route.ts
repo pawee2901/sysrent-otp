@@ -20,6 +20,7 @@ export async function GET(req: Request) {
           : 'อ่านกล่อง Gmail ไม่ได้ — App Password อาจเปลี่ยน กด "แก้ไขรหัสผ่าน"'
       : 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่';
     console.error('[inbox]', (e as Error).message);
-    return NextResponse.json({ error: why }, { status: 503 });
+    // ข้อความจริงจากเซิร์ฟเวอร์เมล (เห็นเฉพาะแอดมินร้าน) — ไว้ดูว่ารหัสผิด / Gmail จำกัดการเชื่อมต่อ / อื่น ๆ
+    return NextResponse.json({ error: why, detail: (e as Error).message.replace(/\s+/g, ' ').slice(0, 300) }, { status: 503 });
   }
 }

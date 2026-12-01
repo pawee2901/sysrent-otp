@@ -53,7 +53,9 @@ export async function boxInbox(tenantId: string, boxId: string, max = 15, days =
     }
   } catch (e) {
     const kind = box.provider === 'graph' || box.provider === 'maily' ? box.provider : 'imap';
-    throw new MailboxError(kind, box.email, (e as Error).message);
+    // imapflow ใส่เหตุผลจริงของ Gmail ไว้ใน responseText (message มักเป็นแค่ "Command failed")
+    const x = e as Error & { responseText?: string; authenticationFailed?: boolean };
+    throw new MailboxError(kind, box.email, [x.authenticationFailed ? 'AUTH' : '', x.responseText, x.message].filter(Boolean).join(' · '));
   }
   return out
     .filter((m) => m.date.getTime() >= since.getTime())
