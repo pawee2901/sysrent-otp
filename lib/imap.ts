@@ -4,7 +4,7 @@ import { simpleParser } from 'mailparser';
 import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { extractOtp } from '@/lib/otp-extract';
-import { graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
+import { GraphAuthError, graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
 import { cleanToken, cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
 /** อ่านกล่องอีเมลไม่ได้ (รหัสผ่าน/การเชื่อมต่อ Microsoft หมดอายุ ฯลฯ) */
@@ -150,8 +150,9 @@ export async function fetchOtps(opts: {
         try {
           msgs = await graphRecent({ id: box.id, email: box.email, refresh_enc: box.refresh_enc }, ms, SCAN_RECENT);
         } catch (e) {
-          void markGraphBox(box.id, false, (e as Error).message);
-          throw e;
+          // ติดป้าย "ต้องเชื่อมใหม่" เฉพาะสิทธิ์ใช้ไม่ได้จริง — Microsoft ช้า / ขอถี่ (429) ไม่ใช่การหลุด
+          if (e instanceof GraphAuthError) { void markGraphBox(box.id, false, e.message); throw e; }
+          throw Object.assign(new Error((e as Error).message), { transient: true });
         }
         void markGraphBox(box.id, true);
         for (const m of msgs) consider(box, { ...m, text: '' });
@@ -177,7 +178,7 @@ export async function fetchOtps(opts: {
       }, (m) => consider(box, m));
     } catch (e) {
       console.error('[mail] box failed', box.email, (e as Error).message);
-      failed.push({ email: box.email, provider: box.provider ?? 'imap', msg: (e as Error).message });
+      failed.push({ email: box.email, provider: (e as { transient?: boolean }).transient ? 'transient' : box.provider ?? 'imap', msg: (e as Error).message });
     }
   });
   if (useCloud) {
@@ -194,6 +195,7 @@ export async function fetchOtps(opts: {
   // อ่านกล่องไม่ได้เลยสักกล่อง (ไม่ใช่แค่ "ยังไม่มีรหัส") → แจ้งสาเหตุจริงให้ลูกค้า/ร้านรู้
   if (!hits.length && failed.length && failed.length >= list.length && !useCloud) {
     const f = failed[0];
+    if (failed.every((x) => x.provider === 'transient')) throw new Error(`Microsoft ตอบช้า/ขอถี่ชั่วคราว: ${f.msg}`);   // → "เชื่อมต่อไม่ได้ กรุณาลองใหม่" ไม่ใช่ "ต้องเชื่อมใหม่"
     throw new MailboxError(f.provider === 'graph' || f.provider === 'maily' ? f.provider : 'imap', f.email, f.msg);
   }
   hits.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());

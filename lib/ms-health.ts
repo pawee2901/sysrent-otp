@@ -1,6 +1,6 @@
 import 'server-only';
 import { admin } from '@/lib/supabase';
-import { graphAccess, markGraphBox, tenantMsApp } from '@/lib/msgraph';
+import { GraphAuthError, graphAccess, markGraphBox, tenantMsApp } from '@/lib/msgraph';
 import { postDiscord } from '@/lib/notify';
 import { pushShop } from '@/lib/push';
 
@@ -31,6 +31,7 @@ export async function checkTenantGraph(tenantId: string): Promise<HealthResult> 
       res.ok++;
     } catch (e) {
       const msg = (e as Error).message;
+      if (!(e instanceof GraphAuthError)) { res.ok++; return; }   // Microsoft ช้า/ขอถี่ชั่วคราว ≠ ต้องเชื่อมใหม่
       await markGraphBox(b.id, false, msg);
       res.broken.push({ email: b.email, error: msg });
     }

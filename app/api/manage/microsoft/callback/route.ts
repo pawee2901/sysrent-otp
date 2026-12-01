@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { admin } from '@/lib/supabase';
 import { requireManager } from '@/lib/manage-guard';
 import { encryptSecret } from '@/lib/crypto';
-import { checkState, exchangeCode, tenantMsApp } from '@/lib/msgraph';
+import { checkState, exchangeCode, forgetGraphToken, tenantMsApp } from '@/lib/msgraph';
 import { canAddMailbox } from '@/lib/tenant';
 
 export const dynamic = 'force-dynamic';
@@ -48,6 +48,7 @@ export async function GET(req: Request) {
     : await db.from('otp_mailboxes').insert({ tenant_id: t.id, email: tok.email, host: 'graph.microsoft.com', port: 443, provider: 'graph', pass_enc: null, ...row });
   if (error) { console.error('[ms] save failed', error.message); return fail('save_failed'); }
   await db.from('otp_mailboxes').update(fresh).eq('tenant_id', t.id).eq('email', tok.email).then(() => {}, () => {});
+  if (existing) forgetGraphToken(existing.id as string);   // เชื่อมใหม่ → ไม่ใช้ token ของการเชื่อมครั้งก่อน
 
   back.searchParams.set('ms', 'ok');
   back.searchParams.set('ms_email', tok.email);

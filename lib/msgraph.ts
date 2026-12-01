@@ -79,15 +79,26 @@ export function authorizeUrl(app: MsApp, host: string, state: string, loginHint?
   return `${AUTH_URL}?${q}`;
 }
 
-type TokenRes = { access_token?: string; refresh_token?: string; id_token?: string; error_description?: string };
+type TokenRes = { access_token?: string; refresh_token?: string; id_token?: string; error?: string; error_description?: string };
+
+/**
+ * สิทธิ์ใช้ไม่ได้จริง (refresh token หมดอายุ / ถูกยกเลิก / App ไม่ตรง) → ต้องเชื่อมใหม่
+ * ส่วน error อื่น (Microsoft ตอบช้า / 429 ขอถี่ / 5xx / เน็ตสะดุด) = ชั่วคราว ห้ามติดป้าย "ต้องเชื่อมใหม่"
+ */
+export class GraphAuthError extends Error {}
+const AUTH_CODES = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'interaction_required', 'consent_required']);
 
 async function tokenCall(body: Record<string, string>): Promise<TokenRes> {
   const r = await fetch(TOKEN_URL, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ ...body, scope: SCOPE }), signal: AbortSignal.timeout(10_000),
+    body: new URLSearchParams({ ...body, scope: SCOPE }), signal: AbortSignal.timeout(15_000),
   });
   const j = (await r.json().catch(() => ({}))) as TokenRes;
-  if (!r.ok) throw new Error(j.error_description?.split('\r\n')[0] ?? `HTTP ${r.status}`);
+  if (!r.ok) {
+    const msg = j.error_description?.split('\r\n')[0] ?? `HTTP ${r.status}`;
+    if (r.status < 500 && r.status !== 429 && (AUTH_CODES.has(j.error ?? '') || /AADSTS(70000|700082|70008|50173|65001|7000215|7000222|700016)/.test(msg))) throw new GraphAuthError(msg);
+    throw new Error(msg);
+  }
   return j;
 }
 
@@ -122,10 +133,27 @@ export async function markGraphBox(id: string, ok: boolean, error = '') {
  * ขอ access token ของกล่อง (ต่ออายุ refresh token ไปในตัว — Microsoft ให้ใหม่ทุกครั้ง เก็บกลับเข้ารหัส)
  * force = ขอใหม่แม้มีตัวที่ยังไม่หมดอายุ (ใช้ตอนตรวจ/ต่ออายุรายวัน)
  */
+const inflight = new Map<string, Promise<string | null>>();
+
+/** เชื่อมกล่องใหม่แล้ว → ทิ้ง token เก่าที่จำไว้ */
+export function forgetGraphToken(id: string) { tokens.delete(id); knownOk.delete(id); }
+
 export async function graphAccess(box: { id: string; refresh_enc: string }, app: { clientId: string; clientSecret: string }, force = false): Promise<string | null> {
   const cached = tokens.get(box.id);
   if (!force && cached && cached.exp > Date.now()) return cached.access;
-  const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, refresh_token: decryptSecret(box.refresh_enc), grant_type: 'refresh_token' });
+  // ลูกค้าหลายคนค้นพร้อมกัน → ขอ token ครั้งเดียว (เดิมยิงขอพร้อมกันหลายครั้ง ได้ refresh token ใหม่ทับกันไปมา)
+  const running = inflight.get(box.id);
+  if (running) return running;
+  const p = refreshAccess(box, app).finally(() => inflight.delete(box.id));
+  inflight.set(box.id, p);
+  return p;
+}
+
+async function refreshAccess(box: { id: string; refresh_enc: string }, app: { clientId: string; clientSecret: string }): Promise<string | null> {
+  // อ่าน refresh token ล่าสุดจากฐานข้อมูล (ค่าที่ส่งมาอาจเก่า ถ้าเพิ่งหมุนไปในคำขออื่น)
+  const { data: fresh } = await admin().from('otp_mailboxes').select('refresh_enc').eq('id', box.id).maybeSingle();
+  const refreshEnc = (fresh?.refresh_enc as string | null) || box.refresh_enc;
+  const t = await tokenCall({ client_id: app.clientId, client_secret: app.clientSecret, refresh_token: decryptSecret(refreshEnc), grant_type: 'refresh_token' });
   if (!t.access_token) return null;
   if (t.refresh_token) {
     await admin().from('otp_mailboxes').update({ refresh_enc: encryptSecret(t.refresh_token) }).eq('id', box.id);
@@ -135,15 +163,16 @@ export async function graphAccess(box: { id: string; refresh_enc: string }, app:
 }
 
 export async function graphRecent(box: { id: string; email: string; refresh_enc: string }, app: { clientId: string; clientSecret: string }, top = 10): Promise<GraphMsg[]> {
-  const tok = await graphAccess(box, app);
-  if (!tok) return [];
-  const access = { access: tok };
   const q = new URLSearchParams({ $top: String(top), $orderby: 'receivedDateTime desc', $select: 'subject,from,receivedDateTime,body,toRecipients,ccRecipients' });
-  const r = await fetch(`https://graph.microsoft.com/v1.0/me/messages?${q}`, {
-    headers: { Authorization: `Bearer ${access.access}` }, signal: AbortSignal.timeout(10_000),
-  });
-  if (r.status === 401) tokens.delete(box.id); // token ใช้ไม่ได้แล้ว → รอบหน้าขอใหม่
-  if (!r.ok) throw new Error(`Graph HTTP ${r.status}`);
+  const read = async (force: boolean) => {
+    const tok = await graphAccess(box, app, force);
+    if (!tok) throw new GraphAuthError('Microsoft ไม่ให้ access token');
+    return fetch(`https://graph.microsoft.com/v1.0/me/messages?${q}`, { headers: { Authorization: `Bearer ${tok}` }, signal: AbortSignal.timeout(15_000) });
+  };
+  let r = await read(false);
+  if (r.status === 401) { tokens.delete(box.id); r = await read(true); }   // token ที่จำไว้หมดอายุก่อนเวลา → ขอใหม่แล้วลองอีกครั้งทันที
+  if (r.status === 401 || r.status === 403) throw new GraphAuthError(`Graph HTTP ${r.status}`);
+  if (!r.ok) throw new Error(`Graph HTTP ${r.status}`);   // 429 / 5xx = ชั่วคราว
   type Addr = { emailAddress?: { address?: string; name?: string } };
   const j = (await r.json()) as { value?: { subject?: string; from?: Addr; receivedDateTime?: string; body?: { content?: string; contentType?: string }; toRecipients?: Addr[]; ccRecipients?: Addr[] }[] };
   return (j.value ?? []).map((m) => {
