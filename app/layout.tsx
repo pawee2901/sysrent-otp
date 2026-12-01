@@ -16,7 +16,7 @@ const COPY_WARNING = '⚠️ หยุด! เว็บไซต์และโ�
  * โหลดไฟล์ JS ของเว็บไม่ได้ (เปิดหน้าตอนเซิร์ฟเวอร์กำลังอัปเดตเวอร์ชัน → ChunkLoadError / หน้าขาว "Application error")
  * → โหลดหน้าใหม่อัตโนมัติ 1 ครั้ง (ไม่เกิน 1 ครั้ง / 30 วินาที กันวนรีไม่จบ) · ต้องอยู่ใน <head> ให้ทำงานก่อนไฟล์ JS ของเว็บ
  */
-const CHUNK_RELOAD = `(function(){var K='chunk-reload';function go(){try{var t=+sessionStorage.getItem(K)||0;if(Date.now()-t<30000)return;sessionStorage.setItem(K,String(Date.now()))}catch(e){}location.reload()}
+const CHUNK_RELOAD = String.raw`(function(){var K='chunk-reload';function go(){try{var t=+sessionStorage.getItem(K)||0;if(Date.now()-t<30000)return;sessionStorage.setItem(K,String(Date.now()))}catch(e){}location.reload()}
 window.addEventListener('error',function(e){var t=e&&e.target;if(t&&t.tagName==='SCRIPT'&&/\/_next\/static\//.test(t.src||''))go();else if(e&&/ChunkLoadError|Loading chunk/.test(String(e.message||'')))go()},true);
 window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;if(r&&(r.name==='ChunkLoadError'||/Loading chunk|ChunkLoadError/.test(String(r.message||r))))go()})})();`;
 
