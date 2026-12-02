@@ -165,9 +165,11 @@ export async function POST(req: Request) {
   }
   const device = deviceLabel(req.headers.get('user-agent') ?? '', parsed.data.device);
 
-  // Netflix: ปุ่ม "4" = หารหัส 4 หลักก่อน · ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
+  // Netflix: ปุ่ม "4" เปิด = หารหัส 4 หลักก่อน · ปิด 4 + เปิด 6 = หารหัส 6 หลักก่อน (เมลที่มีเลขหลายชุด ไม่ดึงเลข 4 หลักผิดชุด)
+  // ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
   const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
-  const digits = isNetflix && acc?.netflix_4digit ? [4] : [];
+  const want4 = !!acc?.netflix_4digit, allow6 = acc ? acc.netflix_6digit_allowed : true;
+  const digits = !isNetflix ? [] : want4 ? [4] : allow6 ? [6] : [];
 
   let hits: OtpHit[] = [];
   try {
@@ -200,6 +202,12 @@ export async function POST(req: Request) {
       }, { status: 503 });
     }
     return NextResponse.json({ error: 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่' }, { status: 503 });
+  }
+  // ร้านตั้งปุ่ม 4 / 6 ของอีเมลนี้ไว้ → เมลที่มีรหัสตามที่ตั้งขึ้นก่อน (เช่น ปิด 4 เปิด 6 = เมลรหัส 6 หลักก่อนเมลรหัส 4 หลัก ภายใน 15 นาที)
+  if (isNetflix && acc && digits.length) {
+    const len = digits[0];
+    const score = (h: OtpHit) => ((h.code ?? '').replace(/\D/g, '').length === len ? 0 : 1);
+    hits = [...hits].sort((a, b) => score(a) - score(b) || new Date(b.date).getTime() - new Date(a.date).getTime());
   }
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
 
