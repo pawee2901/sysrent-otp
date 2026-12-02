@@ -31,9 +31,20 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
     // รหัสที่แยกตัวเลขทีละช่อง / เว้นวรรค เช่น "4 8 2 1 9 3" หรือ "482 193" (Netflix บางเทมเพลตแยกตัวเลขเป็นช่อง)
     const sp = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,60}(?<!\\d)(\\d(?:[ \\-]?\\d){${n - 1}})(?![ \\-]?\\d)`, 'i'));
     if (sp) return { code: sp[1].replace(/\D/g, ''), link };
+    // 6 หลักขึ้นไป: ตัวเลขชุดเดี่ยวยาวเท่าที่ต้องการที่ไหนก็ได้ในเมล (เทมเพลตที่รหัสอยู่ห่างจากคำว่า code/รหัส)
+    // — ไม่งั้นไปตกที่เลข 4 หลักแรกที่อยู่ใกล้คำว่า code เช่น ปี "2026" ในท้ายเมล
+    if (n >= 6) {
+      const lone = body.match(new RegExp(`(?<![\\d.,:/#-])(\\d{${n}})(?![\\d.,:/-])`));
+      if (lone) return { code: lone[1], link };
+    }
   }
   const near = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(\\d{4,8})`, 'i'));
   if (near) code = near[1];
+  // เลขที่เจอเป็นปี (เช่น "© 2026" ท้ายเมล) แต่ในเมลมีรหัส 6 หลักเดี่ยว ๆ → ใช้รหัส 6 หลักแทน
+  if (code && /^(19|20)\d\d$/.test(code)) {
+    const six = body.match(/(?<![\d.,:/#-])(\d{6})(?![\d.,:/-])/);
+    if (six) code = six[1];
+  }
   if (!code) {
     // รหัสที่พิมพ์เว้นวรรค/ขีดคั่น เช่น "1 2 3 4 5 6" หรือ "123-456" (เฉพาะที่อยู่ใกล้คำว่า code/otp/รหัส)
     const spaced = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(\\d(?:[ \\-]?\\d){3,7})`, 'i'));
