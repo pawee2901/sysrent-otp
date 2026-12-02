@@ -165,11 +165,11 @@ export async function POST(req: Request) {
   }
   const device = deviceLabel(req.headers.get('user-agent') ?? '', parsed.data.device);
 
-  // Netflix: ปุ่ม "4" เปิด = หารหัส 4 หลักก่อน · ปิด 4 + เปิด 6 = หารหัส 6 หลักก่อน (เมลที่มีเลขหลายชุด ไม่ดึงเลข 4 หลักผิดชุด)
+  // Netflix: ปุ่ม "4" เปิด = หารหัส 4 หลักก่อน
   // ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
   const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
-  const want4 = !!acc?.netflix_4digit, allow6 = acc ? acc.netflix_6digit_allowed : true;
-  const digits = !isNetflix ? [] : want4 ? [4] : allow6 ? [6] : [];
+  // ปิด 4 = ไม่บังคับความยาว (เมลเข้าสู่ระบบของ Netflix เป็นรหัส 4 หลักแยกช่อง "1 6 5 5" — บังคับหา 6 หลักจะไปได้เลขอื่นในเมล)
+  const digits = isNetflix && acc?.netflix_4digit ? [4] : [];
 
   let hits: OtpHit[] = [];
   try {

@@ -21,34 +21,24 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
     if (/^https?:\/\//i.test(u) && LINK_HINTS.test(u)) { link = u; break; }
   }
 
-  // 2) โค้ดตัวเลข 4–8 หลัก ที่อยู่ใกล้คำว่า code/otp/รหัส/verification
+  // 2) โค้ดตัวเลข ที่อยู่ถัดจากคำว่า code/otp/รหัส/verification — เอา "ชุดแรกตามลำดับในเมล"
+  //    ตัวเลขติดกัน (482193) หรือแยกช่อง/เว้นวรรค (1 6 5 5 · 482 193) ใช้กฎเดียวกัน
+  //    (เดิมหาแบบติดกันทั่วทั้งเมลก่อน → ไปเจอเลขท้ายเมล/อ้างอิงแทนรหัสจริงที่แยกช่องอยู่บนหัวเมล เช่น Netflix "1 6 5 5")
+  const grab = (min: number, max: number) => {
+    const m = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(?<!\\d)(\\d(?:[ \\-]?\\d){${min - 1},${max - 1}})(?![ \\-]?\\d)`, 'i'));
+    return m ? m[1].replace(/\D/g, '') : null;
+  };
   let code: string | null = null;
   // ตั้งค่าให้หาความยาวที่กำหนดก่อน (เช่น Netflix ปุ่ม "4" = หารหัส 4 หลักก่อน กันดึงเลขผิดชุด)
   for (const n of opts.digits ?? []) {
-    const re = new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(?<!\\d)(\\d{${n}})(?!\\d)`, 'i');
-    const hit = body.match(re);
-    if (hit) return { code: hit[1], link };
-    // รหัสที่แยกตัวเลขทีละช่อง / เว้นวรรค เช่น "4 8 2 1 9 3" หรือ "482 193" (Netflix บางเทมเพลตแยกตัวเลขเป็นช่อง)
-    const sp = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,60}(?<!\\d)(\\d(?:[ \\-]?\\d){${n - 1}})(?![ \\-]?\\d)`, 'i'));
-    if (sp) return { code: sp[1].replace(/\D/g, ''), link };
-    // 6 หลักขึ้นไป: ตัวเลขชุดเดี่ยวยาวเท่าที่ต้องการที่ไหนก็ได้ในเมล (เทมเพลตที่รหัสอยู่ห่างจากคำว่า code/รหัส)
-    // — ไม่งั้นไปตกที่เลข 4 หลักแรกที่อยู่ใกล้คำว่า code เช่น ปี "2026" ในท้ายเมล
-    if (n >= 6) {
-      const lone = body.match(new RegExp(`(?<![\\d.,:/#-])(\\d{${n}})(?![\\d.,:/-])`));
-      if (lone) return { code: lone[1], link };
-    }
+    const hit = grab(n, n);
+    if (hit && !(n === 4 && /^(19|20)\d\d$/.test(hit))) return { code: hit, link };   // ปี (เช่น 2026) ไม่ใช่รหัส
   }
-  const near = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(\\d{4,8})`, 'i'));
-  if (near) code = near[1];
+  code = grab(4, 8);
   // เลขที่เจอเป็นปี (เช่น "© 2026" ท้ายเมล) แต่ในเมลมีรหัส 6 หลักเดี่ยว ๆ → ใช้รหัส 6 หลักแทน
   if (code && /^(19|20)\d\d$/.test(code)) {
     const six = body.match(/(?<![\d.,:/#-])(\d{6})(?![\d.,:/-])/);
     if (six) code = six[1];
-  }
-  if (!code) {
-    // รหัสที่พิมพ์เว้นวรรค/ขีดคั่น เช่น "1 2 3 4 5 6" หรือ "123-456" (เฉพาะที่อยู่ใกล้คำว่า code/otp/รหัส)
-    const spaced = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(\\d(?:[ \\-]?\\d){3,7})`, 'i'));
-    if (spaced) { const d = spaced[1].replace(/\D/g, ''); if (d.length >= 4 && d.length <= 8) code = d; }
   }
   if (!code) {
     // สำรอง: โค้ดตัวเลข 6 หลักเดี่ยว ๆ ที่ไม่ติดกับตัวเลขอื่น
