@@ -28,6 +28,9 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
     const re = new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(?<!\\d)(\\d{${n}})(?!\\d)`, 'i');
     const hit = body.match(re);
     if (hit) return { code: hit[1], link };
+    // รหัสที่แยกตัวเลขทีละช่อง / เว้นวรรค เช่น "4 8 2 1 9 3" หรือ "482 193" (Netflix บางเทมเพลตแยกตัวเลขเป็นช่อง)
+    const sp = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,60}(?<!\\d)(\\d(?:[ \\-]?\\d){${n - 1}})(?![ \\-]?\\d)`, 'i'));
+    if (sp) return { code: sp[1].replace(/\D/g, ''), link };
   }
   const near = body.match(new RegExp(`(?:${CODE_WORDS})[^0-9]{0,40}(\\d{4,8})`, 'i'));
   if (near) code = near[1];
