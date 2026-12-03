@@ -170,10 +170,6 @@ export async function POST(req: Request) {
   const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
   // ปิด 4 = ไม่บังคับความยาว (เมลเข้าสู่ระบบของ Netflix เป็นรหัส 4 หลักแยกช่อง "1 6 5 5" — บังคับหา 6 หลักจะไปได้เลขอื่นในเมล)
   const digits = isNetflix && acc?.netflix_4digit ? [4] : [];
-  let requiredDigits: 4 | 6 | undefined;
-  if (isNetflix && acc && acc.netflix_4digit !== acc.netflix_6digit_allowed) {
-    requiredDigits = acc.netflix_4digit ? 4 : 6;
-  }
 
   let hits: OtpHit[] = [];
   try {
@@ -213,10 +209,8 @@ export async function POST(req: Request) {
     const score = (h: OtpHit) => ((h.code ?? '').replace(/\D/g, '').length === len ? 0 : 1);
     hits = [...hits].sort((a, b) => score(a) - score(b) || new Date(b.date).getTime() - new Date(a.date).getTime());
   }
+  // ปุ่ม 6 ปิด = ซ่อนรหัส 6 หลัก · ไม่ตัดเมลทิ้งตามความยาวรหัส (ค่าเริ่มต้น 4 ปิด/6 เปิด เคยถูกอ่านเป็น "เอาแต่ 6 หลัก" → รหัสเข้าสู่ระบบ 4 หลักไม่ขึ้นเลย)
   if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
-  if (requiredDigits) {
-    hits = hits.filter((hit) => hit.code?.length === requiredDigits);
-  }
 
   // จำกัดจำนวนรหัสต่อคน: ได้ทีละฉบับล่าสุด · เจอฉบับเดิมไม่นับ · ครบแล้วไม่ให้รหัสใหม่
   let quota: Quota | undefined;
@@ -235,7 +229,6 @@ export async function POST(req: Request) {
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {
-    if (requiredDigits) return NextResponse.json({ error: `ยังไม่พบรหัส ${requiredDigits} หลักของบัญชีนี้` }, { status: 404 });
     return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });
   }
   return NextResponse.json({ items: hits, ...(quota ? { quota } : {}) });
