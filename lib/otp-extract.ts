@@ -12,6 +12,8 @@ const CODE_WORDS = 'code|otp|รหัส|โค้ด|verification|passcode|pin
 
 export function extractOtp(subject: string, text: string, html: string, opts: { digits?: number[]; netflix?: boolean } = {}): Extracted {
   const htmlText = stripHtml(html);
+  subject = cleanText(subject);
+  text = cleanText(text);
   const body = `${subject}\n${htmlText}\n${text}`;
 
   // 1) ลิงก์ยืนยัน: หา URL ที่ดูเป็นลิงก์ยืนยันตัวตน (รวม href ใน HTML ที่ถูกตัดแท็กออกไปด้วย)
@@ -42,8 +44,10 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
       const hit = part.match(labeled)?.[1]?.replace(/\D/g, '');
       if (hit && (hit.length === 6 || !/^(19|20)\d\d$/.test(hit))) return { code: hit, link };
     }
-    const legacy = grab(4, 4);
-    return { code: legacy && !/^(19|20)\d\d$/.test(legacy) ? legacy : null, link };
+    // ไม่เจอป้ายกำกับ → รหัส 4 หรือ 6 หลักชุดแรกที่ตามหลังคำว่า รหัส/code (เดิมหาแค่ 4 หลัก → เมลรหัส 6 หลักไม่ขึ้นเลย)
+    const legacy = grab(4, 6);
+    const ok = legacy && legacy.length !== 5 && !/^(19|20)\d\d$/.test(legacy);
+    return { code: ok ? legacy : null, link };
   }
   code = grab(4, 8);
   // เลขที่เจอเป็นปี (เช่น "© 2026" ท้ายเมล) แต่ในเมลมีรหัส 6 หลักเดี่ยว ๆ → ใช้รหัส 6 หลักแทน
@@ -60,12 +64,27 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
   return { code, link };
 }
 
-function stripHtml(html: string): string {
-  return html
+const NAMED: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '', zwj: '', shy: '', ensp: ' ', emsp: ' ', thinsp: ' ' };
+
+/** ถอด HTML entity (&#8199; &#x200C; &zwnj; …) แล้วลบอักขระล่องหน
+ *  Netflix เติมข้อความพรีวิวที่ซ่อนไว้ด้วย "&#8199;&#847;&zwnj;" ซ้ำ ๆ — ถ้าไม่ถอด เลขในตัว entity (8199) จะถูกอ่านเป็นรหัส */
+export function cleanText(s: string): string {
+  return s
+    .replace(/&#(\d+);?/g, (_, d) => safeChar(Number(d)))
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => safeChar(parseInt(h, 16)))
+    .replace(/&([a-z]+);/gi, (m, n) => NAMED[n.toLowerCase()] ?? m)
+    .replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2060-\u2064\u206a-\u206f\ufeff]/g, '')
+    .replace(/[\u00a0\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g, ' ');
+}
+function safeChar(n: number): string {
+  try { return String.fromCodePoint(n); } catch { return ' '; }
+}
+
+export function stripHtml(html: string): string {
+  return cleanText(html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ');
 }

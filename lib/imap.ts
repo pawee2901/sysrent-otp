@@ -3,7 +3,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
-import { extractOtp } from '@/lib/otp-extract';
+import { extractOtp, stripHtml } from '@/lib/otp-extract';
 import { GraphAuthError, graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
 import { cleanToken, cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
@@ -305,7 +305,7 @@ function toList(mail: { to?: unknown; cc?: unknown }): string[] {
 }
 
 export function plain(html: string): string {
-  return html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
+  return stripHtml(html);
 }
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
