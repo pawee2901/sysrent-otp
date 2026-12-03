@@ -12,6 +12,8 @@ import { AppInstallBanner, AppInstallCard } from '@/components/AppInstall';
 import { Pop, PopStack, usePopHidden } from '@/components/PopNotice';
 import { ScreensPanel } from '@/components/ScreensPanel';
 import { InboxButton, MailboxExtras } from '@/components/MailboxExtras';
+import { GuideEditor } from '@/components/GuideEditor';
+import type { Guides } from '@/lib/otp-guides';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
@@ -50,7 +52,7 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '', pinOff = false }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '', pinOff = false, guides: guidesInit = {} }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -60,6 +62,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   mailLimit?: number | null; // แพ็กเกจจำกัดเมล: จำนวนเมลที่ซื้อ (null = ไม่จำกัด) — ไม่มีหมวดแอป แก้พื้นหลัง/ข้อความหน้าร้านไม่ได้
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
   expiry?: { expiresAt: string | null; renewUrl: string };
+  guides?: Guides;   // หน้าแยกปัญหาของแต่ละแอป (key = app id)
   pinOff?: boolean;   // ร้านปิดการกรอกรหัส 4 หลักก่อนค้นหา (หน้าลูกค้าค้นด้วยอีเมลอย่างเดียว)
   ownerLine?: string;   // ลิงก์เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent) — '' = เชื่อมแล้ว ไม่ต้องเตือน
   pushKey?: string;   // VAPID public key — ว่าง = ระบบแจ้งเตือนเข้าเครื่องยังไม่เปิด   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
@@ -77,6 +80,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   // modals
   const [emailModal, setEmailModal] = useState<null | 'gmail' | 'maily'>(null);
   const [appModal, setAppModal] = useState<null | MApp | 'new'>(null);
+  const [guides, setGuides] = useState<Guides>(guidesInit);
+  const [guideApp, setGuideApp] = useState<MApp | null>(null);
   const [apiModal, setApiModal] = useState<null | MApi | 'new'>(null);
   const [guide, setGuide] = useState(false);
   const [pinModal, setPinModal] = useState<PinTarget | null>(null);
@@ -182,13 +187,15 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'renew' && <RenewTab toast={toast} />}
-        {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} />}
+        {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} guides={mailLimit ? null : guides} openGuide={setGuideApp} />}
         {tab === 'api' && <>{!demo && <AppInstallCard pushKey={pushKey} toast={toast} />}<DiscordNotifyCard initial={discordWebhook} toast={toast} /><ApiTab tenant={tenant} limited={!!mailLimit} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
       {emailModal && <EmailModal agent={agent} kind={emailModal} apps={mailLimit ? [] : list} onClose={() => setEmailModal(null)} onErr={toast} onGuide={() => setGuide(true)}
         onAdded={(b, a) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]); toast(a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
+      {guideApp && <GuideEditor app={guideApp} initial={guides[guideApp.id] ?? null} toast={toast} onClose={() => setGuideApp(null)}
+        onSaved={(g) => setGuides((m) => { const n = { ...m }; if (g) n[guideApp.id] = g; else delete n[guideApp.id]; return n; })} />}
       {appModal && <AppModal app={appModal === 'new' ? null : appModal} upload={upload} onClose={() => setAppModal(null)}
         onSaved={(a, isNew) => { setList((l) => isNew ? [...l, a] : l.map((x) => x.id === a.id ? a : x)); toast('บันทึกแอปเรียบร้อยแล้ว'); }} onErr={toast} />}
       {apiModal && <ApiKeyModal item={apiModal === 'new' ? null : apiModal} onClose={() => setApiModal(null)}
@@ -713,7 +720,9 @@ function ImportCard({ toast, router }: { toast: (t: string) => void; router: Ret
 }
 
 /* ---------- TAB 2: Apps ---------- */
-function AppsTab({ list, setList, toast, openEdit }: { list: MApp[]; setList: React.Dispatch<React.SetStateAction<MApp[]>>; toast: (t: string) => void; openEdit: (a: MApp | 'new') => void }) {
+function AppsTab({ list, setList, toast, openEdit, guides, openGuide }: { list: MApp[]; setList: React.Dispatch<React.SetStateAction<MApp[]>>; toast: (t: string) => void; openEdit: (a: MApp | 'new') => void;
+  guides: Guides | null; openGuide: (a: MApp) => void; // null = แพ็กเกจจำกัดเมล (แก้หน้าร้านไม่ได้)
+}) {
   return (
     <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
@@ -741,6 +750,8 @@ function AppsTab({ list, setList, toast, openEdit }: { list: MApp[]; setList: Re
             <div className="flex items-center justify-between pt-2 border-t border-black/5">
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${a.active ? 'text-emerald-600 bg-emerald-100/60' : 'text-rose-600 bg-rose-100/60'}`}>{a.active ? 'เปิดใช้งาน' : 'ปิดอยู่'}</span>
               <div className="flex items-center gap-1">
+                {guides && <button onClick={() => openGuide(a)} title="หน้าแยกปัญหา: ลูกค้าเลือกปัญหาที่เจอ + อ่านวิธีแก้ ก่อนค้นหารหัส"
+                  className={`text-xs px-2.5 py-1 rounded-lg border font-semibold ${guides[a.id]?.on ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-list-check mr-1" />หน้าแยกปัญหา</button>}
                 <button onClick={() => openEdit(a)} className="text-xs text-gray-600 hover:text-purple-700 bg-white hover:bg-gray-50 px-2.5 py-1 rounded-lg border border-gray-200 font-semibold"><i className="fa-solid fa-pen-to-square mr-1" />แก้ไข</button>
                 <button onClick={async () => { if (!confirm(`ลบแอป "${a.name}"?`)) return; const r = await fetch(`/api/manage/app?id=${a.id}`, { method: 'DELETE' }); if (r.ok) { setList((l) => l.filter((x) => x.id !== a.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
                   className="text-xs text-rose-500 hover:text-rose-700 bg-white hover:bg-rose-50 px-2 py-1 rounded-lg border border-gray-200"><i className="fa-regular fa-trash-can" /></button>

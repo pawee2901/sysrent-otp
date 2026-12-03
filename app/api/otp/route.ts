@@ -8,6 +8,7 @@ import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from
 import { notifyShopOtp } from '@/lib/notify';
 import { deviceLabel } from '@/lib/device';
 import { ACCESS_LABEL, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
+import { matchesKind, KIND_LABEL, type GuideKind } from '@/lib/otp-guides';
 import { applyQuota, grantsLeft, periodOf, quotaFullMsg, usedCount, type Cred, type Quota } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,7 @@ const schema = z.object({
   pin: z.string().trim().max(120).optional(),       // รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน (ตามที่ร้านตั้งให้อีเมลนี้)
   pinType: z.enum(['pin', 'username', 'email']).optional(),
   poll: z.boolean().optional(),   // หน้ารหัสค้นซ้ำอัตโนมัติ (ไม่นับเป็นการค้นหาของลูกค้า)
+  kind: z.enum(['household', 'code6', 'code4', 'all']).optional(),   // การ์ดปัญหาที่ลูกค้าเลือก (หน้าแยกปัญหา) → เอาเฉพาะเมลแบบนั้น
   device: z.object({ model: z.string().max(80).optional(), platform: z.string().max(40).optional(), platformVersion: z.string().max(40).optional() }).optional(),
 });
 
@@ -168,8 +170,8 @@ export async function POST(req: Request) {
   // Netflix: ปุ่ม "4" เปิด = หารหัส 4 หลักก่อน · ปิด = ไม่แสดงรหัส 4 หลัก
   // ปุ่ม "6" ปิด = ซ่อนรหัส/เนื้อหาอีเมลที่มีรหัส 6 หลัก
   const isNetflix = /netflix/i.test(`${app.name} ${app.keywords}`);
-  // ปิด 4 = ไม่บังคับความยาว (เมลเข้าสู่ระบบของ Netflix เป็นรหัส 4 หลักแยกช่อง "1 6 5 5" — บังคับหา 6 หลักจะไปได้เลขอื่นในเมล)
-  const digits = isNetflix && acc?.netflix_4digit ? [4] : [];
+  // Netflix ไม่บังคับความยาวตอนแกะรหัส — เอารหัส 4 หรือ 6 หลักชุดแรกตามลำดับในเมล (บังคับหา 4 หลักก่อนเคยทำให้เมลรหัส 6 หลักได้เลขอื่น)
+  const digits: number[] = [];
 
   let hits: OtpHit[] = [];
   try {
@@ -203,12 +205,6 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ error: 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่' }, { status: 503 });
   }
-  // ร้านตั้งปุ่ม 4 / 6 ของอีเมลนี้ไว้ → เมลที่มีรหัสตามที่ตั้งขึ้นก่อน (เช่น ปิด 4 เปิด 6 = เมลรหัส 6 หลักก่อนเมลรหัส 4 หลัก ภายใน 15 นาที)
-  if (isNetflix && acc && digits.length) {
-    const len = digits[0];
-    const score = (h: OtpHit) => ((h.code ?? '').replace(/\D/g, '').length === len ? 0 : 1);
-    hits = [...hits].sort((a, b) => score(a) - score(b) || new Date(b.date).getTime() - new Date(a.date).getTime());
-  }
   // ปุ่ม 4 ปิด = ไม่ให้เห็นรหัส 4 หลัก (ตัดเมลนั้นออก เมลรหัส 6 หลัก/ลิงก์ยืนยันยังขึ้นตามปกติ)
   // ปุ่ม 6 ปิด = ซ่อนรหัส 6 หลัก
   let hid4 = false;
@@ -217,7 +213,14 @@ export async function POST(req: Request) {
     hits = hits.filter((h) => (h.code ?? '').replace(/\D/g, '').length !== 4);
     hid4 = hits.length < before;
   }
-  if (isNetflix && acc && !acc.netflix_6digit_allowed) hits = hits.map(block6);
+  if (isNetflix && acc && !acc.netflix_6digit_allowed) {
+    // เมลที่ถูกซ่อนไปไว้ท้าย → เมลที่ลูกค้าใช้ได้ (ฉบับใหม่สุด) ขึ้นก่อนเสมอ
+    hits = hits.map(block6).sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked) || new Date(b.date).getTime() - new Date(a.date).getTime());
+  }
+
+  // ลูกค้าเลือกการ์ดปัญหามา → เฉพาะเมลแบบนั้น (เช่น ครัวเรือน = เมลลิงก์ยืนยัน · 6 หลัก = เมลรหัส 6 หลัก)
+  const kind = parsed.data.kind as GuideKind | undefined;
+  if (kind && kind !== 'all') hits = hits.filter((h) => matchesKind(h, kind));
 
   // จำกัดจำนวนรหัสต่อคน: ได้ทีละฉบับล่าสุด · เจอฉบับเดิมไม่นับ · ครบแล้วไม่ให้รหัสใหม่
   let quota: Quota | undefined;
@@ -236,6 +239,7 @@ export async function POST(req: Request) {
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {
+    if (kind && kind !== 'all') return NextResponse.json({ error: `ยังไม่พบเมล${KIND_LABEL[kind]}ล่าสุดของบัญชีนี้ — กรุณาทำตามขั้นตอนให้แอปส่งอีเมลก่อน แล้วค้นหาอีกครั้งใน 1–2 นาที` }, { status: 404 });
     if (hid4) return NextResponse.json({ error: 'รหัส Netflix 4 หลักถูกปิดไว้โดยแอดมินร้าน — หากต้องการใช้ กรุณาติดต่อแอดมินร้านค่ะ' }, { status: 404 });
     return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });
   }

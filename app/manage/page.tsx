@@ -9,6 +9,7 @@ import { msApp, redirectUri } from '@/lib/msgraph';
 import { headers } from 'next/headers';
 import { maskToken } from '@/lib/mask';
 import { cleanTexts } from '@/lib/shop-texts';
+import { cleanGuides } from '@/lib/otp-guides';
 import { addonCatalog, shopAddons } from '@/lib/addons';
 import { vapidPublicKey } from '@/lib/push';
 import { pwaIcon } from '@/lib/pwa';
@@ -96,6 +97,7 @@ export default async function ManagePage() {
         buyUrl: `${process.env.SYSRENT_URL ?? 'https://sysrent.shop'}/account/addons/${t.id}` }}
       tenant={{ shop_name: t.shop_name, logo_path: t.logo_path, theme_color: t.theme_color, bg_type: t.bg_type, bg_value: t.bg_value, admin_username: t.admin_username, texts: textRes.error ? {} : cleanTexts(textRes.data?.texts) }}
       apps={(apps ?? []) as MApp[]}
+      guides={textRes.error ? {} : cleanGuides((textRes.data?.texts as Record<string, unknown> | null)?.guides)}
       // ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — Maily บอกแค่ว่าตั้ง PIN กล่องไว้หรือยัง
       boxes={((boxes ?? []) as (MBox & { pass_enc?: string | null })[]).map(({ pass_enc, ...b }) => ({
         ...b, ms_status: msStatus.get(b.id) ?? null, ...(b.provider === 'maily' ? { has_pin: !!pass_enc } : {}),

@@ -4,6 +4,7 @@ import { admin } from '@/lib/supabase';
 import { getTenant, isExpired, mailLimitOf, pinRequired } from '@/lib/tenant';
 import { OtpClient, type AppItem } from '@/components/OtpClient';
 import { cleanTexts } from '@/lib/shop-texts';
+import { cleanGuides, liveGuides, netflixDefaults, type Guides } from '@/lib/otp-guides';
 import { appLogo, shopAddons } from '@/lib/addons';
 import { pwaIcon } from '@/lib/pwa';
 
@@ -80,17 +81,28 @@ export default async function Home() {
       shopName={tenant.shop_name}
       logo={tenant.logo_path}
       apps={(apps ?? []) as AppItem[]}
-      needPin={agent} // เว็บ OTP สำหรับตัวแทน: ใส่รหัสยืนยันเฉพาะเมล
+      needPin={agent || (process.env.NODE_ENV !== 'production' && process.env.DEV_FORCE_PIN === '1')} // เว็บ OTP สำหรับตัวแทน: ใส่รหัสยืนยันเฉพาะเมล (DEV_FORCE_PIN = ดูหน้าตัวแทนในเครื่องเท่านั้น)
       anyCode={(nonPin ?? 0) > 0}
       pinOptional={pinOptional}
       texts={textRes.error || limited ? {} : cleanTexts(textRes.data?.texts)}
       bgType={limited ? 'color' : tenant.bg_type}
       bgValue={limited ? '#ffffff' : tenant.bg_value}
       addons={addons.live}
+      // หน้าแยกปัญหาก่อนค้นหา (เช่น Netflix ครัวเรือน / 6 หลัก) — ร้านตั้งในแท็บแอป
+      guides={textRes.error || limited ? {} : liveGuides(withDevGuides(cleanGuides((textRes.data?.texts as Record<string, unknown> | null)?.guides), apps), apps.map((a) => a.id))}
     />
   );
 }
 
 function Center({ title, body }: { title: string; body: string }) {
   return <div className="midbox"><h1>{title}</h1><p>{body}</p></div>;
+}
+
+/** ทดสอบในเครื่องเท่านั้น (DEV_GUIDES=1 · ไม่ทำงานบนเซิร์ฟเวอร์จริง): แอป Netflix ที่ยังไม่ตั้งหน้าแยกปัญหา → ใช้แบบตัวอย่าง
+ *  ให้ลองหน้าลูกค้าบนร้าน demo ได้โดยไม่ต้องบันทึกอะไรลงฐานข้อมูล */
+function withDevGuides(g: Guides, apps: { id: string; name: string }[]): Guides {
+  if (process.env.NODE_ENV === 'production' || process.env.DEV_GUIDES !== '1') return g;
+  const out = { ...g };
+  for (const a of apps) if (!out[a.id] && /netflix/i.test(a.name)) out[a.id] = netflixDefaults();
+  return out;
 }

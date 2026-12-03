@@ -50,8 +50,11 @@ export async function POST(req: Request) {
     // pin_off ตั้งจากสวิตช์ในแท็บอีเมล (/api/manage/pin-mode) — ใช้ค่าในฐานข้อมูล ไม่ใช้ค่าที่หน้าตั้งค่าโหลดไว้ (อาจเก่า)
     const { data: cur } = await admin().from('otp_tenants').select('texts').eq('id', t.id).maybeSingle();
     const { pin_off: _stale, ...clean } = cleanTexts(d.texts);
-    const pinOff = (cur?.texts as Record<string, unknown> | null)?.pin_off === '1';
-    const { error: txErr } = await admin().from('otp_tenants').update({ texts: { ...clean, ...(pinOff ? { pin_off: '1' } : {}) } }).eq('id', t.id);
+    const curTexts = (cur?.texts as Record<string, unknown> | null) ?? {};
+    const pinOff = curTexts.pin_off === '1';
+    // หน้าแยกปัญหาของแอป (/api/manage/guides) เก็บในคอลัมน์เดียวกัน → คงไว้
+    const keep = { ...(pinOff ? { pin_off: '1' } : {}), ...(curTexts.guides ? { guides: curTexts.guides } : {}) };
+    const { error: txErr } = await admin().from('otp_tenants').update({ texts: { ...clean, ...keep } }).eq('id', t.id);
     if (txErr) {
       const schemaErr = /texts|does not exist|schema cache/i.test(txErr.message);
       return NextResponse.json({ error: schemaErr ? 'บันทึกอย่างอื่นแล้ว แต่ข้อความหน้าร้านยังบันทึกไม่ได้ — รัน supabase/migrations/0007_shop_texts.sql ก่อน' : 'บันทึกข้อความหน้าร้านไม่สำเร็จ' }, { status: 500 });

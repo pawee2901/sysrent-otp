@@ -19,7 +19,7 @@ export async function uploadImage(tenantId: string, kind: string, file: Blob): P
   let type = file.type, out = ext;
   if (ext !== 'svg') {
     // ย่อ + แปลงเป็น WebP: ไอคอนแอป/โลโก้ไม่ต้องใหญ่ · พื้นหลังกว้างได้ถึง 1920
-    const s = await shrinkImage(buf, kind === 'app' ? 512 : kind === 'logo' ? 800 : 1920);
+    const s = await shrinkImage(buf, kind === 'app' ? 512 : kind === 'logo' || kind === 'guide' ? 800 : 1920);
     if (!s) throw new Error('ไฟล์รูปเสีย หรือไม่ใช่รูปที่รองรับ');
     buf = s.buf; type = s.type; out = s.ext;
   }

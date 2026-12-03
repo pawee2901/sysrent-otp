@@ -4,6 +4,8 @@ import { EffectLayer, LoaderArt, ThemeBackdrop, resolveTheme } from '@/component
 import { MusicPlayer } from '@/components/addons/MusicPlayer';
 import { InstallFab } from '@/components/InstallFab';
 import { SHOP_TEXTS, inkVars, shopBackground, shopBgLayer, type ShopTexts, type TextKey } from '@/lib/shop-texts';
+import { GuideArt } from '@/components/GuideArt';
+import type { GuideCard, Guides } from '@/lib/otp-guides';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
 type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
@@ -42,10 +44,11 @@ export type LiveAddons = {
   theme: { code: string; image_url: string; effect: string; name: string } | null;
 };
 
-export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = false, pinOptional = false, texts = {}, bgType = 'color', bgValue = '', addons }: {
+export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = false, pinOptional = false, texts = {}, bgType = 'color', bgValue = '', addons, guides = {} }: {
   shopName: string; logo: string | null; apps: AppItem[]; needPin?: boolean; pinOptional?: boolean;
   anyCode?: boolean; // เว็บตัวแทนที่มีอีเมลยืนยันด้วยชื่อยูส/อีเมลตัวแทน → ช่องเดียวรับได้ทุกแบบ (ไม่มี = ช่องรหัส 4 หลัก)
   texts?: ShopTexts; bgType?: string; bgValue?: string; addons?: LiveAddons;
+  guides?: Guides; // หน้าแยกปัญหาของแอป (key = app id) — มี = กดแอปแล้วเลือกการ์ดปัญหาก่อน
 }) {
   const theme = useMemo(() => (addons?.theme ? resolveTheme(addons.theme.code, addons.theme) : null), [addons?.theme]);
   const loader = addons?.loader;
@@ -54,8 +57,13 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     : <span className="spin" style={{ width: px, height: px }} />;
   // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความเดิมของระบบ)
   const tx = (k: TextKey) => texts[k] || SHOP_TEXTS.find((t) => t.key === k)!.def;
-  const [screen, setScreen] = useState<'apps' | 'search' | 'result'>('apps');
+  const [screen, setScreen] = useState<'apps' | 'search' | 'kinds' | 'result'>('apps');
   const [app, setApp] = useState<AppItem | null>(null);
+  // การ์ดปัญหาที่เปิดหน้าต่าง "ดูวิธีแก้" อยู่ (ค้นหาจากหน้าต่างนี้ = เอาเฉพาะเมลแบบของการ์ด)
+  const [card, setCard] = useState<GuideCard | null>(null);
+  const [secIdx, setSecIdx] = useState(0);   // กลุ่มขั้นตอนที่เปิดอยู่ (หลายกลุ่ม = แท็บ ไม่ต้องเลื่อนจอ)
+  const guide = app ? guides[app.id] : undefined;
+  const formScreen = (a: AppItem | null) => (a && guides[a.id] ? 'kinds' : 'search');
   const [email, setEmail] = useState('');
   // อีเมลที่ร้านปิดรหัสไว้ (0048) → ซ่อนช่องรหัส 4 หลักหลังพิมพ์อีเมล
   const [mailNoPin, setMailNoPin] = useState(false);
@@ -100,8 +108,8 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   const stop = () => { if (poll.current) { clearInterval(poll.current); poll.current = null; } };
   useEffect(() => () => stop(), []);
 
-  function selectApp(a: AppItem) { setApp(a); setScreen('search'); setEmails([]); setErrMsg(''); setStatus(''); }
-  function goBack() { stop(); setApp(null); setEmail(''); setPin(['', '', '', '']); setWord(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('apps'); }
+  function selectApp(a: AppItem) { setApp(a); setCard(null); setScreen(formScreen(a)); setEmails([]); setErrMsg(''); setStatus(''); }
+  function goBack() { stop(); setApp(null); setCard(null); setEmail(''); setPin(['', '', '', '']); setWord(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('apps'); }
 
   const pinStr = pin.join('');
   const secret = anyCode ? word.trim() : pinStr;
@@ -118,14 +126,14 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
 
   async function query(appId: string, acc: string, poll = false): Promise<Hit[] | null> {
     const device = await deviceHints();
-    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, ...(showPin ? { pin: secret } : {}), poll, device }) });
+    const r = await fetch('/api/otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, account: acc, ...(showPin ? { pin: secret } : {}), poll, device, ...(card ? { kind: card.kind } : {}) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (r.status !== 404) setErrMsg(j.error ?? 'ค้นหาไม่สำเร็จ');
       if (j.quota_full) { stop(); setQuotaMsg(j.error ?? ''); if (j.quota) setQuota(j.quota); }
-      if (j.pin_error) { stop(); setPin(['', '', '', '']); setScreen('search'); setStatus('error'); }
+      if (j.pin_error) { stop(); setPin(['', '', '', '']); setScreen(formScreen(app)); setStatus('error'); }
       // กล่องอีเมลของร้านเชื่อมต่อไม่ได้ → หยุดค้นหาซ้ำ แล้วบอกให้ติดต่อร้าน (รอไปก็ไม่เจอ)
-      if (j.mailbox_error) { stop(); setScreen('search'); setStatus('error'); }
+      if (j.mailbox_error) { stop(); setScreen(formScreen(app)); setStatus('error'); }
       return r.status === 404 ? [] : null;
     }
     setQuota(j.quota ?? null);
@@ -147,7 +155,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     // ไม่เจอ → แจ้งทันทีให้กดค้นหาอีกครั้ง (ไม่ค้างหน้ารอ) · เจอ → เปิดหน้ารหัสของฉบับล่าสุดเลย
     if (!first.length) {
       setStatus('error');
-      setErrMsg('ไม่พบรหัส OTP ล่าสุดของอีเมลนี้ — กรุณากดขอรหัสจากแอปปลายทางก่อน แล้วกด "ค้นหารหัสยืนยัน" อีกครั้งค่ะ');
+      setErrMsg(card ? 'ยังไม่พบเมลของปัญหานี้ — ทำตามขั้นตอนด้านบนให้แอปส่งอีเมลก่อน แล้วกดค้นหาอีกครั้งค่ะ' : 'ไม่พบรหัส OTP ล่าสุดของอีเมลนี้ — กรุณากดขอรหัสจากแอปปลายทางก่อน แล้วกด "ค้นหารหัสยืนยัน" อีกครั้งค่ะ');
       return;
     }
     setStatus(''); setScreen('result'); setEmails(first); setDetail(first[0]); setShowPreview(false);
@@ -169,15 +177,55 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   }
 
   /** ย้อนกลับจากหน้าผลลัพธ์ → หน้ากรอกอีเมล (อีเมล/รหัส 4 หลักยังอยู่ กดค้นหาใหม่ได้ทันที) */
-  function backToSearch() { stop(); setQuotaMsg(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen('search'); }
+  function backToSearch() { stop(); setQuotaMsg(''); setEmails([]); setDetail(null); setShowPreview(false); setStatus(''); setScreen(formScreen(app)); }
 
   function copy(code: string) {
     navigator.clipboard?.writeText(code).then(() => { setToast('คัดลอกรหัส OTP สำเร็จแล้วค่ะ!'); setTimeout(() => setToast(''), 2000); }).catch(() => {});
   }
 
+  // ฟอร์มค้นหา (อีเมล + รหัสยืนยัน + ปุ่ม + สถานะ) — หน้ากรอกอีเมล และท้ายหน้าต่าง "ดูวิธีแก้"
+  const searchForm = (
+    <>
+    <form onSubmit={fetchOTP}>
+      <div className="inp-wrap">
+        <span className="ico"><Env /></span>
+        <input className="otp-input" type="email" value={email} placeholder="กรอกอีเมลของคุณ เช่น example@gmail.com"
+          onChange={(e) => { setEmail(e.target.value); setStatus(''); }} />
+      </div>
+      {showPin && (
+        <div className="pin-wrap">
+          {anyCode ? (
+            <input className="otp-input pin-word" type="text" value={word} autoComplete="off" autoCapitalize="none" spellCheck={false}
+              maxLength={120} placeholder="รหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมิน" aria-label="รหัสยืนยันที่ได้รับจากแอดมิน"
+              onChange={(e) => { setWord(e.target.value); setStatus(''); }} />
+          ) : (<>
+          <div className="pin-row">
+            {pin.map((d, i) => (
+              <input key={i} ref={(el) => { pinRefs.current[i] = el; }} className={`pin-box${d ? ' filled' : ''}`}
+                type={pinVisible ? 'text' : 'password'} inputMode="numeric" autoComplete="off" maxLength={4} value={d}
+                aria-label={`รหัสหลักที่ ${i + 1}`}
+                onChange={(e) => setPinAt(i, e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Backspace' && !pin[i] && i > 0) { e.preventDefault(); const n = [...pin]; n[i - 1] = ''; setPin(n); pinRefs.current[i - 1]?.focus(); }
+                  if (e.key === 'ArrowLeft' && i > 0) pinRefs.current[i - 1]?.focus();
+                  if (e.key === 'ArrowRight' && i < 3) pinRefs.current[i + 1]?.focus();
+                }} />
+            ))}
+          </div>
+          <button type="button" className="pin-eye" onClick={() => setPinVisible((v) => !v)}>{pinVisible ? '🙈 ซ่อนรหัส' : '👁 แสดงรหัส'}</button>
+          </>)}
+        </div>
+      )}
+      <button type="submit" className="otp-btn" disabled={status === 'loading'}>{tx('button')}</button>
+    </form>
+    {status === 'loading' && <div className="loadbox">{spinner(32, 92)}<p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
+    {status === 'error' && <div className="errbox"><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</div>}
+    </>
+  );
+
   return (
     // สีตัวหนังสือที่ร้านเลือก (ชื่อร้าน / หัวข้อ / ชื่อแอป) ทับสีตามธีม
-    <div className={`otp-wrap${theme?.dark ? ' theme-dark' : ''}${inkVars(texts.text_color) ? ' has-ink' : ''}`}
+    <div className={`otp-wrap${theme?.dark ? ' theme-dark' : ''}${inkVars(texts.text_color) ? ' has-ink' : ''}${screen === 'kinds' && card ? ' is-guide' : ''}`}
       style={{ ...(theme ? { background: theme.bg, backgroundAttachment: 'fixed' } : shopBackground(bgType, bgValue)), ...inkVars(texts.text_color) }}>
       {!theme && shopBgLayer(bgType, bgValue) && <div className="shop-bg" style={shopBgLayer(bgType, bgValue)} aria-hidden="true" />}
       {theme && <ThemeBackdrop theme={theme} />}
@@ -225,40 +273,61 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
               <span className={`aptag ${tagClass(app.name)}`}>{app.name}</span>
             </div>
             <div className="center-sm"><h3>{tx('search_title')}</h3><p>{texts.search_sub || (needPin ? (anyCode ? 'กรอกอีเมล และรหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมินค่ะ' : 'กรอกอีเมล และรหัส 4 หลักที่ได้รับจากแอดมินค่ะ') : 'ใส่ที่อยู่อีเมลของคุณเพื่อดึงรหัสยืนยันตัวล่าสุดได้ทันที')}</p></div>
-            <form onSubmit={fetchOTP}>
-              <div className="inp-wrap">
-                <span className="ico"><Env /></span>
-                <input className="otp-input" type="email" value={email} placeholder="กรอกอีเมลของคุณ เช่น example@gmail.com"
-                  onChange={(e) => { setEmail(e.target.value); setStatus(''); }} />
+            {searchForm}
+          </div>
+        )}
+
+        {screen === 'kinds' && app && guide && !card && (
+          <div className="card">
+            <div className="topbar">
+              <button className="backbtn" onClick={goBack}>← ย้อนกลับ</button>
+              <span className={`aptag ${tagClass(app.name)}`}>{app.name}</span>
+            </div>
+            <div className="center-sm"><h3>{guide.title || 'เลือกปัญหาที่เจอ'}</h3><p>เลือกข้อที่ตรงกับหน้าจอของคุณ ระบบจะบอกวิธีแก้ แล้วค้นหารหัสให้ในขั้นตอนสุดท้าย</p></div>
+            <div className="kind-grid">
+              {guide.cards.map((c) => (
+                <button key={c.id} type="button" className="kind-card" onClick={() => { setCard(c); setSecIdx(0); setStatus(''); setErrMsg(''); }}>
+                  <span className={`kind-pic${c.image ? ' has-img' : ''}`}>{c.image /* eslint-disable-next-line @next/next/no-img-element */
+                    ? <img src={c.image} alt="" /> : <GuideArt kind={c.kind} title={c.title} size={44} />}</span>
+                  <span className="kind-title">{c.title}</span>
+                  <span className="kind-foot">{c.tag && <span className="kind-tag">{c.tag}</span>}<span className="kind-go">ดูวิธีแก้ →</span></span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {screen === 'kinds' && app && card && (
+          <div className="card">
+            <div className="topbar">
+              <button className="backbtn" onClick={() => { if (status !== 'loading') { setCard(null); setStatus(''); } }}>← เลือกปัญหาอื่น</button>
+              <span className={`aptag ${tagClass(app.name)}`}>{card.tag || app.name}</span>
+            </div>
+            <div className="center-sm"><h3>{card.heading || card.title}</h3>{card.heading && card.heading !== card.title && <p>{card.title}</p>}</div>
+            {card.sections.length > 1 && (
+              <div className="g-tabs" role="tablist">
+                {card.sections.map((sec, si) => (
+                  <button key={si} type="button" role="tab" aria-selected={si === secIdx} className={`g-tab${si === secIdx ? ' on' : ''}`} onClick={() => setSecIdx(si)}>{sec.label || `แบบที่ ${si + 1}`}</button>
+                ))}
               </div>
-              {showPin && (
-                <div className="pin-wrap">
-                  {anyCode ? (
-                    <input className="otp-input pin-word" type="text" value={word} autoComplete="off" autoCapitalize="none" spellCheck={false}
-                      maxLength={120} placeholder="รหัส / ชื่อยูส / อีเมล ที่ได้รับจากแอดมิน" aria-label="รหัสยืนยันที่ได้รับจากแอดมิน"
-                      onChange={(e) => { setWord(e.target.value); setStatus(''); }} />
-                  ) : (<>
-                  <div className="pin-row">
-                    {pin.map((d, i) => (
-                      <input key={i} ref={(el) => { pinRefs.current[i] = el; }} className={`pin-box${d ? ' filled' : ''}`}
-                        type={pinVisible ? 'text' : 'password'} inputMode="numeric" autoComplete="off" maxLength={4} value={d}
-                        aria-label={`รหัสหลักที่ ${i + 1}`}
-                        onChange={(e) => setPinAt(i, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Backspace' && !pin[i] && i > 0) { e.preventDefault(); const n = [...pin]; n[i - 1] = ''; setPin(n); pinRefs.current[i - 1]?.focus(); }
-                          if (e.key === 'ArrowLeft' && i > 0) pinRefs.current[i - 1]?.focus();
-                          if (e.key === 'ArrowRight' && i < 3) pinRefs.current[i + 1]?.focus();
-                        }} />
-                    ))}
-                  </div>
-                  <button type="button" className="pin-eye" onClick={() => setPinVisible((v) => !v)}>{pinVisible ? '🙈 ซ่อนรหัส' : '👁 แสดงรหัส'}</button>
-                  </>)}
-                </div>
-              )}
-              <button type="submit" className="otp-btn" disabled={status === 'loading'}>{tx('button')}</button>
-            </form>
-            {status === 'loading' && <div className="loadbox">{spinner(32, 92)}<p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
-            {status === 'error' && <div className="errbox"><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</div>}
+            )}
+            {card.sections.map((sec, si) => (card.sections.length > 1 && si !== secIdx) ? null : (
+              <section key={si} className="g-sec">
+                {card.sections.length === 1 && sec.label && <div className="g-label">{sec.label}</div>}
+                <ol className="g-steps">
+                  {sec.steps.map((st, k) => (
+                    <li key={k}><span className="g-n">{k + 1}</span><span className="g-txt"><b>{st.text}</b>{st.sub && <small>{st.sub}</small>}</span></li>
+                  ))}
+                </ol>
+              </section>
+            ))}
+            <div className="g-final">
+              <span className="bar" />
+              <div className="g-final-lb">ขั้นตอนสุดท้าย</div>
+              <div className="g-final-t">{card.finalLabel || 'ค้นหารหัสในหน้านี้เลย'}</div>
+              {searchForm}
+            </div>
+            {card.note && <p className="g-note"><span aria-hidden="true">⏱</span> {card.note}</p>}
           </div>
         )}
 
