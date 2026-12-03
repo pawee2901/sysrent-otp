@@ -93,6 +93,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
   }, [needPin]);
   const [emails, setEmails] = useState<Hit[]>([]);
   const [detail, setDetail] = useState<Hit | null>(null);
+  const useOriginalMail = Boolean(detail?.code && !detail.blocked && /netflix/i.test(`${app?.name ?? ''} ${app?.code ?? ''} ${detail.from}`));
   const [showPreview, setShowPreview] = useState(false);
   const [toast, setToast] = useState('');
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -299,9 +300,11 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
                 <div className="otpcard">
                   <span className="bar" />
                   <div className="lb">รหัสยืนยันตัวตน (OTP)</div>
-                  <span className="num">{detail.blocked ? '🔒' : detail.code ?? 'ไม่พบรหัส OTP'}</span>
+                  {useOriginalMail
+                    ? <p>ดูรหัสในจดหมายฉบับจริง ตรงข้อความยืนยันการเข้าสู่ระบบ</p>
+                    : <span className="num">{detail.blocked ? '🔒' : detail.code ?? 'ไม่พบรหัส OTP'}</span>}
                   {detail.blocked && <div style={{ fontSize: 12, fontWeight: 700, color: '#be185d' }}>รหัส Netflix 6 หลักถูกปิดไว้โดยแอดมิน</div>}
-                  {detail.code && <button className="copybtn" onClick={() => copy(detail.code!)}>📋 คัดลอกรหัส OTP</button>}
+                  {detail.code && !detail.blocked && !useOriginalMail && <button className="copybtn" onClick={() => copy(detail.code!)}>📋 คัดลอกรหัส OTP</button>}
                   {detail.link && <div style={{ marginTop: 10 }}><a href={detail.link} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 700, color: '#2563eb' }}>เปิดลิงก์ยืนยัน →</a></div>}
                 </div>
                 <div style={{ textAlign: 'center' }}>
