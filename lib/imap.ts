@@ -78,7 +78,7 @@ export async function boxInbox(tenantId: string, boxId: string, max = 15, days =
  *   (ไม่สแกนกล่องกลาง/Maily ตรง/Cloud Run ไม่งั้นกล่องเดียวรับเมล forward ได้ไม่จำกัดอีเมล)
  */
 export async function fetchOtps(opts: {
-  tenantId: string; account: string; keywords: string; digits?: number[]; appCode?: string;
+  tenantId: string; account: string; keywords: string; digits?: number[]; appCode?: string; netflix?: boolean;
   exclude?: string[]; skip?: ((subject: string, text: string) => boolean) | null; // คำยกเว้นของแอป · เมลที่ต้องข้าม (เช่น เมลเปลี่ยนรหัสผ่านของ ChatGPT)
   limit?: number | null;
 }): Promise<OtpHit[]> {
@@ -135,7 +135,7 @@ export async function fetchOtps(opts: {
       const all = `${from} ${mail.subject} ${text}`.toLowerCase();
       if (opts.exclude?.some((w) => all.includes(w)) || opts.skip?.(mail.subject, text)) return;
     }
-    const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits });
+    const ex = extractOtp(mail.subject, mail.text, mail.html, { digits: opts.digits, netflix: opts.netflix });
     if (!ex.code && !ex.link && src === 'box') return;
     hits.push({
       ...ex, from, subject: mail.subject, date: mail.date.toISOString(), mailbox: box.email,
