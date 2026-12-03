@@ -470,7 +470,7 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
 
         {/* Netflix 4 / 6 หลัก — เปิด/ปิดทุกอีเมลพร้อมกัน (แถบเล็กบรรทัดเดียว · คำอธิบายอยู่ใน title) · รายอีเมลใช้ปุ่ม 4 / 6 บนการ์ด */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-rose-50/50 border border-rose-100 rounded-xl px-3 py-1.5"
-          title="ทุกอีเมลพร้อมกัน · 4 = หารหัส 4 หลัก (ยืนยันทีวี / ครัวเรือน) ก่อน · 6 = ให้ลูกค้าเห็นรหัส 6 หลัก (ปิด = ซ่อนรหัส 6 หลัก)">
+          title="ทุกอีเมลพร้อมกัน · 4 = ให้ลูกค้าเห็นรหัส 4 หลัก (ปิด = ซ่อน) · 6 = ให้ลูกค้าเห็นรหัส 6 หลัก (ปิด = ซ่อน)">
           <span className="bg-red-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">NETFLIX</span>
           <span className="text-[10px] text-gray-500">ทุกอีเมล</span>
           {([['netflix_4digit', '4'], ['netflix_6digit_allowed', '6']] as const).map(([f, d]) => (
@@ -549,7 +549,7 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
                   )}
                   {/* Netflix 4 / 6 หลัก — เฉพาะอีเมลหมวด Netflix (แพ็กเกจจำกัดเมลไม่มีหมวด → แสดงทุกอีเมล) · เขียว = เปิด แดง = ปิด · ยังไม่เคยตั้ง: 4 ปิด 6 เปิด */}
                   {(mailLimit || isNetflixApp(acc?.app_id)) && <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg border border-gray-200 bg-gray-50"
-                    title="Netflix: 4 = หารหัส 4 หลักก่อน · 6 = อนุญาตให้ลูกค้าเห็นรหัส 6 หลัก (เขียว=เปิด แดง=ปิด)">
+                    title="Netflix: 4 = ให้ลูกค้าเห็นรหัส 4 หลัก · 6 = ให้ลูกค้าเห็นรหัส 6 หลัก (เขียว=เปิด แดง=ปิด)">
                     <span className="text-red-600 font-black text-[9px]">NETFLIX</span>
                     {([['4', 'netflix_4digit'], ['6', 'netflix_6digit_allowed']] as const).map(([d, f]) => {
                       const on = acc ? acc[f] : f === 'netflix_6digit_allowed';
