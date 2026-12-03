@@ -237,11 +237,64 @@ async function imapClient(box: Box): Promise<ImapFlow> {
 
 type Env = { subject?: string; from?: { name?: string; address?: string }[]; to?: { address?: string }[]; cc?: { address?: string }[]; date?: Date };
 
+type Keep = (h: { from: string; subject: string; to: string[]; date: Date }) => boolean;
+
+/** โฟลเดอร์สแปม / ถังขยะ ของกล่อง (หาจากป้าย special-use Junk Trash → ใช้ได้ทั้ง Gmail ไทย "[Gmail]/สแปม" และอังกฤษ "[Gmail]/Spam") — จำไว้ต่อกล่อง */
+const extraFolders = new Map<string, { paths: string[]; at: number }>();
+async function junkTrash(client: ImapFlow, key: string): Promise<string[]> {
+  const c = extraFolders.get(key);
+  if (c && Date.now() - c.at < 6 * 3_600_000) return c.paths;
+  let paths: string[] = [];
+  try {
+    const list = await client.list();
+    paths = list.filter((f) => f.specialUse === '\\Junk' || f.specialUse === '\\Trash').map((f) => f.path);
+  } catch { /* เซิร์ฟเวอร์ไม่บอกโฟลเดอร์ → ดูแค่ INBOX */ }
+  extraFolders.set(key, { paths, at: Date.now() });
+  return paths;
+}
+
+/** อ่านโฟลเดอร์เดียว: หัวจดหมายก่อน แล้วโหลดเนื้อหาเต็มเฉพาะฉบับที่ผ่าน keep */
+async function scanFolder(client: ImapFlow, path: string, since: Date, keep: Keep, onMail: (m: Mail) => void, max: number) {
+  const lock = await client.getMailboxLock(path);
+  try {
+    // บังคับให้การเชื่อมต่อที่เปิดค้าง (pool) ซิงก์เมลที่เพิ่งเข้ามาก่อนค้นหา
+    // กันปัญหา "มีเมลใหม่แต่ระบบยังเห็นแต่ฉบับเก่า" แล้วคืนรหัสเดิม
+    await client.noop().catch(() => {});
+    const uids = ((await client.search({ since }, { uid: true })) || []) as number[];
+    const pick = uids.slice(-max);
+    if (!pick.length) return;
+    // 1) หัวจดหมายของทุกฉบับในคำสั่งเดียว (เบา)
+    const want: number[] = [];
+    for await (const m of client.fetch(pick.join(','), { envelope: true, internalDate: true }, { uid: true })) {
+      const e = (m.envelope ?? {}) as Env;
+      const from = (e.from ?? []).map((a) => `${a.name ?? ''} <${a.address ?? ''}>`).join(', ');
+      const to = [...(e.to ?? []), ...(e.cc ?? [])].map((a) => (a.address ?? '').toLowerCase()).filter(Boolean);
+      const date = (m.internalDate as Date | undefined) ?? e.date ?? new Date(0);
+      if (keep({ from, subject: e.subject ?? '', to, date })) want.push(m.uid);
+    }
+    if (!want.length) return;
+    // 2) เนื้อหาเต็มเฉพาะฉบับที่ผ่าน (ส่วนใหญ่ 1–2 ฉบับ)
+    for await (const m of client.fetch(want.join(','), { source: true }, { uid: true })) {
+      if (!m.source) continue;
+      const mail = await simpleParser(m.source as Buffer);
+      onMail({
+        subject: mail.subject ?? '', from: mail.from?.text ?? '', date: mail.date ?? new Date(0),
+        text: mail.text ?? '', html: (mail.html || '') as string,
+        to: toList(mail).map((x) => x.toLowerCase()),
+      });
+    }
+  } finally {
+    lock.release();
+  }
+}
+
 /**
- * อ่านกล่อง IMAP: ดูแค่หัวจดหมาย (ผู้ส่ง/หัวข้อ/ผู้รับ) ก่อน แล้วโหลดเนื้อหาเต็มเฉพาะฉบับที่น่าจะเป็นรหัส
+ * อ่านกล่อง IMAP: INBOX + สแปม + ถังขยะ (เมลรหัสที่ Gmail ย้ายไปสแปม/ถังขยะ ลูกค้าก็ยังค้นเจอ)
+ * ดูแค่หัวจดหมาย (ผู้ส่ง/หัวข้อ/ผู้รับ) ก่อน แล้วโหลดเนื้อหาเต็มเฉพาะฉบับที่น่าจะเป็นรหัส
  * keep = กรองจากหัวจดหมาย (คืน false = ไม่ต้องโหลดฉบับนี้)
  */
-async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject: string; to: string[]; date: Date }) => boolean, onMail: (m: Mail) => void, max = SCAN_RECENT) {
+async function scanImap(box: Box, since: Date, keep: Keep, onMail: (m: Mail) => void, max = SCAN_RECENT) {
+  const key = box.id || box.email;
   for (let attempt = 0; attempt < 2; attempt++) {
     let client: ImapFlow;
     try {
@@ -251,45 +304,19 @@ async function scanImap(box: Box, since: Date, keep: (h: { from: string; subject
       throw e;
     }
     try {
-      const lock = await client.getMailboxLock('INBOX');
-      try {
-        // บังคับให้การเชื่อมต่อที่เปิดค้าง (pool) ซิงก์เมลที่เพิ่งเข้ามาก่อนค้นหา
-        // กันปัญหา "มีเมลใหม่แต่ระบบยังเห็นแต่ฉบับเก่า" แล้วคืนรหัสเดิม
-        await client.noop().catch(() => {});
-        const uids = ((await client.search({ since }, { uid: true })) || []) as number[];
-        const pick = uids.slice(-max);
-        if (!pick.length) return;
-        // 1) หัวจดหมายของทุกฉบับในคำสั่งเดียว (เบา)
-        const want: number[] = [];
-        for await (const m of client.fetch(pick.join(','), { envelope: true, internalDate: true }, { uid: true })) {
-          const e = (m.envelope ?? {}) as Env;
-          const from = (e.from ?? []).map((a) => `${a.name ?? ''} <${a.address ?? ''}>`).join(', ');
-          const to = [...(e.to ?? []), ...(e.cc ?? [])].map((a) => (a.address ?? '').toLowerCase()).filter(Boolean);
-          const date = (m.internalDate as Date | undefined) ?? e.date ?? new Date(0);
-          if (keep({ from, subject: e.subject ?? '', to, date })) want.push(m.uid);
-        }
-        if (!want.length) return;
-        // 2) เนื้อหาเต็มเฉพาะฉบับที่ผ่าน (ส่วนใหญ่ 1–2 ฉบับ)
-        for await (const m of client.fetch(want.join(','), { source: true }, { uid: true })) {
-          if (!m.source) continue;
-          const mail = await simpleParser(m.source as Buffer);
-          onMail({
-            subject: mail.subject ?? '', from: mail.from?.text ?? '', date: mail.date ?? new Date(0),
-            text: mail.text ?? '', html: (mail.html || '') as string,
-            to: toList(mail).map((x) => x.toLowerCase()),
-          });
-        }
-        return;
-      } finally {
-        lock.release();
-      }
+      await scanFolder(client, 'INBOX', since, keep, onMail, max);
     } catch (e) {
       // การเชื่อมต่อเก่าหลุด → ทิ้งแล้วลองใหม่ 1 ครั้งด้วยการเชื่อมต่อใหม่
-      const key = box.id || box.email;
       pool.get(key)?.client.close();
       pool.delete(key);
       if (attempt === 1) throw e;
+      continue;
     }
+    // สแปม / ถังขยะ: อ่านไม่ได้ก็ข้าม (ไม่ให้ทั้งการค้นหาล้ม)
+    for (const path of await junkTrash(client, key)) {
+      await scanFolder(client, path, since, keep, onMail, max).catch(() => {});
+    }
+    return;
   }
 }
 
