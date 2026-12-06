@@ -117,11 +117,31 @@ export async function saveCardButtons(tenantId: string, buttons: CardButton[]): 
   return !(await db.from('otp_tenants').update({ texts }).eq('id', tenantId)).error;
 }
 
-/** เปิด/ปิดปุ่มเปลี่ยนแพ็กเกจ — อ่านแยก (ยังไม่รัน 0050 = เปิดทั้งสองกลุ่มเหมือนเดิม) */
-async function loadChangeFlags(tenantId: string): Promise<{ change_customer: boolean; change_agent: boolean }> {
-  const { data, error } = await admin().from('renew_settings').select('change_customer, change_agent').eq('tenant_id', tenantId).maybeSingle();
+export type ChangeFlags = { change_customer: boolean; change_agent: boolean };
+/**
+ * เปิด/ปิดปุ่ม "เปลี่ยนเป็น…" — เก็บที่ otp_tenants.texts.renew_change (ใช้ได้ทันที ไม่ต้องรัน SQL)
+ * ยังไม่เคยตั้ง = ดูคอลัมน์ของ 0050 (ถ้ารันแล้ว) · ไม่มีทั้งคู่ = เปิด
+ */
+async function loadChangeFlags(tenantId: string): Promise<ChangeFlags> {
+  const db = admin();
+  const { data: t } = await db.from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  const v = (t?.texts as Record<string, unknown> | null)?.renew_change as Record<string, unknown> | undefined;
+  if (v && typeof v === 'object') return { change_customer: v.customer !== false, change_agent: v.agent !== false };
+  const { data, error } = await db.from('renew_settings').select('change_customer, change_agent').eq('tenant_id', tenantId).maybeSingle();
   if (error || !data) return { change_customer: true, change_agent: true };
   return { change_customer: data.change_customer !== false, change_agent: data.change_agent !== false };
+}
+
+export async function saveChangeFlags(tenantId: string, f: Partial<ChangeFlags>): Promise<boolean> {
+  const db = admin();
+  const cur = await loadChangeFlags(tenantId);
+  const next = { ...cur, ...Object.fromEntries(Object.entries(f).filter(([, v]) => typeof v === 'boolean')) } as ChangeFlags;
+  const { data, error } = await db.from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  if (error) return false;
+  const texts = { ...((data?.texts as Record<string, unknown> | null) ?? {}), renew_change: { customer: next.change_customer, agent: next.change_agent } };
+  if ((await db.from('otp_tenants').update({ texts }).eq('id', tenantId)).error) return false;
+  await db.from('renew_settings').update(next).eq('tenant_id', tenantId);   // ถ้ารัน 0050 แล้วก็เก็บที่คอลัมน์ด้วย (ไม่มีคอลัมน์ = ข้าม)
+  return true;
 }
 
 /** ข้อความที่ร้านแก้เอง — อ่านแยก (ยังไม่รัน 0046 = ไม่มีคอลัมน์ → ใช้ข้อความตั้งต้นทั้งหมด ระบบไม่พัง) */

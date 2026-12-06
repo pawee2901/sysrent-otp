@@ -8,7 +8,7 @@ import { MSG_MAX, RENEW_MSGS, type MsgKey } from '@/lib/renew-messages';
 import {
   CUSTOMER_COLS, confirmPayment, dateTh, extend, getCustomer, lineBotInfo, linePush, lineText, linkCodeText, loadCtx, log, newAdminCode,
   newLinkCode, packages, rejectPayment, renewAddon, renewedText, sendReminder, todayTh, type Ctx,
-  FAM_MAX, loadFams, saveFams, saveCardButtons,
+  FAM_MAX, loadFams, saveFams, saveCardButtons, saveChangeFlags,
 } from '@/lib/renew';
 import { CARD_BTN_MAX, cardLinkOk } from '@/lib/renew-messages';
 
@@ -44,6 +44,7 @@ const schema = z.discriminatedUnion('action', [
   // ข้อความที่บอทส่งให้ลูกค้า (ว่าง = ใช้ข้อความตั้งต้น) — key ต้องอยู่ใน RENEW_MSGS
   z.object({ action: z.literal('messages'), messages: z.record(z.string().max(MSG_MAX)) }),
   z.object({ action: z.literal('new_admin_code') }),
+  z.object({ action: z.literal('change_flags'), change_customer: z.boolean().optional(), change_agent: z.boolean().optional() }),
   // ปุ่มเพิ่มเติมบนการ์ดเตือน (ร้านตั้งเอง)
   z.object({ action: z.literal('card_buttons'), buttons: z.array(z.object({
     label: z.string().trim().min(1, 'ใส่ชื่อปุ่ม').max(40, 'ชื่อปุ่มยาวได้ไม่เกิน 40 ตัวอักษร'), kind: z.enum(['link', 'text']), value: z.string().trim().min(1, 'ใส่ลิงก์ / ข้อความของปุ่ม').max(1000),
@@ -140,10 +141,8 @@ export async function POST(req: Request) {
       if (slip2go_secret) upd.slip2go_secret_enc = encryptSecret(slip2go_secret);
       if (rest.forward_webhook && new URL(rest.forward_webhook).pathname.startsWith('/api/renew/line')) return err('Webhook เดิมต้องเป็นลิงก์ของบริการอื่น (ไม่ใช่ลิงก์ของระบบนี้)');
       const { error } = await db.from('renew_settings').update(upd).eq('tenant_id', t.id);
-      if (!error && (change_customer !== undefined || change_agent !== undefined)) {
-        const flags = { ...(change_customer !== undefined ? { change_customer } : {}), ...(change_agent !== undefined ? { change_agent } : {}) };
-        const { error: e2 } = await db.from('renew_settings').update(flags).eq('tenant_id', t.id);
-        if (e2) return err(/change_/.test(e2.message) ? 'บันทึกแล้ว ยกเว้นการเปิด/ปิด "เปลี่ยนแพ็กเกจ" (ผู้ดูแล SysRent ต้องรัน 0050_renew_agent.sql)' : 'บันทึกไม่สำเร็จ', 500);
+      if (!error && (change_customer !== undefined || change_agent !== undefined) && !(await saveChangeFlags(t.id, { change_customer, change_agent }))) {
+        return err('บันทึกแล้ว ยกเว้นการเปิด/ปิด "เปลี่ยนแพ็กเกจ" — ลองกดบันทึกอีกครั้ง', 500);
       }
       if (error && /slip_mode/.test(error.message)) return err('ตัวเลือก "SysRent ตรวจให้" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0043_renew_slip_sysrent.sql) — เลือกแบบอื่นไปก่อน', 500);
       return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
@@ -155,6 +154,9 @@ export async function POST(req: Request) {
       const { error } = await db.from('renew_settings').update({ messages: clean, updated_at: now }).eq('tenant_id', t.id);
       if (error) return err(/messages/.test(error.message) ? 'แก้ข้อความยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0046_renew_messages.sql)' : 'บันทึกไม่สำเร็จ', 500);
       return NextResponse.json({ ok: true });
+    }
+    case 'change_flags': {
+      return (await saveChangeFlags(t.id, { change_customer: d.change_customer, change_agent: d.change_agent })) ? NextResponse.json({ ok: true }) : err('บันทึกไม่สำเร็จ', 500);
     }
     case 'card_buttons': {
       return (await saveCardButtons(t.id, d.buttons)) ? NextResponse.json({ ok: true }) : err('บันทึกปุ่มไม่สำเร็จ', 500);

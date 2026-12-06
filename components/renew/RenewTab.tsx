@@ -659,6 +659,13 @@ function MessagesCard({ data, reload, toast }: { data: Data; reload: () => Promi
   /** ข้อความการ์ดที่ใช้แสดงตัวอย่าง: ข้อความที่กำลังแก้ (ทุกช่องของการ์ด) */
   const cm = (k: MsgKey, v: Record<string, string> = {}) => renderMsg({ [k]: drafts[k] ?? '' }, k, { ...sample, ...v });
   const [btns, setBtns] = useState<CardButton[]>(data.card_buttons ?? []);
+  const [chg, setChg] = useState({ change_customer: s.change_customer !== false, change_agent: s.change_agent !== false });
+  async function toggleChange(k: keyof typeof chg, v: boolean) {
+    const prev = chg; setChg({ ...chg, [k]: v });
+    const r = await call({ action: 'change_flags', [k]: v });
+    if (!r.ok) { setChg(prev); toast(r.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    toast(`${k === 'change_agent' ? 'ตัวแทน' : 'ลูกค้า'}: ${v ? 'เปิด' : 'ปิด'}ปุ่มเปลี่ยนแพ็กเกจแล้ว`); reload();
+  }
   const [btnBusy, setBtnBusy] = useState(false);
   const btnsDirty = JSON.stringify(btns) !== JSON.stringify(data.card_buttons ?? []);
   const btnBad = (b: CardButton) => !b.label.trim() ? 'ใส่ชื่อปุ่ม' : !b.value.trim() ? (b.kind === 'link' ? 'ใส่ลิงก์' : 'ใส่ข้อความ') : b.kind === 'link' && !cardLinkOk(b.value) ? 'ลิงก์ต้องขึ้นต้นด้วย https:// · tel: · line://' : '';
@@ -723,6 +730,18 @@ function MessagesCard({ data, reload, toast }: { data: Data; reload: () => Promi
               <button type="button" className="font-bold text-purple-700 hover:underline disabled:opacity-40" disabled={text === def.def}
                 onClick={() => setDrafts({ ...drafts, [key]: def.def })}>คืนค่าเดิม</button>
             </div>
+            {key === 'btn_change' && <div className="rounded-xl border border-gray-200 p-2.5 space-y-1.5">
+              <div className="text-[11px] font-extrabold text-gray-800">แสดงปุ่ม &quot;เปลี่ยนเป็น…&quot; บนการ์ด</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([['change_customer', 'ลูกค้า'], ['change_agent', 'ตัวแทน']] as const).map(([k, label]) => (
+                  <label key={k} className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-[11px] font-bold cursor-pointer ${chg[k] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-gray-200 bg-gray-50 text-gray-500'}`}>
+                    <span>{label}: {chg[k] ? 'เปิด' : 'ปิด'}</span>
+                    <input type="checkbox" className="accent-emerald-600 w-4 h-4" checked={chg[k]} onChange={(e) => void toggleChange(k, e.target.checked)} />
+                  </label>
+                ))}
+              </div>
+              <p className="text-[10px] text-gray-400">ปิด = การ์ดมีแค่ปุ่มต่อแพ็กเดิม (บันทึกทันทีที่กด)</p>
+            </div>}
             {def.vars.length > 0 && <div className="flex flex-wrap gap-1.5">
               {def.vars.map((v) => (
                 <button key={v} type="button" onClick={() => insert(v)} title={`แทรก {${v}}`}
@@ -743,7 +762,7 @@ function MessagesCard({ data, reload, toast }: { data: Data; reload: () => Promi
                   late={key === 'card_late' || key === 'card_title_late'}
                   due={cm('card_due', { deadline: '2 ธ.ค.', late_fee: baht(s.late_fee) })} lateLine={cm('card_late', { deadline: '2 ธ.ค.', late_fee: baht(s.late_fee) })}
                   current={cm('btn_current', { package: 'แฟมไทย', price: baht(95 + (key === 'card_late' ? s.late_fee : 0)) })}
-                  change={[cm('btn_change', { package: 'แฟมนอก', price: baht(60 + (key === 'card_late' ? s.late_fee : 0)) })]}
+                  change={chg.change_customer ? [cm('btn_change', { package: 'แฟมนอก', price: baht(60 + (key === 'card_late' ? s.late_fee : 0)) })] : []}
                   extra={btns.filter((b) => b.label.trim()).map((b) => b.label)} stop={cm('btn_stop')} />
                   : <div className="bg-white rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-[13px] text-gray-800 whitespace-pre-wrap break-words max-w-full shadow-sm">{preview || <span className="text-gray-400">(ว่าง = ใช้ข้อความตั้งต้น)</span>}</div>}
               </div>
