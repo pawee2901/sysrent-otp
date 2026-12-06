@@ -4,7 +4,7 @@ import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { postDiscord } from '@/lib/notify';
 import { pushShop } from '@/lib/push';
-import { renderMsg, type MsgKey } from '@/lib/renew-messages';
+import { cleanCardButtons, renderMsg, type CardButton, type MsgKey } from '@/lib/renew-messages';
 
 /**
  * ฟังก์ชันเสริม "ระบบแจ้งต่อเมล" (ซื้อที่ SysRent · tenant_addons kind 'renew') — ตาราง 0041_renew_addon.sql ของ SysRent
@@ -36,6 +36,7 @@ export type RenewSettings = {
   admin_code: string; last_cron: string | null;
   messages: Record<string, string>;   // ข้อความที่ร้านแก้เอง (0046) · ว่าง = ข้อความตั้งต้น
   change_customer: boolean; change_agent: boolean;   // การ์ดเตือนมีปุ่ม "เปลี่ยนเป็น…" ให้ลูกค้า / ตัวแทนไหม (0050 · ยังไม่รัน = เปิด)
+  card_buttons: CardButton[];   // ปุ่มเพิ่มเติมบนการ์ดเตือน (ร้านตั้งเอง · otp_tenants.texts.renew_buttons)
 };
 /** agent_price = ราคาตัวแทน (0050) · null = ราคาเดียวกับลูกค้า */
 export type Pkg = { id: string; name: string; price: number; agent_price: number | null; days: number; active: boolean; sort: number };
@@ -99,7 +100,21 @@ export async function loadSettings(tenantId: string): Promise<RenewSettings | nu
     admin_code: String(r.admin_code ?? ''), last_cron: (r.last_cron as string | null) ?? null,
     messages: await loadMessages(tenantId),
     ...(await loadChangeFlags(tenantId)),
+    card_buttons: await loadCardButtons(tenantId),
   };
+}
+
+export async function loadCardButtons(tenantId: string): Promise<CardButton[]> {
+  const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  return cleanCardButtons((data?.texts as Record<string, unknown> | null)?.renew_buttons);
+}
+
+export async function saveCardButtons(tenantId: string, buttons: CardButton[]): Promise<boolean> {
+  const db = admin();
+  const { data, error } = await db.from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  if (error) return false;
+  const texts = { ...((data?.texts as Record<string, unknown> | null) ?? {}), renew_buttons: cleanCardButtons(buttons) };
+  return !(await db.from('otp_tenants').update({ texts }).eq('id', tenantId)).error;
 }
 
 /** เปิด/ปิดปุ่มเปลี่ยนแพ็กเกจ — อ่านแยก (ยังไม่รัน 0050 = เปิดทั้งสองกลุ่มเหมือนเดิม) */
@@ -424,6 +439,12 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: 'list'): LineMsg {
     };
   });
   if (!buttons.length) buttons.push({ type: 'text', text: 'ยังไม่มีแพ็กเกจให้เลือก กรุณาทักแอดมินค่ะ', size: 'sm', wrap: true, color: '#8a8a8a' });
+  // ปุ่มที่ร้านเพิ่มเอง (เปิดลิงก์ / ส่งข้อความเข้าแชท) — ก่อนปุ่ม "ไม่ต่ออายุ"
+  for (const b of ctx.s.card_buttons) {
+    buttons.push({ type: 'button', height: 'sm', style: 'secondary', action: b.kind === 'link'
+      ? { type: 'uri', label: b.label, uri: b.value }
+      : { type: 'message', label: b.label, text: b.value } });
+  }
   buttons.push({ type: 'button', height: 'sm', style: 'link', color: '#8a8a8a', action: { type: 'postback', label: msg(ctx, 'btn_stop').replace(/\s+/g, ' ').trim().slice(0, 40) || 'ไม่ต่ออายุ', data: `a=stop&r=${c.id}`, displayText: 'ไม่ต้องการต่ออายุแล้ว' } });
 
   const body: Record<string, unknown>[] = [

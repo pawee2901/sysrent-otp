@@ -8,8 +8,9 @@ import { MSG_MAX, RENEW_MSGS, type MsgKey } from '@/lib/renew-messages';
 import {
   CUSTOMER_COLS, confirmPayment, dateTh, extend, getCustomer, lineBotInfo, linePush, lineText, linkCodeText, loadCtx, log, newAdminCode,
   newLinkCode, packages, rejectPayment, renewAddon, renewedText, sendReminder, todayTh, type Ctx,
-  FAM_MAX, loadFams, saveFams,
+  FAM_MAX, loadFams, saveFams, saveCardButtons,
 } from '@/lib/renew';
+import { CARD_BTN_MAX, cardLinkOk } from '@/lib/renew-messages';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,10 @@ const schema = z.discriminatedUnion('action', [
   // ข้อความที่บอทส่งให้ลูกค้า (ว่าง = ใช้ข้อความตั้งต้น) — key ต้องอยู่ใน RENEW_MSGS
   z.object({ action: z.literal('messages'), messages: z.record(z.string().max(MSG_MAX)) }),
   z.object({ action: z.literal('new_admin_code') }),
+  // ปุ่มเพิ่มเติมบนการ์ดเตือน (ร้านตั้งเอง)
+  z.object({ action: z.literal('card_buttons'), buttons: z.array(z.object({
+    label: z.string().trim().min(1, 'ใส่ชื่อปุ่ม').max(40, 'ชื่อปุ่มยาวได้ไม่เกิน 40 ตัวอักษร'), kind: z.enum(['link', 'text']), value: z.string().trim().min(1, 'ใส่ลิงก์ / ข้อความของปุ่ม').max(1000),
+  }).refine((b) => b.kind === 'text' ? b.value.length <= 300 : cardLinkOk(b.value), 'ลิงก์ต้องขึ้นต้นด้วย https:// · tel: · line:// (ข้อความไม่เกิน 300 ตัวอักษร)')).max(CARD_BTN_MAX, `เพิ่มได้สูงสุด ${CARD_BTN_MAX} ปุ่ม`) }),
   z.object({ action: z.literal('clear_admins') }),
   z.object({ action: z.literal('pkg_save'), id: uuid.optional(), name: z.string().trim().min(1, 'ใส่ชื่อแพ็กเกจ').max(40), price: money, agent_price: money.nullable().optional(), days: z.number().int().min(1).max(3660), active: z.boolean(), sort: z.number().int().min(0).max(9999).default(100) }),
   z.object({ action: z.literal('pkg_delete'), id: uuid }),
@@ -103,6 +108,7 @@ export async function GET() {
       admin_code: s.admin_code, last_cron: s.last_cron, change_customer: s.change_customer, change_agent: s.change_agent,
     },
     messages: s.messages,   // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความตั้งต้น)
+    card_buttons: s.card_buttons,
     line_add_friend: s.line_oa_id ? `https://line.me/R/ti/p/${encodeURIComponent(s.line_oa_id.startsWith('@') ? s.line_oa_id : '@' + s.line_oa_id)}` : '',
     admins: (admins.data ?? []).map((a) => a.display_name as string),
     packages: pkgs,
@@ -149,6 +155,9 @@ export async function POST(req: Request) {
       const { error } = await db.from('renew_settings').update({ messages: clean, updated_at: now }).eq('tenant_id', t.id);
       if (error) return err(/messages/.test(error.message) ? 'แก้ข้อความยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0046_renew_messages.sql)' : 'บันทึกไม่สำเร็จ', 500);
       return NextResponse.json({ ok: true });
+    }
+    case 'card_buttons': {
+      return (await saveCardButtons(t.id, d.buttons)) ? NextResponse.json({ ok: true }) : err('บันทึกปุ่มไม่สำเร็จ', 500);
     }
     case 'test_line': {
       const r = await lineBotInfo(ctx);

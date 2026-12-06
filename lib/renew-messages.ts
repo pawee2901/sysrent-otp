@@ -120,6 +120,23 @@ export const RENEW_MSGS: Record<MsgKey, MsgDef> = {
   },
 };
 
+// ---------- ปุ่มเพิ่มเติมบนการ์ดเตือน (ร้านตั้งเอง · otp_tenants.texts.renew_buttons) ----------
+/** link = เปิดลิงก์ (https:// · tel: · line://) · text = ลูกค้ากดแล้วส่งข้อความนี้เข้าแชท (เช่น "ทักแอดมิน") */
+export type CardButton = { label: string; kind: 'link' | 'text'; value: string };
+export const CARD_BTN_MAX = 3;
+export const cardLinkOk = (v: string) => /^(https:\/\/[^\s]+|tel:[+\d][\d-]{2,20}|line:\/\/[^\s]+)$/i.test(v.trim());
+
+export function cleanCardButtons(v: unknown): CardButton[] {
+  return (Array.isArray(v) ? v : []).flatMap((x) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const label = String(o.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const kind = o.kind === 'link' ? 'link' : 'text';
+    const value = String(o.value ?? '').trim().slice(0, kind === 'link' ? 1000 : 300);
+    if (!label || !value || (kind === 'link' && !cardLinkOk(value))) return [];
+    return [{ label, kind, value } as CardButton];
+  }).slice(0, CARD_BTN_MAX);
+}
+
 /** ชื่อตัวแปร (ปุ่มแทรกในหลังบ้าน) */
 export const VAR_LABEL: Record<string, string> = {
   code: 'รหัสผูกแชท', email: 'เมลลูกค้า', add_friend: 'ลิงก์แอดไลน์ร้าน', expiry: 'วันหมดอายุ', remind_days: 'เตือนก่อนกี่วัน',

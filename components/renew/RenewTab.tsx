@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MSG_MAX, RENEW_MSGS, SAMPLE_VARS, VAR_LABEL, renderMsg, type MsgKey } from '@/lib/renew-messages';
+import { CARD_BTN_MAX, MSG_MAX, RENEW_MSGS, SAMPLE_VARS, VAR_LABEL, cardLinkOk, renderMsg, type CardButton, type MsgKey } from '@/lib/renew-messages';
 
 /** แท็บ "แจ้งต่อเมล" ในหลังบ้านเว็บ OTP — ฟังก์ชันเสริมที่ซื้อจาก SysRent (API: /api/manage/renew) */
 
@@ -22,7 +22,7 @@ type Settings = {
 };
 type Data = {
   ready: boolean; owned: boolean; expires_at: string | null; buyUrl: string; error?: string; today?: string; webhookUrl?: string;
-  messages?: Record<string, string>; line_add_friend?: string;   // ข้อความที่ร้านแก้เอง · ลิงก์แอดไลน์ร้าน (ใช้ในตัวอย่าง)
+  messages?: Record<string, string>; line_add_friend?: string; card_buttons?: CardButton[];   // ข้อความที่ร้านแก้เอง · ลิงก์แอดไลน์ร้าน (ใช้ในตัวอย่าง)
   settings?: Settings; admins?: string[]; packages?: Pkg[]; fams?: Fam[]; customers?: Cust[]; payments?: Pay[]; logs?: { id: number; created_at: string; title: string; body: string }[];
 };
 type Sub = 'customers' | 'packages' | 'settings' | 'messages' | 'log';
@@ -655,6 +655,20 @@ function MessagesCard({ data, reload, toast }: { data: Data; reload: () => Promi
     after_slip: s.slip_mode !== 'chat' ? 'ระบบจะต่ออายุให้อัตโนมัติ' : 'ตรวจสลิปแล้วแอดมินจะยืนยันการต่ออายุให้ค่ะ',
   };
   const preview = renderMsg({ [key]: text }, key, sample);
+  const isCard = key.startsWith('card_') || key.startsWith('btn_');
+  /** ข้อความการ์ดที่ใช้แสดงตัวอย่าง: ข้อความที่กำลังแก้ (ทุกช่องของการ์ด) */
+  const cm = (k: MsgKey, v: Record<string, string> = {}) => renderMsg({ [k]: drafts[k] ?? '' }, k, { ...sample, ...v });
+  const [btns, setBtns] = useState<CardButton[]>(data.card_buttons ?? []);
+  const [btnBusy, setBtnBusy] = useState(false);
+  const btnsDirty = JSON.stringify(btns) !== JSON.stringify(data.card_buttons ?? []);
+  const btnBad = (b: CardButton) => !b.label.trim() ? 'ใส่ชื่อปุ่ม' : !b.value.trim() ? (b.kind === 'link' ? 'ใส่ลิงก์' : 'ใส่ข้อความ') : b.kind === 'link' && !cardLinkOk(b.value) ? 'ลิงก์ต้องขึ้นต้นด้วย https:// · tel: · line://' : '';
+  async function saveBtns() {
+    setBtnBusy(true);
+    const r = await call({ action: 'card_buttons', buttons: btns });
+    setBtnBusy(false);
+    toast(r.ok ? 'บันทึกปุ่มแล้ว — การ์ดใบถัดไปมีปุ่มใหม่' : r.error ?? 'บันทึกไม่สำเร็จ');
+    if (r.ok) reload();
+  }
 
   function insert(v: string) {
     const el = area.current;
@@ -724,12 +738,78 @@ function MessagesCard({ data, reload, toast }: { data: Data; reload: () => Promi
             <div className="rounded-2xl p-4 min-h-44" style={{ background: '#8cabd9' }}>
               <div className="flex items-start gap-2">
                 <div className="w-8 h-8 rounded-full bg-white/80 grid place-items-center text-[11px] font-black text-gray-500 flex-shrink-0">ร้าน</div>
-                <div className="bg-white rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-[13px] text-gray-800 whitespace-pre-wrap break-words max-w-full shadow-sm">{preview || <span className="text-gray-400">(ว่าง = ใช้ข้อความตั้งต้น)</span>}</div>
+                {isCard ? <CardPreview
+                  title={cm(key === 'card_title_soon' ? 'card_title_soon' : key === 'card_title_late' ? 'card_title_late' : 'card_title_list', { product: 'แฟมไทย', email: 'customer@gmail.com' })}
+                  late={key === 'card_late' || key === 'card_title_late'}
+                  due={cm('card_due', { deadline: '2 ธ.ค.', late_fee: baht(s.late_fee) })} lateLine={cm('card_late', { deadline: '2 ธ.ค.', late_fee: baht(s.late_fee) })}
+                  current={cm('btn_current', { package: 'แฟมไทย', price: baht(95 + (key === 'card_late' ? s.late_fee : 0)) })}
+                  change={[cm('btn_change', { package: 'แฟมนอก', price: baht(60 + (key === 'card_late' ? s.late_fee : 0)) })]}
+                  extra={btns.filter((b) => b.label.trim()).map((b) => b.label)} stop={cm('btn_stop')} />
+                  : <div className="bg-white rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-[13px] text-gray-800 whitespace-pre-wrap break-words max-w-full shadow-sm">{preview || <span className="text-gray-400">(ว่าง = ใช้ข้อความตั้งต้น)</span>}</div>}
               </div>
             </div>
             <p className="text-[10px] text-gray-400">ตัวอย่างใช้ข้อมูลสมมติ (เมล customer@gmail.com · ยอด ฿59) และการตั้งค่าจริงของร้าน · ข้อความว่าง = ใช้ข้อความตั้งต้น</p>
           </div>
         </div>
+      </div>
+
+      {/* ปุ่มเพิ่มเติมบนการ์ด */}
+      <div className="border-t border-gray-100 pt-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-extrabold text-gray-900"><i className="fa-solid fa-hand-pointer text-pink-500 mr-1" />ปุ่มเพิ่มเติมบนการ์ด (สูงสุด {CARD_BTN_MAX} ปุ่ม)</h4>
+            <p className="text-[10px] text-gray-400 mt-0.5">ขึ้นใต้ปุ่มแพ็กเกจ ก่อนปุ่มไม่ต่ออายุ · <b>เปิดลิงก์</b> = เว็บร้าน / กลุ่ม / โทร (https:// · tel: · line://) · <b>ส่งข้อความ</b> = ลูกค้ากดแล้วส่งข้อความนั้นเข้าแชทร้าน เช่น &quot;ขอคุยกับแอดมินค่ะ&quot;</p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className={btnSm} disabled={btns.length >= CARD_BTN_MAX} onClick={() => setBtns([...btns, { label: '', kind: 'text', value: '' }])}><i className="fa-solid fa-plus" />เพิ่มปุ่ม</button>
+            <button type="button" className={btn} disabled={btnBusy || !btnsDirty || btns.some((b) => !!btnBad(b))} onClick={saveBtns}><i className="fa-solid fa-floppy-disk" />{btnBusy ? 'กำลังบันทึก…' : 'บันทึกปุ่ม'}</button>
+          </div>
+        </div>
+        {!btns.length && <p className="text-[11px] text-gray-400">ยังไม่มีปุ่มเพิ่มเติม — กด &quot;เพิ่มปุ่ม&quot; เช่น ทักแอดมิน / ดูแพ็กเกจทั้งหมด / โทรหาร้าน</p>}
+        {btns.map((b, i) => {
+          const set = (v: Partial<CardButton>) => setBtns(btns.map((x, j) => (j === i ? { ...x, ...v } : x)));
+          const bad = btnBad(b);
+          return (
+            <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-2xl bg-gray-50 p-3">
+              <label className="col-span-12 sm:col-span-3 space-y-1"><span className="block text-[10px] text-gray-400">ชื่อปุ่ม ({b.label.length}/40)</span>
+                <input className={inp} maxLength={40} value={b.label} placeholder="เช่น ทักแอดมิน" onChange={(e) => set({ label: e.target.value })} /></label>
+              <label className="col-span-5 sm:col-span-2 space-y-1"><span className="block text-[10px] text-gray-400">กดแล้ว</span>
+                <select className={inp} value={b.kind} onChange={(e) => set({ kind: e.target.value as CardButton['kind'] })}><option value="text">ส่งข้อความ</option><option value="link">เปิดลิงก์</option></select></label>
+              <label className="col-span-7 sm:col-span-6 space-y-1"><span className="block text-[10px] text-gray-400">{b.kind === 'link' ? 'ลิงก์' : 'ข้อความที่ส่งเข้าแชท'}</span>
+                <input className={inp} maxLength={b.kind === 'link' ? 1000 : 300} value={b.value} placeholder={b.kind === 'link' ? 'https://… หรือ tel:0812345678' : 'ขอคุยกับแอดมินค่ะ'} onChange={(e) => set({ value: e.target.value })} /></label>
+              <div className="col-span-12 sm:col-span-1 h-[38px] flex items-center justify-end gap-1">
+                <button type="button" className={btnSm} disabled={i === 0} aria-label="เลื่อนขึ้น" onClick={() => { const n = [...btns]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; setBtns(n); }}>↑</button>
+                <button type="button" className={btnSm + ' text-red-600'} aria-label="ลบปุ่ม" onClick={() => setBtns(btns.filter((_, j) => j !== i))}><i className="fa-solid fa-trash" /></button>
+              </div>
+              {bad && <p className="col-span-12 text-[10px] text-red-500">{bad}</p>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** ตัวอย่างการ์ดเตือนใน LINE (หน้าข้อความถึงลูกค้า) — โครงเดียวกับ flexCard ใน lib/renew.ts */
+function CardPreview({ title, late, due, lateLine, current, change, extra, stop }: {
+  title: string; late: boolean; due: string; lateLine: string; current: string; change: string[]; extra: string[]; stop: string;
+}) {
+  const cut = (t: string) => t.replace(/\s+/g, ' ').trim().slice(0, 40);
+  return (
+    <div className="bg-white rounded-2xl shadow-sm w-64 max-w-full overflow-hidden text-[12px] text-gray-800">
+      <div className="p-3.5 space-y-1">
+        <div className="text-[15px] font-extrabold break-words">{title}</div>
+        <div>fam: fam01@gmail.com</div>
+        <div>เมล: customer@gmail.com</div>
+        <div className="text-red-600">{late ? 'หมดอายุแล้วเมื่อ 30 พ.ย. 2569' : 'หมดอายุ 30 พ.ย. 2569 (อีก 2 วัน)'}</div>
+        <div className="border-t border-gray-100 my-1.5" />
+        <div className={`font-bold break-words ${late ? 'text-red-600' : 'text-pink-500'}`}>{late ? lateLine : due}</div>
+      </div>
+      <div className="px-3.5 pb-3.5 space-y-1.5">
+        <div className="rounded-lg bg-pink-500 text-white text-center font-bold py-2 px-2 truncate">{cut(current)}</div>
+        {change.map((c, i) => <div key={i} className="rounded-lg bg-gray-200 text-gray-800 text-center font-bold py-2 px-2 truncate">{cut(c)}</div>)}
+        {extra.map((c, i) => <div key={'x' + i} className="rounded-lg bg-gray-200 text-gray-800 text-center font-bold py-2 px-2 truncate">{cut(c)}</div>)}
+        <div className="text-center text-gray-500 py-1.5 truncate">{cut(stop)}</div>
       </div>
     </div>
   );
