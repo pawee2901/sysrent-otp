@@ -52,8 +52,8 @@ export async function POST(req: Request) {
     const { pin_off: _stale, ...clean } = cleanTexts(d.texts);
     const curTexts = (cur?.texts as Record<string, unknown> | null) ?? {};
     const pinOff = curTexts.pin_off === '1';
-    // หน้าแยกปัญหาของแอป (/api/manage/guides) เก็บในคอลัมน์เดียวกัน → คงไว้
-    const keep = { ...(pinOff ? { pin_off: '1' } : {}), ...(curTexts.guides ? { guides: curTexts.guides } : {}) };
+    // หน้าแยกปัญหา (/api/manage/guides) และตัวกรองอีเมล (/api/manage/filters) เก็บในคอลัมน์เดียวกัน → คงไว้
+    const keep = { ...(pinOff ? { pin_off: '1' } : {}), ...(curTexts.guides ? { guides: curTexts.guides } : {}), ...(curTexts.filters ? { filters: curTexts.filters } : {}) };
     const { error: txErr } = await admin().from('otp_tenants').update({ texts: { ...clean, ...keep } }).eq('id', t.id);
     if (txErr) {
       const schemaErr = /texts|does not exist|schema cache/i.test(txErr.message);

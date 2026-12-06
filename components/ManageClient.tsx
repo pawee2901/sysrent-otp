@@ -14,6 +14,8 @@ import { ScreensPanel } from '@/components/ScreensPanel';
 import { InboxButton, MailboxExtras } from '@/components/MailboxExtras';
 import { GuideEditor } from '@/components/GuideEditor';
 import type { Guides } from '@/lib/otp-guides';
+import { FilterManager } from '@/components/FilterManager';
+import { findFilter, type FilterState } from '@/lib/otp-filters';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
 export type MBox = { id: string; email: string; host: string; active: boolean; provider?: string; ms_status?: string | null; has_pin?: boolean };
@@ -52,7 +54,7 @@ type PinTarget = { email: string; acc: MAcc | null };
 export type MMs = { client_id: string; has_secret: boolean; platform: boolean; redirect_uri: string };
 /** แสดง token แบบซ่อนกลาง เช่น sk_v1_ab••••••wxyz (กันคนแอบมองจอ / แคปหน้าจอ) */
 
-export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '', pinOff = false, guides: guidesInit = {} }: {
+export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMigration = false, msReady: msReadyInit = false, agent = false, agentPlan = agent, mailLimit = null, screenCounts = {}, buyMailsUrl = '', expiry, discordWebhook = '', demo = false, addons, ownerLine = '', pushKey = '', pinOff = false, guides: guidesInit = {}, filters: filtersInit = { custom: [], apps: {} } }: {
   demo?: boolean; // เว็บตัวอย่าง: หลังบ้านดูได้อย่างเดียว (middleware บล็อกการบันทึก)
   addons?: AddonsData; // ฟังก์ชันเสริมที่ซื้อจาก SysRent
   tenant: MTenant; apps: MApp[]; boxes: MBox[]; apis: MApi[]; accounts?: MAcc[]; needMigration?: boolean; msReady?: boolean; ms?: MMs; discordWebhook?: string;
@@ -63,6 +65,7 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   buyMailsUrl?: string;      // หน้าซื้อเมลเพิ่มที่ SysRent
   expiry?: { expiresAt: string | null; renewUrl: string };
   guides?: Guides;   // หน้าแยกปัญหาของแต่ละแอป (key = app id)
+  filters?: FilterState;   // ตัวกรองอีเมล (ตัวกรองของร้าน + แอปไหนใช้ตัวกรองไหน)
   pinOff?: boolean;   // ร้านปิดการกรอกรหัส 4 หลักก่อนค้นหา (หน้าลูกค้าค้นด้วยอีเมลอย่างเดียว)
   ownerLine?: string;   // ลิงก์เชื่อม LINE รับแจ้งเตือนต่ออายุเว็บ (บัญชี SysRent) — '' = เชื่อมแล้ว ไม่ต้องเตือน
   pushKey?: string;   // VAPID public key — ว่าง = ระบบแจ้งเตือนเข้าเครื่องยังไม่เปิด   // แถบเตือนต่ออายุเว็บ (ก่อนหมด 7 วัน / หมดแล้วยังใช้ได้)
@@ -82,6 +85,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   const [appModal, setAppModal] = useState<null | MApp | 'new'>(null);
   const [guides, setGuides] = useState<Guides>(guidesInit);
   const [guideApp, setGuideApp] = useState<MApp | null>(null);
+  const [filters, setFilters] = useState<FilterState>(filtersInit);
+  const [filterApp, setFilterApp] = useState<MApp | null>(null);
   const [apiModal, setApiModal] = useState<null | MApi | 'new'>(null);
   const [guide, setGuide] = useState(false);
   const [pinModal, setPinModal] = useState<PinTarget | null>(null);
@@ -188,13 +193,14 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'renew' && <RenewTab toast={toast} />}
-        {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} guides={mailLimit ? null : guides} openGuide={setGuideApp} />}
+        {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} guides={mailLimit ? null : guides} openGuide={setGuideApp} filters={mailLimit ? null : filters} openFilter={setFilterApp} />}
         {tab === 'api' && <>{!demo && <AppInstallCard pushKey={pushKey} toast={toast} />}<DiscordNotifyCard initial={discordWebhook} toast={toast} /><ApiTab tenant={tenant} limited={!!mailLimit} apiList={apiList} setApiList={setApiList} toast={toast} upload={upload} openApi={setApiModal} router={router} /><ImportCard toast={toast} router={router} /></>}
       </main>
 
       {/* MODALS */}
       {emailModal && <EmailModal agent={agent} kind={emailModal} apps={mailLimit ? [] : list} onClose={() => setEmailModal(null)} onErr={toast} onGuide={() => setGuide(true)}
         onAdded={(b, a) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]); toast(a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
+      {filterApp && <FilterManager app={filterApp} initial={filters} toast={toast} onClose={() => setFilterApp(null)} onSaved={setFilters} />}
       {guideApp && <GuideEditor app={guideApp} initial={guides[guideApp.id] ?? null} toast={toast} onClose={() => setGuideApp(null)}
         onSaved={(g) => setGuides((m) => { const n = { ...m }; if (g) n[guideApp.id] = g; else delete n[guideApp.id]; return n; })} />}
       {appModal && <AppModal app={appModal === 'new' ? null : appModal} upload={upload} onClose={() => setAppModal(null)}
@@ -721,8 +727,9 @@ function ImportCard({ toast, router }: { toast: (t: string) => void; router: Ret
 }
 
 /* ---------- TAB 2: Apps ---------- */
-function AppsTab({ list, setList, toast, openEdit, guides, openGuide }: { list: MApp[]; setList: React.Dispatch<React.SetStateAction<MApp[]>>; toast: (t: string) => void; openEdit: (a: MApp | 'new') => void;
+function AppsTab({ list, setList, toast, openEdit, guides, openGuide, filters, openFilter }: { list: MApp[]; setList: React.Dispatch<React.SetStateAction<MApp[]>>; toast: (t: string) => void; openEdit: (a: MApp | 'new') => void;
   guides: Guides | null; openGuide: (a: MApp) => void; // null = แพ็กเกจจำกัดเมล (แก้หน้าร้านไม่ได้)
+  filters: FilterState | null; openFilter: (a: MApp) => void;
 }) {
   return (
     <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
@@ -745,7 +752,9 @@ function AppsTab({ list, setList, toast, openEdit, guides, openGuide }: { list: 
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-gray-900 truncate">{a.name}</h3>
                 <p className="text-[10px] text-gray-500 font-mono">Code: {a.code || '-'}</p>
-                <p className="text-[9px] text-gray-400 truncate">Keywords: {a.keywords || '-'}</p>
+                {(() => { const f = filters && findFilter(filters, filters.apps[a.id]); return f
+                  ? <p className="text-[9px] text-emerald-700 font-bold truncate" title={f.desc}><i className="fa-solid fa-filter mr-0.5" />ตัวกรอง: {f.name}</p>
+                  : <p className="text-[9px] text-gray-400 truncate">Keywords: {a.keywords || '-'}</p>; })()}
               </div>
             </div>
             <div className="flex items-center justify-between pt-2 border-t border-black/5">
@@ -753,6 +762,8 @@ function AppsTab({ list, setList, toast, openEdit, guides, openGuide }: { list: 
               <div className="flex items-center gap-1">
                 {guides && <button onClick={() => openGuide(a)} title="หน้าแยกปัญหา: ลูกค้าเลือกปัญหาที่เจอ + อ่านวิธีแก้ ก่อนค้นหารหัส"
                   className={`text-xs px-2.5 py-1 rounded-lg border font-semibold ${guides[a.id]?.on ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-list-check mr-1" />หน้าแยกปัญหา</button>}
+                {filters && <button onClick={() => openFilter(a)} title="ตัวกรองอีเมล: เลือกว่าลูกค้าเห็นเมลแบบไหน (เช่น เฉพาะรหัสเข้าสู่ระบบ)"
+                  className={`text-xs px-2.5 py-1 rounded-lg border font-semibold ${filters.apps[a.id] ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-filter mr-1" />ตัวกรอง</button>}
                 <button onClick={() => openEdit(a)} className="text-xs text-gray-600 hover:text-purple-700 bg-white hover:bg-gray-50 px-2.5 py-1 rounded-lg border border-gray-200 font-semibold"><i className="fa-solid fa-pen-to-square mr-1" />แก้ไข</button>
                 <button onClick={async () => { if (!confirm(`ลบแอป "${a.name}"?`)) return; const r = await fetch(`/api/manage/app?id=${a.id}`, { method: 'DELETE' }); if (r.ok) { setList((l) => l.filter((x) => x.id !== a.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
                   className="text-xs text-rose-500 hover:text-rose-700 bg-white hover:bg-rose-50 px-2 py-1 rounded-lg border border-gray-200"><i className="fa-regular fa-trash-can" /></button>

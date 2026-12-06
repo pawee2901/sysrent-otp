@@ -15,6 +15,15 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-06-2',
+    date: '6 ธ.ค. 2569',
+    title: 'ตัวกรองอีเมลของแอป',
+    items: [
+      'แท็บแอป → ปุ่ม "ตัวกรอง" — เลือกให้ลูกค้าเห็นเฉพาะเมลที่ต้องการ เช่น รหัสเข้าสู่ระบบ Netflix ไม่รวมโปรโมชั่น / รีเซ็ตรหัสผ่าน',
+      'มีเทมเพลตระบบให้ใช้ทันที 12 แบบ (Netflix, Disney+, Google, ChatGPT, Spotify, Roblox, WeTV, iQIYI, Monomax, Alibaba) · กด "คัดลอก" ไปแก้คำเป็นตัวกรองของฉันได้',
+    ],
+  },
+  {
     id: '2026-12-06-1',
     date: '6 ธ.ค. 2569',
     title: 'แก้รหัส TrueID ไม่ขึ้น + เห็นข้อผิดพลาดตอนเพิ่มอีเมล',

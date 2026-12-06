@@ -8,6 +8,7 @@ import { appKeywords, cloudRunAppCode, isChatGptApp, isPasswordChangeMail } from
 import { notifyShopOtp } from '@/lib/notify';
 import { deviceLabel } from '@/lib/device';
 import { ACCESS_LABEL, accessTypeOf, normalizeAccess, type AccessType } from '@/lib/access';
+import { cleanFilters, findFilter } from '@/lib/otp-filters';
 import { matchesKind, KIND_LABEL, type GuideKind } from '@/lib/otp-guides';
 import { applyQuota, grantsLeft, periodOf, quotaFullMsg, usedCount, type Cred, type Quota } from '@/lib/quota';
 
@@ -178,7 +179,11 @@ export async function POST(req: Request) {
     // จับคู่ด้วย keywords + "ชื่อแอป" เสมอ (เผื่อร้านใส่ keyword น้อย/ไม่ครบ) + ชื่อเรียกอื่นของแอป (เช่น MangoTV → mgtv / 芒果)
     // คำขึ้นต้นด้วย "-" = ข้ามเมลที่มีคำนั้น · ChatGPT: ข้ามเมลเปลี่ยน/รีเซ็ตรหัสผ่าน เหลือแค่รหัสเข้าสู่ระบบ
     const kw = appKeywords(app.name, [app.keywords, app.name].map((s) => (s ?? '').trim()).filter(Boolean).join(' '));
-    hits = await fetchOtps({
+    // ตัวกรองอีเมลที่ร้านตั้งให้แอปนี้ (เทมเพลตระบบ / ตัวกรองของร้าน) — ไม่มี = ใช้ keywords แบบเดิม
+    const { data: tx } = await db.from('otp_tenants').select('texts').eq('id', tenant.id).maybeSingle();
+    const fs = cleanFilters((tx?.texts as Record<string, unknown> | null)?.filters);
+    const filter = findFilter(fs, fs.apps[app.id]);
+    hits = await fetchOtps({ filter,
       tenantId: tenant.id, account, keywords: kw.include.join(','), exclude: kw.exclude, digits, appCode: cloudRunAppCode(app.code, app.name),
       skip: isChatGptApp(app.name, app.keywords ?? '') ? isPasswordChangeMail : null, limit, netflix: isNetflix,
     });

@@ -5,6 +5,7 @@ import { admin } from '@/lib/supabase';
 import { decryptSecret } from '@/lib/crypto';
 import { extractOtp, stripHtml } from '@/lib/otp-extract';
 import { GraphAuthError, graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
+import { filterAllows, type MailFilter } from '@/lib/otp-filters';
 import { cleanToken, cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
 
 /** อ่านกล่องอีเมลไม่ได้ (รหัสผ่าน/การเชื่อมต่อ Microsoft หมดอายุ ฯลฯ) */
@@ -81,6 +82,7 @@ export async function fetchOtps(opts: {
   tenantId: string; account: string; keywords: string; digits?: number[]; appCode?: string; netflix?: boolean;
   exclude?: string[]; skip?: ((subject: string, text: string) => boolean) | null; // คำยกเว้นของแอป · เมลที่ต้องข้าม (เช่น เมลเปลี่ยนรหัสผ่านของ ChatGPT)
   limit?: number | null;
+  filter?: MailFilter | null;   // ตัวกรองอีเมลของแอป (ถ้าตั้งไว้ ใช้แทน keywords)
 }): Promise<OtpHit[]> {
   const db = admin();
   // จำกัดเมล: N กล่องแรกที่เพิ่ม (นับกล่องที่ปิดไว้ด้วย) — กล่องที่เกิน (ลดแพ็กเกจ / นำเข้า) ไม่ถูกค้น
@@ -126,7 +128,9 @@ export async function fetchOtps(opts: {
     if (account && !isOwn && !mail.to.some((t) => t.includes(account))) return;
     const from = mail.from.toLowerCase();
     const text = mail.text || plain(mail.html);
-    if (src !== 'cloud' && kws.length) {
+    if (opts.filter) {
+      if (!filterAllows(opts.filter, { from, subject: mail.subject, text }, { senderInText: src === 'maily', skipSender: src === 'cloud' })) return;
+    } else if (src !== 'cloud' && kws.length) {
       // Maily: เมลที่ forward เข้ากล่องกลาง ผู้ส่งคือคนที่ forward → ดูชื่อบริการในเนื้อหาด้วย
       const hay = `${from} ${mail.subject} ${src === 'maily' ? text : ''}`.toLowerCase();
       if (!kws.some((k) => hay.includes(k))) return;
