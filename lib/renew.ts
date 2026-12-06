@@ -251,6 +251,37 @@ export function lineSignatureOk(raw: string, sig: string, secret: string): boole
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// ---------------------------------------------------------------- แฟมของร้าน (ปุ่ม "เพิ่มแฟม" · เก็บที่ otp_tenants.texts.renew_fams ไม่ต้อง migration)
+/** size 0 = ใช้ค่า "1 fam ใส่ได้กี่เมล" ของร้าน · label เช่น แฟมไทย / แฟมนอก */
+export type Fam = { id: string; email: string; label: string; size: number; note: string };
+export const FAM_MAX = 300;
+
+export function cleanFams(v: unknown): Fam[] {
+  const seen = new Set<string>();
+  return (Array.isArray(v) ? v : []).flatMap((x) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const email = String(o.email ?? '').trim().toLowerCase().slice(0, 191);
+    if (!email || seen.has(email)) return [];
+    seen.add(email);
+    const id = /^[a-z0-9]{6,24}$/i.test(String(o.id ?? '')) ? String(o.id) : randomBytes(6).toString('hex');
+    return [{ id, email, label: String(o.label ?? '').trim().slice(0, 40), size: Math.min(50, Math.max(0, Math.round(Number(o.size) || 0))), note: String(o.note ?? '').trim().slice(0, 200) }];
+  }).slice(0, FAM_MAX);
+}
+
+export async function loadFams(tenantId: string): Promise<Fam[]> {
+  const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  return cleanFams((data?.texts as Record<string, unknown> | null)?.renew_fams);
+}
+
+/** เขียนทับรายชื่อแฟม (อ่าน texts ล่าสุดก่อน — ไม่ทับข้อความอื่นของร้าน) */
+export async function saveFams(tenantId: string, fams: Fam[]): Promise<boolean> {
+  const db = admin();
+  const { data, error } = await db.from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  if (error) return false;
+  const texts = { ...((data?.texts as Record<string, unknown> | null) ?? {}), renew_fams: cleanFams(fams) };
+  return !(await db.from('otp_tenants').update({ texts }).eq('id', tenantId)).error;
+}
+
 // ---------------------------------------------------------------- แพ็กเกจ / รายการ
 export async function packages(tenantId: string, onlyActive = false): Promise<Pkg[]> {
   const run = (cols: string) => {
@@ -362,7 +393,8 @@ const renewedManyText = (ctx: Ctx, done: { c: Customer; until: string; readd: bo
       + `${done.some((d) => d.readd) ? '\n\nรายการที่ต่อหลังหมดสิทธิ์ แอดมินจะเพิ่มกลับให้เร็ว ๆ นี้นะคะ' : ''}\n\nขอบคุณที่ใช้บริการนะคะ 💖`;
 
 // ---------------------------------------------------------------- การ์ดเตือนต่ออายุ (Flex Message)
-function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
+/** title 'list' = การ์ดตอนลูกค้าพิมพ์ "ต่อเมล" · ไม่ใส่ = การ์ดเตือน (ใกล้หมด / หมดแล้ว) — ข้อความทั้งหมดร้านแก้ได้ */
+function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: 'list'): LineMsg {
   const left = daysLeft(c.expires_on);
   const when = left > 0 ? `หมดอายุ ${dateTh(c.expires_on)} (อีก ${left} วัน)` : left === 0 ? `หมดอายุวันนี้ (${dateTh(c.expires_on)})` : `หมดอายุแล้วเมื่อ ${dateTh(c.expires_on)}`;
   const f = feeOf(ctx, c);
@@ -375,9 +407,9 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
   const terms = c.removed_at
     ? [line(`${w.removed} ต่อตอนนี้ +${baht(removed)} (${w.back})`, { color: '#d14343', weight: 'bold' })]
     : f.fee > 0
-      ? [line(`เลยกำหนดต่อ (${dl}) แล้ว ต่อตอนนี้ +${baht(late)}`, { color: '#d14343', weight: 'bold' }),
+      ? [line(msg(ctx, 'card_late', { deadline: dl, late_fee: baht(late) }), { color: '#d14343', weight: 'bold' }),
         ...(removed > 0 ? [line(`หากแจ้งหลังจาก${w.remove}แล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])]
-      : [line(`แจ้งต่อภายใน ${dl} นี้นะคะ`, { weight: 'bold', color: '#ec4899' }),
+      : [line(msg(ctx, 'card_due', { deadline: dl, late_fee: baht(late) }), { weight: 'bold', color: '#ec4899' }),
         ...(late > 0 ? [line(`หากแจ้งต่อหลังจากนี้ +${baht(late)}`, { size: 'xs', color: '#8a8a8a' })] : []),
         ...(removed > 0 ? [line(`แจ้งหลังจาก${w.remove}แล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])];
 
@@ -386,16 +418,16 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
     return {
       type: 'button', height: 'sm', style: p.current ? 'primary' : 'secondary', ...(p.current ? { color: '#ec4899' } : {}),
       action: {
-        type: 'postback', label: `${p.current ? 'ต่อแพ็กเดิม' : 'เปลี่ยนเป็น'} ${p.name} ${baht(total)}`.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}`,
+        type: 'postback', label: msg(ctx, p.current ? 'btn_current' : 'btn_change', { package: p.name, price: baht(total) }).replace(/\s+/g, ' ').trim().slice(0, 40) || p.name.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}`,
         displayText: `ต่ออายุ ${p.name} ${baht(total)}${f.fee ? ` (รวม${f.why} ${baht(f.fee)})` : ''}`,
       },
     };
   });
   if (!buttons.length) buttons.push({ type: 'text', text: 'ยังไม่มีแพ็กเกจให้เลือก กรุณาทักแอดมินค่ะ', size: 'sm', wrap: true, color: '#8a8a8a' });
-  buttons.push({ type: 'button', height: 'sm', style: 'link', color: '#8a8a8a', action: { type: 'postback', label: 'ไม่ต้องการต่ออายุแล้ว', data: `a=stop&r=${c.id}`, displayText: 'ไม่ต้องการต่ออายุแล้ว' } });
+  buttons.push({ type: 'button', height: 'sm', style: 'link', color: '#8a8a8a', action: { type: 'postback', label: msg(ctx, 'btn_stop').replace(/\s+/g, ' ').trim().slice(0, 40) || 'ไม่ต่ออายุ', data: `a=stop&r=${c.id}`, displayText: 'ไม่ต้องการต่ออายุแล้ว' } });
 
   const body: Record<string, unknown>[] = [
-    { type: 'text', text: title ?? (left < 0 ? `⌛ ${product} หมดอายุแล้ว` : `⏰ ${product} ใกล้หมดอายุ`), weight: 'bold', size: 'lg', wrap: true },
+    { type: 'text', text: msg(ctx, title === 'list' ? 'card_title_list' : left < 0 ? 'card_title_late' : 'card_title_soon', { product, email: c.customer_email }) || product, weight: 'bold', size: 'lg', wrap: true },
     ...(isMain(c) ? [line('ประเภท: แอคหลัก')] : c.shop_email ? [line('fam: ' + c.shop_email)] : []),
     line(`${w.acct}: ${c.customer_email}`),
     line(when, { color: left <= ctx.s.remind_days ? '#d14343' : '#8a8a8a' }),
@@ -405,7 +437,7 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
   return { type: 'bubble', size: 'mega', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: body }, footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: buttons } };
 }
 
-export function flexMessage(ctx: Ctx, rows: Customer[], pkgs: Pkg[], title?: string): LineMsg | null {
+export function flexMessage(ctx: Ctx, rows: Customer[], pkgs: Pkg[], title?: 'list'): LineMsg | null {
   const bubbles = rows.slice(0, 10).map((c) => flexCard(ctx, c, pkgs, title));
   if (!bubbles.length) return null;
   const alt = rows.length === 1 ? `ต่ออายุ ${rows[0].customer_email} หมดอายุ ${dateTh(rows[0].expires_on)}` : 'รายการต่อเมลของคุณ';

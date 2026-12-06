@@ -6,13 +6,48 @@
 
 export type MsgKey =
   | 'link_code' | 'linked' | 'follow' | 'no_renewal' | 'pay' | 'slip_received' | 'wait_approve'
-  | 'slip_failed' | 'slip_manual' | 'slip_rejected' | 'renewed' | 'already_renewed' | 'stop_confirm' | 'stopped';
+  | 'slip_failed' | 'slip_manual' | 'slip_rejected' | 'renewed' | 'already_renewed' | 'stop_confirm' | 'stopped'
+  | 'card_title_list' | 'card_title_soon' | 'card_title_late' | 'card_due' | 'card_late' | 'btn_current' | 'btn_change' | 'btn_stop';
 
 export type MsgDef = { label: string; when: string; vars: string[]; def: string; max?: number };
 
 export const MSG_MAX = 1500;
 
 export const RENEW_MSGS: Record<MsgKey, MsgDef> = {
+  // ---------- การ์ดเตือนต่ออายุ (Flex) — หัวการ์ด / บรรทัดกำหนดต่อ / ปุ่ม ----------
+  card_title_list: {
+    label: 'การ์ด: หัวการ์ดตอนลูกค้าพิมพ์ "ต่อเมล"', when: 'ลูกค้าพิมพ์ ต่อเมล / กด "ต่อทีละเมล" · ไม่เกิน 60 ตัวอักษร',
+    vars: ['product', 'email'], max: 60, def: '🔁 ต่อเมล',
+  },
+  card_title_soon: {
+    label: 'การ์ด: หัวการ์ดเตือนก่อนหมดอายุ', when: 'ระบบส่งเตือนอัตโนมัติ / กด "ส่งเตือนตอนนี้" (ยังไม่หมดอายุ) · ไม่เกิน 60 ตัวอักษร',
+    vars: ['product', 'email'], max: 60, def: '⏰ {product} ใกล้หมดอายุ',
+  },
+  card_title_late: {
+    label: 'การ์ด: หัวการ์ดเตือนหลังหมดอายุ', when: 'ระบบส่งเตือนอัตโนมัติ / กด "ส่งเตือนตอนนี้" (หมดอายุแล้ว) · ไม่เกิน 60 ตัวอักษร',
+    vars: ['product', 'email'], max: 60, def: '⌛ {product} หมดอายุแล้ว',
+  },
+  card_due: {
+    label: 'การ์ด: บรรทัดกำหนดต่อ (ยังไม่เลยกำหนด)', when: 'บรรทัดตัวหนาสีชมพูใต้วันหมดอายุ · ไม่เกิน 120 ตัวอักษร',
+    vars: ['deadline', 'late_fee'], max: 120, def: 'แจ้งต่อภายใน {deadline} นี้นะคะ',
+  },
+  card_late: {
+    label: 'การ์ด: บรรทัดเลยกำหนดแล้ว', when: 'บรรทัดตัวหนาสีแดง เมื่อเลยวันต่อราคาปกติ · ไม่เกิน 120 ตัวอักษร',
+    vars: ['deadline', 'late_fee'], max: 120, def: 'เลยกำหนดต่อ ({deadline}) แล้ว ต่อตอนนี้ +{late_fee}',
+  },
+  btn_current: {
+    label: 'การ์ด: ปุ่มต่อแพ็กเดิม', when: 'ปุ่มสีชมพูบนสุด · LINE ตัดที่ 40 ตัวอักษร',
+    vars: ['package', 'price'], max: 40, def: 'ต่อแพ็กเดิม {package} {price}',
+  },
+  btn_change: {
+    label: 'การ์ด: ปุ่มเปลี่ยนแพ็กเกจ', when: 'ปุ่มสีเทา (แพ็กอื่นที่เปิดอยู่ · ปิดได้ในตั้งค่า) · LINE ตัดที่ 40 ตัวอักษร',
+    vars: ['package', 'price'], max: 40, def: 'เปลี่ยนเป็น {package} {price}',
+  },
+  btn_stop: {
+    label: 'การ์ด: ปุ่มไม่ต่ออายุ', when: 'ปุ่มตัวอักษรเทาล่างสุด · ไม่เกิน 40 ตัวอักษร',
+    vars: [], max: 40, def: 'ไม่ต้องการต่ออายุแล้ว',
+  },
+
   link_code: {
     label: 'ข้อความส่งรหัสผูกแชท', when: 'แอดมินคัดลอกไปส่งให้ลูกค้า (ตอนเพิ่มลูกค้า / กด "ส่งรหัส")',
     vars: ['code', 'email', 'add_friend'],
@@ -90,6 +125,7 @@ export const VAR_LABEL: Record<string, string> = {
   code: 'รหัสผูกแชท', email: 'เมลลูกค้า', add_friend: 'ลิงก์แอดไลน์ร้าน', expiry: 'วันหมดอายุ', remind_days: 'เตือนก่อนกี่วัน',
   items: 'รายการแพ็กเกจ', fee_line: 'บรรทัดค่าต่อช้า', amount: 'ยอดโอน', how_to_pay: 'วิธีโอน (QR / บัญชี)', after_slip: 'หลังส่งสลิป',
   reason: 'เหตุผลที่ไม่ผ่าน', package: 'ชื่อแพ็กเกจ', readd_line: 'บรรทัดเพิ่มเมลกลับ',
+  product: 'แพ็กเกจปัจจุบัน', deadline: 'วันสุดท้ายที่ต่อราคาปกติ', late_fee: 'ค่าต่อช้า', price: 'ราคา (รวมค่าต่อช้า)',
 };
 
 /** ค่าตัวอย่าง (หน้าตัวอย่างในหลังบ้าน) */
@@ -98,6 +134,7 @@ export const SAMPLE_VARS: Record<string, string> = {
   remind_days: '3', items: 'แพ็กเกจ: YouTube 1 เดือน (30 วัน)', fee_line: '', amount: '฿59',
   how_to_pay: 'สแกน QR ด้านบนจ่ายยอดนี้พอดี (ชื่อบัญชี ร้านของฉัน) · QR ใช้ได้ 15 นาที', after_slip: 'ระบบจะต่ออายุให้อัตโนมัติ',
   reason: 'ยอดในสลิป ฿50 ไม่ตรงกับยอดที่ต้องโอน ฿59', package: 'YouTube 1 เดือน', readd_line: '',
+  product: 'YouTube 1 เดือน', deadline: '2 ธ.ค.', late_fee: '฿10', price: '฿59',
 };
 
 export const fillVars = (t: string, vars: Record<string, string | number>) =>

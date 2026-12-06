@@ -103,7 +103,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
       const rows = matchShortIds((data ?? []) as Customer[], d.get('r') ?? '');
       if (!rows.length) { await say([lineText('ไม่พบรายการที่ต้องต่อ กรุณาพิมพ์ "ต่อเมล" อีกครั้งค่ะ')]); return true; }
       const pkgs = await packages(ctx.shop.id);
-      if (act === 'one') { const m = flexMessage(ctx, rows, pkgs, '🔁 ต่อเมล'); if (m) await say([m]); return true; }
+      if (act === 'one') { const m = flexMessage(ctx, rows, pkgs, 'list'); if (m) await say([m]); return true; }
       // กดซ้ำ: ส่งสลิปแล้ว = รอแอดมิน · ยังรอจ่ายรายการรวมชุดเดิม = ส่งช่องทางเดิมอีกครั้ง (กันโอนซ้ำ)
       const { data: last } = await db.from('renew_payments').select('*').eq('tenant_id', ctx.shop.id).eq('line_user_id', uid)
         .in('status', ['pending', 'slip']).gt('expires_at', new Date(Date.now() - 15 * 60_000).toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();
@@ -221,7 +221,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     // ถึงกำหนดหลายเมล → ใบแจ้งยอดรวม (จ่ายทีเดียว) ตามด้วยการ์ดรายเมล (ต่อทีละเมล / เปลี่ยนแพ็กเกจ)
     const due = rows.filter((c) => isDue(ctx, c));
     const bill = due.length > 1 ? billMessage(ctx, due, pkgs) : null;
-    const m = flexMessage(ctx, rows, pkgs, '🔁 ต่อเมล');
+    const m = flexMessage(ctx, rows, pkgs, 'list');
     await say([bill, m].filter((x): x is LineMsg => !!x));
     return true;
   }

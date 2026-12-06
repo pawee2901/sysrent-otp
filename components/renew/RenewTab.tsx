@@ -11,6 +11,7 @@ type Cust = {
   kind?: 'fam' | 'main';   // fam = อยู่ในเมลร้าน · main = แอคหลัก (0044)
   tier?: 'customer' | 'agent';   // ตัวแทนได้ราคาตัวแทน (0050)
 };
+type Fam = { id: string; email: string; label: string; size: number; note: string };   // size 0 = ค่า "1 fam ใส่ได้กี่เมล" ของร้าน
 type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null;
   items?: { customer_id: string; package_id: string | null; price: number }[] | null };   // ใบแจ้งยอดรวมหลายเมล (0044)
 type Settings = {
@@ -22,7 +23,7 @@ type Settings = {
 type Data = {
   ready: boolean; owned: boolean; expires_at: string | null; buyUrl: string; error?: string; today?: string; webhookUrl?: string;
   messages?: Record<string, string>; line_add_friend?: string;   // ข้อความที่ร้านแก้เอง · ลิงก์แอดไลน์ร้าน (ใช้ในตัวอย่าง)
-  settings?: Settings; admins?: string[]; packages?: Pkg[]; customers?: Cust[]; payments?: Pay[]; logs?: { id: number; created_at: string; title: string; body: string }[];
+  settings?: Settings; admins?: string[]; packages?: Pkg[]; fams?: Fam[]; customers?: Cust[]; payments?: Pay[]; logs?: { id: number; created_at: string; title: string; body: string }[];
 };
 type Sub = 'customers' | 'packages' | 'settings' | 'messages' | 'log';
 
@@ -127,6 +128,11 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
   const [filter, setFilter] = useState<'all' | 'active' | 'soon' | 'late' | 'unlinked' | 'stopped'>('all');
   const [view, setView] = useState<'list' | 'fam'>('list');   // รายชื่อเรียงวันหมด / แยกตามแฟม (แบบเว็บ mymuay)
   const [edit, setEdit] = useState<Cust | 'new' | null>(null);
+  const [preFam, setPreFam] = useState('');   // เพิ่มลูกค้าจากหัวแฟม → ใส่เมลแฟมให้เลย
+  const [famEdit, setFamEdit] = useState<Fam | 'new' | null>(null);
+  const fams = useMemo(() => data.fams ?? [], [data.fams]);
+  const famByEmail = useMemo(() => new Map(fams.map((f) => [f.email, f])), [fams]);
+  const capOf = useCallback((email: string) => famByEmail.get(email)?.size || s.fam_size, [famByEmail, s.fam_size]);
   const [share, setShare] = useState<string | null>(null);
   const [renewing, setRenewing] = useState<Cust | null>(null);
   const [busy, setBusy] = useState('');
@@ -218,6 +224,8 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
   // แยกตามแฟม: เมลร้านแต่ละเมล (ใช้ไปกี่ที่) · แอคหลัก · ไม่ระบุ fam
   const groups = (() => {
     const m = new Map<string, Cust[]>();
+    // แฟมที่ลงทะเบียนไว้ขึ้นเสมอ (แม้ยังว่าง) — ตอนค้นหา / กรอง แสดงเฉพาะแฟมที่ตรง
+    for (const f of fams) if ((!q && filter === 'all') || (q && `${f.email} ${f.label} ${f.note}`.toLowerCase().includes(q.toLowerCase()))) m.set(f.email, []);
     for (const c of shown) {
       const k = c.kind === 'main' ? '~main' : c.shop_email || '~none';
       m.set(k, [...(m.get(k) ?? []), c]);
@@ -268,23 +276,42 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
               <button key={k} type="button" onClick={() => setView(k)} className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg ${view === k ? 'bg-white text-purple-700 shadow-sm' : 'text-gray-500'}`}>{label}</button>
             ))}
           </div>
-          <button type="button" className={btn} onClick={() => pkgs.length ? setEdit('new') : toast('เพิ่มแพ็กเกจก่อน (แท็บย่อย "แพ็กเกจ")')}><i className="fa-solid fa-plus" />เพิ่มลูกค้า</button>
+          <button type="button" className={btnSm + ' !py-2.5 !px-3.5 !text-xs'} onClick={() => setFamEdit('new')}><i className="fa-solid fa-people-roof" />เพิ่มแฟม</button>
+          <button type="button" className={btn} onClick={() => { if (!pkgs.length) { toast('เพิ่มแพ็กเกจก่อน (แท็บย่อย "แพ็กเกจ")'); return; } setPreFam(''); setEdit('new'); }}><i className="fa-solid fa-plus" />เพิ่มลูกค้า</button>
         </div>
 
-        {!shown.length && <p className="text-xs text-gray-400 text-center py-6">{list.length ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีลูกค้า — กด "เพิ่มลูกค้า"'}</p>}
+        {!shown.length && !(view === 'fam' && groups.length) && <p className="text-xs text-gray-400 text-center py-6">{list.length ? 'ไม่พบรายการที่ค้นหา' : 'ยังไม่มีลูกค้า — กด "เพิ่มลูกค้า"'}</p>}
         {view === 'list' ? <div className="space-y-2.5">{shown.map(renderRow)}</div> : (
           <div className="space-y-4">
             {groups.map(([k, rows]) => {
               const used = rows.filter((c) => c.status === 'active').length;
-              const full = !k.startsWith('~') && (famUse.get(k) ?? 0) >= s.fam_size;
+              const cap = capOf(k), n = famUse.get(k) ?? 0;
+              const full = !k.startsWith('~') && n >= cap;
+              const fam = famByEmail.get(k);
               return (
                 <div key={k} className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-1.5">
-                    <b className="text-xs text-gray-800 break-all">{k === '~main' ? '👑 แอคหลัก' : k === '~none' ? 'ไม่ระบุ fam' : `📧 ${k}`}</b>
-                    {!k.startsWith('~') ? <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${full ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{famUse.get(k) ?? 0}/{s.fam_size} ที่{full ? ' · เต็ม' : ` · ว่าง ${s.fam_size - (famUse.get(k) ?? 0)}`}</span>
-                      : <span className="text-[10px] text-gray-400">{used} รายการที่ยังต่อ</span>}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <b className="text-xs text-gray-800 break-all">{k === '~main' ? '👑 แอคหลัก' : k === '~none' ? 'ไม่ระบุ fam' : `📧 ${k}`}</b>
+                      {fam?.label && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">{fam.label}</span>}
+                      {fam?.note && <span className="text-[10px] text-gray-400">{fam.note}</span>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!k.startsWith('~') ? <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${full ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{n}/{cap} ที่{full ? ' · เต็ม' : ` · ว่าง ${cap - n}`}</span>
+                        : <span className="text-[10px] text-gray-400">{used} รายการที่ยังต่อ</span>}
+                      {!k.startsWith('~') && <>
+                        <button type="button" className={btnSm} disabled={full} title={full ? 'แฟมเต็มแล้ว' : ''} onClick={() => { if (!pkgs.length) { toast('เพิ่มแพ็กเกจก่อน (แท็บย่อย "แพ็กเกจ")'); return; } setPreFam(k); setEdit('new'); }}><i className="fa-solid fa-user-plus" />เพิ่มลูกค้า</button>
+                        {fam ? <>
+                          <button type="button" className={btnSm} onClick={() => setFamEdit(fam)}><i className="fa-solid fa-pen" />แก้ไขแฟม</button>
+                          <button type="button" className={btnSm + ' text-red-600'} aria-label="ลบแฟม" onClick={async () => {
+                            if (!confirm(`ลบแฟม ${k} ออกจากรายการ?${n ? ` (ลูกค้า ${n} รายการยังอยู่ ไม่ถูกลบ)` : ''}`)) return;
+                            const r = await call({ action: 'fam_delete', id: fam.id }); toast(r.ok ? 'ลบแฟมแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload();
+                          }}><i className="fa-solid fa-trash" /></button>
+                        </> : <button type="button" className={btnSm} onClick={() => setFamEdit({ id: '', email: k, label: '', size: 0, note: '' })}><i className="fa-solid fa-floppy-disk" />บันทึกเป็นแฟม</button>}
+                      </>}
+                    </div>
                   </div>
-                  <div className="space-y-2.5">{rows.map(renderRow)}</div>
+                  {rows.length ? <div className="space-y-2.5">{rows.map(renderRow)}</div> : <p className="text-[11px] text-gray-400 pl-1">ยังไม่มีลูกค้าในแฟมนี้</p>}
                 </div>
               );
             })}
@@ -292,7 +319,9 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
         )}
       </div>
 
-      {edit && <CustomerModal c={edit === 'new' ? null : edit} pkgs={pkgs} famUse={famUse} famSize={s.fam_size} today={today}
+      {famEdit && <FamModal fam={famEdit === 'new' ? null : famEdit} labels={[...new Set(fams.map((f) => f.label).filter(Boolean))]} defSize={s.fam_size} used={famEdit !== 'new' ? famUse.get(famEdit.email) ?? 0 : 0}
+        onClose={() => setFamEdit(null)} onSaved={(m) => { setFamEdit(null); toast(m); reload(); }} toast={toast} />}
+      {edit && <CustomerModal c={edit === 'new' ? null : edit} preFam={preFam} pkgs={pkgs} famUse={famUse} fams={fams} capOf={capOf} today={today}
         onClose={() => setEdit(null)} onSaved={(shareMsg) => { setEdit(null); reload(); if (shareMsg) setShare(shareMsg); else toast('บันทึกแล้ว'); }} toast={toast} />}
       {share && <Modal title="ส่งรหัสผูกแชทให้ลูกค้า" onClose={() => setShare(null)}>
         <p className="text-[11px] text-gray-500">คัดลอกข้อความนี้ไปส่งให้ลูกค้าในแชท LINE ร้าน — ลูกค้าพิมพ์รหัสตอบกลับ ระบบจะผูกบัญชีให้</p>
@@ -323,20 +352,25 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toast }: {
-  c: Cust | null; pkgs: Pkg[]; famUse: Map<string, number>; famSize: number; today: string;
+function CustomerModal({ c, preFam, pkgs, famUse, fams: reg, capOf, today, onClose, onSaved, toast }: {
+  c: Cust | null; preFam: string; pkgs: Pkg[]; famUse: Map<string, number>; fams: Fam[]; capOf: (email: string) => number; today: string;
   onClose: () => void; onSaved: (share?: string) => void; toast: (t: string) => void;
 }) {
   const first = pkgs.find((p) => p.active) ?? pkgs[0];
   const [f, setF] = useState({
-    customer_email: c?.customer_email ?? '', shop_email: c?.shop_email ?? '', package_id: (c?.package_id ?? first?.id ?? null) as string | null,
+    customer_email: c?.customer_email ?? '', shop_email: c?.shop_email ?? preFam, package_id: (c?.package_id ?? first?.id ?? null) as string | null,
     expires_on: c?.expires_on ?? addDays(today, first?.days ?? 30), note: c?.note ?? '',
     kind: (c?.kind ?? 'fam') as 'fam' | 'main',
     tier: (c?.tier ?? 'customer') as 'customer' | 'agent',
   });
   const [busy, setBusy] = useState(false);
-  const fams = [...famUse.entries()].sort((a, b) => a[1] - b[1]);
-  const used = famUse.get(f.shop_email.trim().toLowerCase()) ?? 0;
+  // แฟมที่ลงทะเบียน + เมลแฟมที่มีลูกค้าอยู่แล้ว — เรียงจากว่างมากไปน้อย
+  const fams = [...new Set([...reg.map((x) => x.email), ...famUse.keys()])].map((e) => [e, famUse.get(e) ?? 0] as const)
+    .sort((a, b) => (capOf(b[0]) - b[1]) - (capOf(a[0]) - a[1]));
+  const label = (e: string) => reg.find((x) => x.email === e)?.label;
+  const famKey = f.shop_email.trim().toLowerCase();
+  const used = famUse.get(famKey) ?? 0;
+  const famSize = capOf(famKey);
   const full = !c && f.kind === 'fam' && !!f.shop_email && used >= famSize;
   async function save() {
     setBusy(true);
@@ -368,9 +402,11 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
       </div>
       {f.kind === 'fam' && <div className="space-y-1.5"><label className={lbl}>เมลร้าน (fam) ที่เชิญลูกค้าเข้า</label>
         <input className={inp} list="renew-fams" value={f.shop_email} onChange={(e) => setF({ ...f, shop_email: e.target.value })} placeholder="fam01@gmail.com" />
-        <datalist id="renew-fams">{fams.map(([e, n]) => <option key={e} value={e}>{`${n}/${famSize}${n >= famSize ? ' เต็ม' : ''}`}</option>)}</datalist>
+        <datalist id="renew-fams">{fams.map(([e, n]) => <option key={e} value={e}>{`${label(e) ? label(e) + ' · ' : ''}${n}/${capOf(e)}${n >= capOf(e) ? ' เต็ม' : ''}`}</option>)}</datalist>
         {f.shop_email && <p className={`text-[10px] ${full ? 'text-red-600 font-bold' : 'text-gray-400'}`}>fam นี้มีลูกค้าอยู่ {used}/{famSize}{full ? ' — เต็มแล้ว' : ''}</p>}
-        {!f.shop_email && fams.length > 0 && <p className="text-[10px] text-gray-400">ว่างที่สุด: {fams.filter(([, n]) => n < famSize).slice(0, 3).map(([e, n]) => `${e} (${n}/${famSize})`).join(' · ') || 'ทุก fam เต็มแล้ว'}</p>}
+        {!f.shop_email && fams.length > 0 && <div className="flex flex-wrap gap-1">{fams.filter(([e, n]) => n < capOf(e)).slice(0, 6).map(([e, n]) => (
+          <button key={e} type="button" onClick={() => setF({ ...f, shop_email: e })} className="text-[10px] font-bold px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100">{label(e) ? `${label(e)} · ` : ''}{e} ({n}/{capOf(e)})</button>
+        ))}{!fams.some(([e, n]) => n < capOf(e)) && <span className="text-[10px] text-gray-400">ทุก fam เต็มแล้ว — กด &quot;เพิ่มแฟม&quot; ในหน้าลูกค้า</span>}</div>}
       </div>}
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5"><label className={lbl}>แพ็กเกจ</label>
@@ -381,6 +417,38 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
       </div>
       <div className="space-y-1.5"><label className={lbl}>หมายเหตุ</label><input className={inp} value={f.note} maxLength={500} onChange={(e) => setF({ ...f, note: e.target.value })} /></div>
       <button type="button" disabled={busy || full || !f.customer_email || !f.expires_on} onClick={save} className={btn + ' w-full'}>{busy ? 'กำลังบันทึก…' : c ? 'บันทึก' : 'เพิ่มลูกค้า'}</button>
+    </Modal>
+  );
+}
+
+function FamModal({ fam, labels, defSize, used, onClose, onSaved, toast }: {
+  fam: Fam | null; labels: string[]; defSize: number; used: number; onClose: () => void; onSaved: (msg: string) => void; toast: (t: string) => void;
+}) {
+  const [f, setF] = useState({ email: fam?.email ?? '', label: fam?.label ?? '', size: fam?.size ? String(fam.size) : '', note: fam?.note ?? '' });
+  const [busy, setBusy] = useState(false);
+  const isNew = !fam?.id;
+  const moving = !isNew && f.email.trim().toLowerCase() !== fam!.email && used > 0;
+  async function save() {
+    setBusy(true);
+    const r = await call({ action: 'fam_save', ...(isNew ? {} : { id: fam!.id }), email: f.email, label: f.label, size: Number(f.size) || 0, note: f.note });
+    setBusy(false);
+    if (!r.ok) { toast(r.error ?? 'บันทึกไม่สำเร็จ'); return; }
+    onSaved(isNew ? 'เพิ่มแฟมแล้ว' : `บันทึกแฟมแล้ว${Number(r.moved) ? ` · ย้ายลูกค้า ${r.moved} รายการไปเมลใหม่` : ''}`);
+  }
+  return (
+    <Modal title={isNew ? 'เพิ่มแฟม' : 'แก้ไขแฟม'} onClose={onClose}>
+      <div className="space-y-1.5"><label className={lbl}>เมลแฟม (เมลร้านที่เชิญลูกค้าเข้า)</label>
+        <input className={inp} value={f.email} maxLength={191} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="fam01@gmail.com" autoFocus={isNew} />
+        {moving && <p className="text-[10px] text-amber-700 font-bold">ลูกค้า {used} รายการในแฟมนี้จะย้ายไปเมลใหม่ด้วย</p>}</div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5"><label className={lbl}>ประเภท / ป้าย</label>
+          <input className={inp} list="renew-fam-labels" value={f.label} maxLength={40} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="เช่น แฟมไทย" />
+          <datalist id="renew-fam-labels">{[...new Set([...labels, 'แฟมไทย', 'แฟมนอก'])].map((l) => <option key={l} value={l} />)}</datalist></div>
+        <div className="space-y-1.5"><label className={lbl}>ใส่ได้กี่เมล</label>
+          <input className={inp} inputMode="numeric" value={f.size} onChange={(e) => setF({ ...f, size: e.target.value.replace(/\D/g, '').slice(0, 2) })} placeholder={`${defSize} (ค่าของร้าน)`} /></div>
+      </div>
+      <div className="space-y-1.5"><label className={lbl}>หมายเหตุ</label><input className={inp} value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="เช่น หมดอายุแอค 20 ม.ค." /></div>
+      <button type="button" disabled={busy || f.email.trim().length < 3} onClick={save} className={btn + ' w-full'}>{busy ? 'กำลังบันทึก…' : isNew ? 'เพิ่มแฟม' : 'บันทึก'}</button>
     </Modal>
   );
 }

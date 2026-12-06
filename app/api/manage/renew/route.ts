@@ -8,6 +8,7 @@ import { MSG_MAX, RENEW_MSGS, type MsgKey } from '@/lib/renew-messages';
 import {
   CUSTOMER_COLS, confirmPayment, dateTh, extend, getCustomer, lineBotInfo, linePush, lineText, linkCodeText, loadCtx, log, newAdminCode,
   newLinkCode, packages, rejectPayment, renewAddon, renewedText, sendReminder, todayTh, type Ctx,
+  FAM_MAX, loadFams, saveFams,
 } from '@/lib/renew';
 
 export const dynamic = 'force-dynamic';
@@ -52,6 +53,13 @@ const schema = z.discriminatedUnion('action', [
     tier: z.enum(['customer', 'agent']).default('customer'),   // ตัวแทนได้ราคาตัวแทน (0050)
   }),
   z.object({ action: z.literal('cust_delete'), id: uuid }),
+  // แฟมของร้าน: id ว่าง = เพิ่มใหม่ · เปลี่ยนเมลแฟม = ย้ายลูกค้าในแฟมเดิมไปเมลใหม่ด้วย
+  z.object({
+    action: z.literal('fam_save'), id: z.string().regex(/^[a-z0-9]{6,24}$/i).optional(),
+    email: z.string().trim().toLowerCase().min(3, 'ใส่เมลแฟม').max(191), label: z.string().trim().max(40).default(''),
+    size: z.number().int().min(0).max(50).default(0), note: z.string().trim().max(200).default(''),
+  }),
+  z.object({ action: z.literal('fam_delete'), id: z.string().regex(/^[a-z0-9]{6,24}$/i) }),
   z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional() }),
   z.object({ action: z.literal('pay_confirm'), id: uuid }),
   z.object({ action: z.literal('pay_reject'), id: uuid }),
@@ -73,13 +81,14 @@ export async function GET() {
   const buyUrl = `${SYSRENT}/account/addons/${t.id}`;
   if (!ctx) return NextResponse.json({ ready: false, owned: addon.live, expires_at: addon.expires_at, buyUrl, error: MIGRATE });
   const db = admin();
-  const [pkgs, cust, pays, logs, admins] = await Promise.all([
+  const [pkgs, cust, pays, logs, admins, fams] = await Promise.all([
     packages(t.id),
     db.from('renew_customers').select(CUSTOMER_COLS).eq('tenant_id', t.id).order('expires_on').limit(2000),
     db.from('renew_payments').select('*').eq('tenant_id', t.id)   // * = มี items (ใบแจ้งยอดรวม · 0044) ถ้ารันแล้ว
       .in('status', ['slip', 'pending']).gt('expires_at', new Date(Date.now() - 86_400_000).toISOString()).order('created_at', { ascending: false }).limit(200),
     db.from('renew_log').select('id, created_at, title, body').eq('tenant_id', t.id).order('id', { ascending: false }).limit(60),
     db.from('renew_contacts').select('display_name').eq('tenant_id', t.id).eq('is_admin', true),
+    loadFams(t.id),
   ]);
   const host = (await headers()).get('host') ?? '';
   const { s } = ctx;
@@ -97,6 +106,7 @@ export async function GET() {
     line_add_friend: s.line_oa_id ? `https://line.me/R/ti/p/${encodeURIComponent(s.line_oa_id.startsWith('@') ? s.line_oa_id : '@' + s.line_oa_id)}` : '',
     admins: (admins.data ?? []).map((a) => a.display_name as string),
     packages: pkgs,
+    fams,
     customers: cust.data ?? [],
     payments: (pays.data ?? []).map((p) => ({ ...p, amount: Number(p.amount), fee: Number(p.fee) })),
     logs: logs.data ?? [],
@@ -208,6 +218,27 @@ export async function POST(req: Request) {
       if ('stop' in r) return err(r.stop, 500);
       if (r.error || !r.data) return err('เพิ่มลูกค้าไม่สำเร็จ', 500);
       return NextResponse.json({ ok: true, id: r.data.id, link_code, share: linkCodeText(ctx, { link_code, customer_email: d.customer_email }) });
+    }
+    case 'fam_save': {
+      const fams = await loadFams(t.id);
+      const old = d.id ? fams.find((f) => f.id === d.id) : undefined;
+      if (d.id && !old) return err('ไม่พบแฟมนี้', 404);
+      if (fams.some((f) => f.email === d.email && f.id !== d.id)) return err('มีแฟมเมลนี้อยู่แล้ว');
+      if (!old && fams.length >= FAM_MAX) return err(`เพิ่มแฟมได้สูงสุด ${FAM_MAX} แฟม`);
+      const row = { id: old?.id ?? '', email: d.email, label: d.label, size: d.size, note: d.note };
+      const next = old ? fams.map((f) => (f.id === old.id ? row : f)) : [...fams, row];
+      if (!(await saveFams(t.id, next))) return err('บันทึกแฟมไม่สำเร็จ', 500);
+      let moved = 0;
+      if (old && old.email !== d.email) {   // เปลี่ยนเมลแฟม → ลูกค้าที่อยู่แฟมเดิมย้ายตาม
+        const { data } = await db.from('renew_customers').update({ shop_email: d.email, updated_at: now }).eq('tenant_id', t.id).eq('shop_email', old.email).select('id');
+        moved = data?.length ?? 0;
+      }
+      return NextResponse.json({ ok: true, moved });
+    }
+    case 'fam_delete': {
+      const fams = await loadFams(t.id);
+      if (!(await saveFams(t.id, fams.filter((f) => f.id !== d.id)))) return err('ลบไม่สำเร็จ', 500);
+      return NextResponse.json({ ok: true });
     }
     case 'cust_delete': {
       const { error } = await db.from('renew_customers').delete().eq('id', d.id).eq('tenant_id', t.id);
