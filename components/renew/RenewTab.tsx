@@ -418,16 +418,17 @@ function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<
     toast(r.ok ? 'บันทึกแพ็กเกจแล้ว' : r.error ?? 'ไม่สำเร็จ');
     if (r.ok) { reload(); if (!p.id) setNw(blank); }
   }
+  const fl = 'block text-[10px] text-gray-400 truncate';
   const row = (p: typeof blank & { id?: string }, set: (v: typeof p) => void) => (
-    <div className="grid grid-cols-12 gap-2 items-center">
-      <input className={inp + ' col-span-12 sm:col-span-3'} placeholder="ชื่อแพ็กเกจ (ขึ้นบนปุ่มใน LINE)" maxLength={40} value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} />
-      <label className="col-span-3 sm:col-span-2 text-[10px] text-gray-400">ราคาลูกค้า ฿<input className={inp} inputMode="decimal" value={p.price} onChange={(e) => set({ ...p, price: Number(e.target.value) || 0 })} /></label>
-      <label className="col-span-3 sm:col-span-2 text-[10px] text-indigo-500">ราคาตัวแทน ฿<input className={inp} inputMode="decimal" placeholder="= ลูกค้า" value={p.agent_price ?? ''}
+    <div className="grid grid-cols-12 gap-2 items-end">
+      <label className="col-span-12 sm:col-span-3 space-y-1"><span className={fl}>ชื่อแพ็กเกจ (ขึ้นบนปุ่มใน LINE)</span><input className={inp} placeholder="เช่น YouTube 1 เดือน" maxLength={40} value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} /></label>
+      <label className="col-span-3 sm:col-span-2 space-y-1"><span className={fl}>ราคาลูกค้า ฿</span><input className={inp} inputMode="decimal" value={p.price} onChange={(e) => set({ ...p, price: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-3 sm:col-span-2 space-y-1"><span className={fl + ' !text-indigo-500'}>ราคาตัวแทน ฿</span><input className={inp} inputMode="decimal" placeholder="= ลูกค้า" value={p.agent_price ?? ''}
         onChange={(e) => set({ ...p, agent_price: e.target.value.trim() === '' ? null : Number(e.target.value) || 0 })} /></label>
-      <label className="col-span-3 sm:col-span-1 text-[10px] text-gray-400">วัน<input className={inp} inputMode="numeric" value={p.days} onChange={(e) => set({ ...p, days: Number(e.target.value) || 0 })} /></label>
-      <label className="col-span-3 sm:col-span-1 text-[10px] text-gray-400">ลำดับ<input className={inp} inputMode="numeric" value={p.sort} onChange={(e) => set({ ...p, sort: Number(e.target.value) || 0 })} /></label>
-      <label className="col-span-6 sm:col-span-1 flex items-center gap-1 text-[11px] text-gray-600 pt-3"><input type="checkbox" checked={p.active} onChange={(e) => set({ ...p, active: e.target.checked })} />เปิด</label>
-      <div className="col-span-6 sm:col-span-2 flex gap-1.5 justify-end pt-3">
+      <label className="col-span-3 sm:col-span-1 space-y-1"><span className={fl}>วัน</span><input className={inp} inputMode="numeric" value={p.days} onChange={(e) => set({ ...p, days: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-3 sm:col-span-1 space-y-1"><span className={fl}>ลำดับ</span><input className={inp} inputMode="numeric" value={p.sort} onChange={(e) => set({ ...p, sort: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-6 sm:col-span-1 h-[38px] flex items-center gap-1.5 text-[11px] font-bold text-gray-600 cursor-pointer"><input type="checkbox" className="w-4 h-4 accent-purple-600" checked={p.active} onChange={(e) => set({ ...p, active: e.target.checked })} />เปิด</label>
+      <div className="col-span-6 sm:col-span-2 h-[38px] flex items-center gap-1.5 justify-end">
         <button type="button" className={btnSm} onClick={() => save(p)}>{p.id ? 'บันทึก' : <><i className="fa-solid fa-plus" />เพิ่ม</>}</button>
         {p.id && <button type="button" className={btnSm + ' text-red-600'} onClick={async () => { if (!confirm(`ลบแพ็กเกจ ${p.name}? (ลูกค้าที่ใช้แพ็กนี้จะไม่มีแพ็กเกจ)`)) return; const r = await call({ action: 'pkg_delete', id: p.id }); toast(r.ok ? 'ลบแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload(); }}><i className="fa-solid fa-trash" /></button>}
       </div>
