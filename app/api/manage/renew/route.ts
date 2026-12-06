@@ -36,18 +36,20 @@ const schema = z.discriminatedUnion('action', [
     pay_name: z.string().trim().max(100), pay_note: z.string().trim().max(500), receiver_account: z.string().trim().max(300),
     amount_extra: money, remind_days: z.number().int().min(0).max(30), remind_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'เวลาไม่ถูกต้อง'),
     grace_days: z.number().int().min(0).max(60), late_fee: money, removed_fee: money, fam_size: z.number().int().min(1).max(50),
+    change_customer: z.boolean().optional(), change_agent: z.boolean().optional(),   // ปุ่ม "เปลี่ยนเป็น…" ในการ์ดเตือน (0050)
   }),
   z.object({ action: z.literal('test_line') }),
   // ข้อความที่บอทส่งให้ลูกค้า (ว่าง = ใช้ข้อความตั้งต้น) — key ต้องอยู่ใน RENEW_MSGS
   z.object({ action: z.literal('messages'), messages: z.record(z.string().max(MSG_MAX)) }),
   z.object({ action: z.literal('new_admin_code') }),
   z.object({ action: z.literal('clear_admins') }),
-  z.object({ action: z.literal('pkg_save'), id: uuid.optional(), name: z.string().trim().min(1, 'ใส่ชื่อแพ็กเกจ').max(40), price: money, days: z.number().int().min(1).max(3660), active: z.boolean(), sort: z.number().int().min(0).max(9999).default(100) }),
+  z.object({ action: z.literal('pkg_save'), id: uuid.optional(), name: z.string().trim().min(1, 'ใส่ชื่อแพ็กเกจ').max(40), price: money, agent_price: money.nullable().optional(), days: z.number().int().min(1).max(3660), active: z.boolean(), sort: z.number().int().min(0).max(9999).default(100) }),
   z.object({ action: z.literal('pkg_delete'), id: uuid }),
   z.object({
     action: z.literal('cust_save'), id: uuid.optional(), customer_email: z.string().trim().toLowerCase().email('อีเมลลูกค้าไม่ถูกต้อง').max(191),
     shop_email: z.string().trim().toLowerCase().max(191), package_id: uuid.nullable(), expires_on: ymd, note: z.string().trim().max(500),
     kind: z.enum(['fam', 'main']).default('fam'),   // fam = อยู่ในเมลร้าน · main = แอคหลัก (0044)
+    tier: z.enum(['customer', 'agent']).default('customer'),   // ตัวแทนได้ราคาตัวแทน (0050)
   }),
   z.object({ action: z.literal('cust_delete'), id: uuid }),
   z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional() }),
@@ -89,7 +91,7 @@ export async function GET() {
       line_oa_id: s.line_oa_id, forward_webhook: s.forward_webhook, slip_mode: s.slip_mode, slip2go_url: s.slip2go_url,
       promptpay_id: s.promptpay_id, pay_name: s.pay_name, pay_note: s.pay_note, receiver_account: s.receiver_account, amount_extra: s.amount_extra,
       remind_days: s.remind_days, remind_time: s.remind_time, grace_days: s.grace_days, late_fee: s.late_fee, removed_fee: s.removed_fee, fam_size: s.fam_size,
-      admin_code: s.admin_code, last_cron: s.last_cron,
+      admin_code: s.admin_code, last_cron: s.last_cron, change_customer: s.change_customer, change_agent: s.change_agent,
     },
     messages: s.messages,   // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความตั้งต้น)
     line_add_friend: s.line_oa_id ? `https://line.me/R/ti/p/${encodeURIComponent(s.line_oa_id.startsWith('@') ? s.line_oa_id : '@' + s.line_oa_id)}` : '',
@@ -115,13 +117,18 @@ export async function POST(req: Request) {
 
   switch (d.action) {
     case 'settings': {
-      const { action: _a, line_token, line_secret, slip2go_secret, ...rest } = d;
+      const { action: _a, line_token, line_secret, slip2go_secret, change_customer, change_agent, ...rest } = d;
       const upd: Record<string, unknown> = { ...rest, promptpay_id: rest.promptpay_id.replace(/\D/g, ''), updated_at: now };
       if (line_token) upd.line_token_enc = encryptSecret(line_token);
       if (line_secret) upd.line_secret_enc = encryptSecret(line_secret);
       if (slip2go_secret) upd.slip2go_secret_enc = encryptSecret(slip2go_secret);
       if (rest.forward_webhook && new URL(rest.forward_webhook).pathname.startsWith('/api/renew/line')) return err('Webhook เดิมต้องเป็นลิงก์ของบริการอื่น (ไม่ใช่ลิงก์ของระบบนี้)');
       const { error } = await db.from('renew_settings').update(upd).eq('tenant_id', t.id);
+      if (!error && (change_customer !== undefined || change_agent !== undefined)) {
+        const flags = { ...(change_customer !== undefined ? { change_customer } : {}), ...(change_agent !== undefined ? { change_agent } : {}) };
+        const { error: e2 } = await db.from('renew_settings').update(flags).eq('tenant_id', t.id);
+        if (e2) return err(/change_/.test(e2.message) ? 'บันทึกแล้ว ยกเว้นการเปิด/ปิด "เปลี่ยนแพ็กเกจ" (ผู้ดูแล SysRent ต้องรัน 0050_renew_agent.sql)' : 'บันทึกไม่สำเร็จ', 500);
+      }
       if (error && /slip_mode/.test(error.message)) return err('ตัวเลือก "SysRent ตรวจให้" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0043_renew_slip_sysrent.sql) — เลือกแบบอื่นไปก่อน', 500);
       return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
     }
@@ -147,10 +154,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
     case 'pkg_save': {
-      const row = { name: d.name, price: d.price, days: d.days, active: d.active, sort: d.sort };
-      const { error } = d.id
-        ? await db.from('renew_packages').update(row).eq('id', d.id).eq('tenant_id', t.id)
-        : await db.from('renew_packages').insert({ ...row, tenant_id: t.id });
+      const base = { name: d.name, price: d.price, days: d.days, active: d.active, sort: d.sort };
+      const agent = d.agent_price === undefined ? {} : { agent_price: d.agent_price };   // null = ราคาเดียวกับลูกค้า
+      const write = (row: Record<string, unknown>) => d.id
+        ? db.from('renew_packages').update(row).eq('id', d.id).eq('tenant_id', t.id)
+        : db.from('renew_packages').insert({ ...row, tenant_id: t.id });
+      let { error } = await write({ ...base, ...agent });
+      if (error && /agent_price/.test(error.message)) {   // ยังไม่รัน 0050
+        if (d.agent_price !== null && d.agent_price !== undefined) return err('ราคาตัวแทนยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0050_renew_agent.sql) — เว้นว่างไว้ก่อน', 500);
+        ({ error } = await write(base));
+      }
       return error ? err('บันทึกแพ็กเกจไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
     }
     case 'pkg_delete': {
@@ -160,31 +173,41 @@ export async function POST(req: Request) {
     case 'cust_save': {
       if (d.package_id && !(await packages(t.id)).some((p) => p.id === d.package_id)) return err('ไม่พบแพ็กเกจนี้');
       // แอคหลักไม่อยู่ใน fam ของร้าน → ไม่เก็บเมลร้าน
-      const row = { customer_email: d.customer_email, shop_email: d.kind === 'main' ? '' : d.shop_email, package_id: d.package_id, expires_on: d.expires_on, note: d.note, updated_at: now, kind: d.kind };
-      // ยังไม่รัน 0044 (ไม่มีคอลัมน์ kind): แฟม = บันทึกแบบเดิมได้ · แอคหลัก = บอกให้รัน
-      const noKind = (e: { message: string } | null) => !!e && /kind/.test(e.message);
-      const KIND_MSG = 'ประเภท "แอคหลัก" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0044_renew_kind_bill.sql) — เลือกแฟมไปก่อน';
-      const { kind: _k, ...rowNoKind } = row;
+      const row = { customer_email: d.customer_email, shop_email: d.kind === 'main' ? '' : d.shop_email, package_id: d.package_id, expires_on: d.expires_on, note: d.note, updated_at: now, kind: d.kind, tier: d.tier };
+      /*
+       * คอลัมน์ใหม่ที่อาจยังไม่ได้รัน: kind (0044) · tier (0050) — ขาดคอลัมน์ไหน ตัดคอลัมน์นั้นออกแล้วบันทึกใหม่
+       * ยกเว้นค่าที่ต้องใช้คอลัมน์นั้นจริง (แอคหลัก / ตัวแทน) → บอกให้รัน
+       */
+      const NEED: Record<'kind' | 'tier', { used: boolean; msg: string }> = {
+        kind: { used: d.kind === 'main', msg: 'ประเภท "แอคหลัก" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0044_renew_kind_bill.sql) — เลือกแฟมไปก่อน' },
+        tier: { used: d.tier === 'agent', msg: 'ประเภท "ตัวแทน" ยังไม่เปิด (ผู้ดูแล SysRent ต้องรัน 0050_renew_agent.sql) — เลือกลูกค้าไปก่อน' },
+      };
+      type Res = { data?: { id: string } | null; error: { message: string } | null };
+      async function tolerant(write: (r: Record<string, unknown>) => PromiseLike<Res>): Promise<Res | { stop: string }> {
+        const cur: Record<string, unknown> = { ...row };
+        for (let i = 0; i < 3; i++) {
+          const res = await write(cur);
+          const col = res.error ? (['kind', 'tier'] as const).find((k) => k in cur && res.error!.message.includes(k)) : undefined;
+          if (!col) return res;
+          if (NEED[col].used) return { stop: NEED[col].msg };
+          delete cur[col];
+        }
+        return write(cur);
+      }
       if (d.id) {
         const old = await getCustomer(t.id, d.id);
         if (!old) return err('ไม่พบลูกค้า', 404);
         // เปลี่ยนวันหมดอายุ = เริ่มรอบเตือนใหม่
         const reset = old.expires_on !== d.expires_on ? { reminded_for: null, lapsed_for: null } : {};
-        let { error } = await db.from('renew_customers').update({ ...row, ...reset }).eq('id', d.id).eq('tenant_id', t.id);
-        if (noKind(error)) {
-          if (d.kind === 'main') return err(KIND_MSG, 500);
-          ({ error } = await db.from('renew_customers').update({ ...rowNoKind, ...reset }).eq('id', d.id).eq('tenant_id', t.id));
-        }
-        return error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
+        const r = await tolerant((v) => db.from('renew_customers').update({ ...v, ...reset }).eq('id', d.id!).eq('tenant_id', t.id));
+        if ('stop' in r) return err(r.stop, 500);
+        return r.error ? err('บันทึกไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
       }
       const link_code = await newLinkCode(t.id);
-      let { data, error } = await db.from('renew_customers').insert({ ...row, tenant_id: t.id, link_code }).select('id').single();
-      if (noKind(error)) {
-        if (d.kind === 'main') return err(KIND_MSG, 500);
-        ({ data, error } = await db.from('renew_customers').insert({ ...rowNoKind, tenant_id: t.id, link_code }).select('id').single());
-      }
-      if (error || !data) return err('เพิ่มลูกค้าไม่สำเร็จ', 500);
-      return NextResponse.json({ ok: true, id: data.id, link_code, share: linkCodeText(ctx, { link_code, customer_email: d.customer_email }) });
+      const r = await tolerant((v) => db.from('renew_customers').insert({ ...v, tenant_id: t.id, link_code }).select('id').single());
+      if ('stop' in r) return err(r.stop, 500);
+      if (r.error || !r.data) return err('เพิ่มลูกค้าไม่สำเร็จ', 500);
+      return NextResponse.json({ ok: true, id: r.data.id, link_code, share: linkCodeText(ctx, { link_code, customer_email: d.customer_email }) });
     }
     case 'cust_delete': {
       const { error } = await db.from('renew_customers').delete().eq('id', d.id).eq('tenant_id', t.id);

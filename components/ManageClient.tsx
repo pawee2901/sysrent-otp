@@ -146,9 +146,6 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            <span className="hidden xl:inline-flex items-center gap-1.5 text-xs text-emerald-600 font-semibold bg-emerald-50 px-3 py-1 rounded-full">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Online
-            </span>
             {expiry && <ExpiryPill {...expiry} />}
             <WhatsNew agent={agent} />
             <button type="button" title="ออกจากระบบ" onClick={async () => { await fetch('/api/manage/logout', { method: 'POST' }); router.refresh(); }}

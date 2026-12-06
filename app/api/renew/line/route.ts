@@ -144,7 +144,7 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     // act === 'rn' — กดปุ่มแพ็กเกจ
     if (c.status !== 'active') { await say([lineText(`รายการ ${c.customer_email} แจ้งไม่ต่ออายุไว้แล้วค่ะ\nหากต้องการต่ออายุ กรุณาทักแอดมินนะคะ`)]); return true; }
     const pkgs = await packages(ctx.shop.id);
-    const pkg = choices(c, pkgs).find((p) => p.id === d.get('p'));
+    const pkg = choices(ctx, c, pkgs).find((p) => p.id === d.get('p'));
     if (!pkg) { await say([lineText('แพ็กเกจนี้ใช้ต่อรายการนี้ไม่ได้ กรุณาพิมพ์ "ต่อเมล" แล้วเลือกใหม่ค่ะ')]); return true; }
     const busy = await busyReply(ctx, c, pkg.id, pkgs);
     if (busy) { await say(busy); return true; }

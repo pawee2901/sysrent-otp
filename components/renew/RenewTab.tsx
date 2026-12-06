@@ -4,11 +4,12 @@ import { MSG_MAX, RENEW_MSGS, SAMPLE_VARS, VAR_LABEL, renderMsg, type MsgKey } f
 
 /** แท็บ "แจ้งต่อเมล" ในหลังบ้านเว็บ OTP — ฟังก์ชันเสริมที่ซื้อจาก SysRent (API: /api/manage/renew) */
 
-type Pkg = { id: string; name: string; price: number; days: number; active: boolean; sort: number };
+type Pkg = { id: string; name: string; price: number; agent_price: number | null; days: number; active: boolean; sort: number };   // agent_price null = ราคาเดียวกับลูกค้า (0050)
 type Cust = {
   id: string; customer_email: string; shop_email: string; package_id: string | null; line_user_id: string | null; line_name: string;
   link_code: string; expires_on: string; note: string; status: 'active' | 'cancelled'; reminded_for: string | null; removed_at: string | null; renewed_count: number;
   kind?: 'fam' | 'main';   // fam = อยู่ในเมลร้าน · main = แอคหลัก (0044)
+  tier?: 'customer' | 'agent';   // ตัวแทนได้ราคาตัวแทน (0050)
 };
 type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null;
   items?: { customer_id: string; package_id: string | null; price: number }[] | null };   // ใบแจ้งยอดรวมหลายเมล (0044)
@@ -16,6 +17,7 @@ type Settings = {
   has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'sysrent'; slip2go_url: string;
   promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
   remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number; admin_code: string; last_cron: string | null;
+  change_customer: boolean; change_agent: boolean;   // ปุ่ม "เปลี่ยนเป็น…" ในการ์ดเตือน
 };
 type Data = {
   ready: boolean; owned: boolean; expires_at: string | null; buyUrl: string; error?: string; today?: string; webhookUrl?: string;
@@ -35,6 +37,8 @@ const tTh = (iso: string) => new Date(iso).toLocaleString('th-TH', { day: 'numer
 const baht = (n: number) => '฿' + n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
 const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+/** ราคาที่รายการนี้จ่าย: ตัวแทนใช้ราคาตัวแทน (ถ้าตั้งไว้) */
+const priceFor = (tier: Cust['tier'], p: Pkg) => (tier === 'agent' && p.agent_price !== null ? p.agent_price : p.price);
 
 async function call(body: Record<string, unknown>) {
   const r = await fetch('/api/manage/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -136,7 +140,7 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
 
   const shown = list.filter((c) => {
     const left = daysBetween(today, c.expires_on);
-    if (q && !`${c.customer_email} ${c.shop_email} ${c.line_name} ${c.link_code} ${c.note}`.toLowerCase().includes(q.toLowerCase())) return false;
+    if (q && !`${c.customer_email} ${c.shop_email} ${c.line_name} ${c.link_code} ${c.note} ${c.tier === 'agent' ? 'ตัวแทน' : 'ลูกค้า'}`.toLowerCase().includes(q.toLowerCase())) return false;
     if (filter === 'active') return c.status === 'active' && left >= 0 && !c.removed_at;
     if (filter === 'soon') return c.status === 'active' && left >= 0 && left <= s.remind_days;
     if (filter === 'late') return c.status === 'active' && (left < 0 || !!c.removed_at);
@@ -172,8 +176,9 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-sm font-bold text-gray-900 break-all">{c.customer_email}</div>
-            <div className="text-[11px] text-gray-500 mt-0.5">{c.kind === 'main' ? '👑 แอคหลัก' : `fam: ${c.shop_email || '—'}`} · {pkgName(c.package_id)} · ต่อแล้ว {c.renewed_count} ครั้ง{c.note ? ` · ${c.note}` : ''}</div>
+            <div className="text-[11px] text-gray-500 mt-0.5">{c.kind === 'main' ? '👑 แอคหลัก' : `fam: ${c.shop_email || '—'}`} · {pkgName(c.package_id)}{(() => { const p = pkgs.find((x) => x.id === c.package_id); return p ? ` ${baht(priceFor(c.tier, p))}` : ''; })()} · ต่อแล้ว {c.renewed_count} ครั้ง{c.note ? ` · ${c.note}` : ''}</div>
             <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {c.tier === 'agent' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700"><i className="fa-solid fa-handshake" /> ตัวแทน</span>}
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${left < 0 ? 'bg-red-100 text-red-700' : left <= s.remind_days ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
                 {left > 0 ? `หมด ${dTh(c.expires_on)} (อีก ${left} วัน)` : left === 0 ? 'หมดวันนี้' : `หมดแล้ว ${dTh(c.expires_on)} (${-left} วัน)`}</span>
               {c.line_user_id ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700"><i className="fa-brands fa-line" /> ผูกแล้ว {c.line_name}</span>
@@ -327,6 +332,7 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
     customer_email: c?.customer_email ?? '', shop_email: c?.shop_email ?? '', package_id: (c?.package_id ?? first?.id ?? null) as string | null,
     expires_on: c?.expires_on ?? addDays(today, first?.days ?? 30), note: c?.note ?? '',
     kind: (c?.kind ?? 'fam') as 'fam' | 'main',
+    tier: (c?.tier ?? 'customer') as 'customer' | 'agent',
   });
   const [busy, setBusy] = useState(false);
   const fams = [...famUse.entries()].sort((a, b) => a[1] - b[1]);
@@ -342,6 +348,15 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
   return (
     <Modal title={c ? 'แก้ไขลูกค้า' : 'เพิ่มลูกค้าต่อเมล'} onClose={onClose}>
       <div className="space-y-1.5"><label className={lbl}>{f.kind === 'main' ? 'เมลแอคหลัก' : 'เมลลูกค้า (เมลที่ต่อ)'}</label><input className={inp} type="email" value={f.customer_email} onChange={(e) => setF({ ...f, customer_email: e.target.value })} placeholder="customer@gmail.com" /></div>
+      <div className="space-y-1.5"><label className={lbl}>ลูกค้า / ตัวแทน</label>
+        <div className="grid grid-cols-2 gap-2">
+          {([['customer', 'ลูกค้า'], ['agent', 'ตัวแทน']] as const).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => setF({ ...f, tier: k })}
+              className={`text-xs font-bold px-3 py-2.5 rounded-xl border ${f.tier === k ? (k === 'agent' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-purple-500 bg-purple-50 text-purple-700') : 'border-gray-200 text-gray-600'}`}>{label}</button>
+          ))}
+        </div>
+        <p className="text-[10px] text-gray-400">{f.tier === 'agent' ? 'ตัวแทนจ่ายราคาตัวแทนของแพ็กเกจ (ตั้งในแท็บย่อย "แพ็กเกจ" · ไม่ได้ตั้ง = ราคาเดียวกับลูกค้า)' : 'ลูกค้าทั่วไปจ่ายราคาปกติของแพ็กเกจ'}</p>
+      </div>
       <div className="space-y-1.5"><label className={lbl}>ประเภท</label>
         <div className="grid grid-cols-2 gap-2">
           {([['fam', 'แฟม (อยู่ในเมลร้าน)'], ['main', 'แอคหลัก (ลูกค้าได้ทั้งบัญชี)']] as const).map(([k, label]) => (
@@ -360,7 +375,7 @@ function CustomerModal({ c, pkgs, famUse, famSize, today, onClose, onSaved, toas
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5"><label className={lbl}>แพ็กเกจ</label>
           <select className={inp} value={f.package_id ?? ''} onChange={(e) => setF({ ...f, package_id: e.target.value || null })}>
-            {pkgs.map((p) => <option key={p.id} value={p.id}>{p.name} {baht(p.price)}{p.active ? '' : ' (ปิด)'}</option>)}
+            {pkgs.map((p) => <option key={p.id} value={p.id}>{p.name} {baht(priceFor(f.tier, p))}{p.active ? '' : ' (ปิด)'}</option>)}
           </select></div>
         <div className="space-y-1.5"><label className={lbl}>วันหมดอายุ</label><input className={inp} type="date" value={f.expires_on} onChange={(e) => setF({ ...f, expires_on: e.target.value })} /></div>
       </div>
@@ -379,7 +394,7 @@ function RenewModal({ c, pkgs, today, onClose, onDone, toast }: { c: Cust; pkgs:
   return (
     <Modal title={`ต่อเอง — ${c.customer_email}`} onClose={onClose}>
       <p className="text-[11px] text-gray-500">ใช้เมื่อลูกค้าโอนนอกระบบ หรือแอดมินตรวจสลิปเอง · นับต่อจากวันหมดอายุ หรือนับจากวันนี้ถ้าหมดไปแล้ว</p>
-      <select className={inp} value={pid} onChange={(e) => setPid(e.target.value)}>{pkgs.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.days} วัน · {baht(x.price)}</option>)}</select>
+      <select className={inp} value={pid} onChange={(e) => setPid(e.target.value)}>{pkgs.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.days} วัน · {baht(priceFor(c.tier, x))}{c.tier === 'agent' ? ' (ตัวแทน)' : ''}</option>)}</select>
       {p && <p className="text-xs text-gray-700">ใช้ได้ถึง <b>{dTh(addDays(base, p.days))}</b></p>}
       {c.line_user_id && <label className="flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />แจ้งลูกค้าทาง LINE</label>}
       <button type="button" disabled={busy || !p} className={btn + ' w-full'} onClick={async () => {
@@ -394,7 +409,7 @@ function RenewModal({ c, pkgs, today, onClose, onDone, toast }: { c: Cust; pkgs:
 
 // ---------------------------------------------------------------- แพ็กเกจ
 function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<void>; toast: (t: string) => void }) {
-  const blank = { name: '', price: 59, days: 30, active: true, sort: 100 };
+  const blank = { name: '', price: 59, agent_price: null as number | null, days: 30, active: true, sort: 100 };
   const [nw, setNw] = useState(blank);
   const [rows, setRows] = useState(pkgs);
   useEffect(() => setRows(pkgs), [pkgs]);
@@ -405,10 +420,12 @@ function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<
   }
   const row = (p: typeof blank & { id?: string }, set: (v: typeof p) => void) => (
     <div className="grid grid-cols-12 gap-2 items-center">
-      <input className={inp + ' col-span-12 sm:col-span-4'} placeholder="ชื่อแพ็กเกจ (ขึ้นบนปุ่มใน LINE)" maxLength={40} value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} />
-      <label className="col-span-4 sm:col-span-2 text-[10px] text-gray-400">ราคา ฿<input className={inp} inputMode="decimal" value={p.price} onChange={(e) => set({ ...p, price: Number(e.target.value) || 0 })} /></label>
-      <label className="col-span-4 sm:col-span-2 text-[10px] text-gray-400">จำนวนวัน<input className={inp} inputMode="numeric" value={p.days} onChange={(e) => set({ ...p, days: Number(e.target.value) || 0 })} /></label>
-      <label className="col-span-4 sm:col-span-1 text-[10px] text-gray-400">ลำดับ<input className={inp} inputMode="numeric" value={p.sort} onChange={(e) => set({ ...p, sort: Number(e.target.value) || 0 })} /></label>
+      <input className={inp + ' col-span-12 sm:col-span-3'} placeholder="ชื่อแพ็กเกจ (ขึ้นบนปุ่มใน LINE)" maxLength={40} value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} />
+      <label className="col-span-3 sm:col-span-2 text-[10px] text-gray-400">ราคาลูกค้า ฿<input className={inp} inputMode="decimal" value={p.price} onChange={(e) => set({ ...p, price: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-3 sm:col-span-2 text-[10px] text-indigo-500">ราคาตัวแทน ฿<input className={inp} inputMode="decimal" placeholder="= ลูกค้า" value={p.agent_price ?? ''}
+        onChange={(e) => set({ ...p, agent_price: e.target.value.trim() === '' ? null : Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-3 sm:col-span-1 text-[10px] text-gray-400">วัน<input className={inp} inputMode="numeric" value={p.days} onChange={(e) => set({ ...p, days: Number(e.target.value) || 0 })} /></label>
+      <label className="col-span-3 sm:col-span-1 text-[10px] text-gray-400">ลำดับ<input className={inp} inputMode="numeric" value={p.sort} onChange={(e) => set({ ...p, sort: Number(e.target.value) || 0 })} /></label>
       <label className="col-span-6 sm:col-span-1 flex items-center gap-1 text-[11px] text-gray-600 pt-3"><input type="checkbox" checked={p.active} onChange={(e) => set({ ...p, active: e.target.checked })} />เปิด</label>
       <div className="col-span-6 sm:col-span-2 flex gap-1.5 justify-end pt-3">
         <button type="button" className={btnSm} onClick={() => save(p)}>{p.id ? 'บันทึก' : <><i className="fa-solid fa-plus" />เพิ่ม</>}</button>
@@ -419,7 +436,7 @@ function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<
   return (
     <div className={card}>
       <h3 className="text-sm font-extrabold text-gray-900">แพ็กเกจต่อเมล</h3>
-      <p className="text-[11px] text-gray-500">การ์ดเตือนแสดงแพ็กเดิมของลูกค้าก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม) · ตั้งชื่อสั้น ๆ เพราะขึ้นบนปุ่มใน LINE</p>
+      <p className="text-[11px] text-gray-500">การ์ดเตือนแสดงแพ็กเดิมของลูกค้าก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม · ปิดการเปลี่ยนแพ็กได้ในแท็บ &quot;ตั้งค่า LINE / รับเงิน&quot;) · ตั้งชื่อสั้น ๆ เพราะขึ้นบนปุ่มใน LINE · <b className="text-indigo-600">ราคาตัวแทน</b> = ราคาที่ลูกค้าประเภท &quot;ตัวแทน&quot; จ่าย (เว้นว่าง = ราคาเดียวกับลูกค้า)</p>
       <div className="space-y-3">{rows.map((p, i) => <div key={p.id} className="border-b border-gray-100 pb-3">{row(p, (v) => setRows(rows.map((x, j) => j === i ? { ...x, ...v } : x)))}</div>)}</div>
       <div className="rounded-2xl bg-gray-50 p-3">{row(nw, setNw)}</div>
     </div>
@@ -508,6 +525,19 @@ function SettingsCard({ data, reload, toast }: { data: Data; reload: () => Promi
           {field('receiver_account', 'ตรวจบัญชีผู้รับ (เลขบัญชีของร้าน)', { ph: '1848641592, 0813154812', hint: 'ใส่เลขบัญชี / เบอร์ที่รับเงิน คั่นด้วย , (ถ้าใส่พร้อมเพย์ด้านบนแล้ว ไม่ต้องใส่ซ้ำ)' })}
           {field('amount_extra', 'รับยอดเกินได้ (บาท)', { type: 'number', hint: 'เช่น โอนผ่าน Wallet +5 · ยอดน้อยกว่าที่ต้องโอนไม่ผ่านเสมอ' })}
         </div>}
+      </section>
+
+      <section className={card}>
+        <h3 className="text-sm font-extrabold text-gray-900"><i className="fa-solid fa-right-left text-indigo-500 mr-1" />เปลี่ยนแพ็กเกจในแชท</h3>
+        <p className="text-[11px] text-gray-500">เปิด = การ์ดเตือนมีปุ่ม &quot;เปลี่ยนเป็น…&quot; แพ็กอื่นด้วย · ปิด = ต่อแพ็กเดิมได้อย่างเดียว (ถ้ายังไม่มีแพ็กเดิม หรือแพ็กเดิมปิดขาย ลูกค้ายังเลือกแพ็กที่เปิดอยู่ได้)</p>
+        <div className="grid sm:grid-cols-2 gap-2">
+          {([['change_customer', 'ลูกค้า เปลี่ยนแพ็กเกจเองได้'], ['change_agent', 'ตัวแทน เปลี่ยนแพ็กเกจเองได้']] as const).map(([k, label]) => (
+            <label key={k} className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer ${f[k] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-gray-200 bg-gray-50 text-gray-500'}`}>
+              <span>{label}</span>
+              <span className="inline-flex items-center gap-1.5">{f[k] ? 'เปิด' : 'ปิด'}<input type="checkbox" className="accent-emerald-600 w-4 h-4" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /></span>
+            </label>
+          ))}
+        </div>
       </section>
 
       <section className={card}>

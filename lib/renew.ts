@@ -35,14 +35,17 @@ export type RenewSettings = {
   remind_days: number; remind_time: string; grace_days: number; late_fee: number; removed_fee: number; fam_size: number;
   admin_code: string; last_cron: string | null;
   messages: Record<string, string>;   // ข้อความที่ร้านแก้เอง (0046) · ว่าง = ข้อความตั้งต้น
+  change_customer: boolean; change_agent: boolean;   // การ์ดเตือนมีปุ่ม "เปลี่ยนเป็น…" ให้ลูกค้า / ตัวแทนไหม (0050 · ยังไม่รัน = เปิด)
 };
-export type Pkg = { id: string; name: string; price: number; days: number; active: boolean; sort: number };
+/** agent_price = ราคาตัวแทน (0050) · null = ราคาเดียวกับลูกค้า */
+export type Pkg = { id: string; name: string; price: number; agent_price: number | null; days: number; active: boolean; sort: number };
 export type Customer = {
   id: string; tenant_id: string; customer_email: string; shop_email: string; package_id: string | null;
   line_user_id: string | null; line_name: string; link_code: string; expires_on: string; note: string;
   status: 'active' | 'cancelled'; reminded_for: string | null; lapsed_for: string | null; removed_at: string | null;
   renewed_count: number; created_at: string; updated_at: string;
   kind?: 'fam' | 'main';   // fam = อยู่ในเมลร้าน · main = แอคหลัก (ลูกค้าได้ทั้งบัญชี) · ยังไม่รัน 0044 = fam
+  tier?: 'customer' | 'agent';   // ตัวแทนได้ราคาตัวแทน (0050) · ยังไม่รัน = ลูกค้า
 };
 /** รายการต่อในใบแจ้งยอดรวม (renew_payments.items · 0044) */
 export type PayItem = { customer_id: string; package_id: string | null; price: number; fee: number; readd: boolean };
@@ -95,7 +98,15 @@ export async function loadSettings(tenantId: string): Promise<RenewSettings | nu
     grace_days: Math.round(num(r.grace_days)), late_fee: num(r.late_fee), removed_fee: num(r.removed_fee), fam_size: Math.max(1, Math.round(num(r.fam_size)) || 5),
     admin_code: String(r.admin_code ?? ''), last_cron: (r.last_cron as string | null) ?? null,
     messages: await loadMessages(tenantId),
+    ...(await loadChangeFlags(tenantId)),
   };
+}
+
+/** เปิด/ปิดปุ่มเปลี่ยนแพ็กเกจ — อ่านแยก (ยังไม่รัน 0050 = เปิดทั้งสองกลุ่มเหมือนเดิม) */
+async function loadChangeFlags(tenantId: string): Promise<{ change_customer: boolean; change_agent: boolean }> {
+  const { data, error } = await admin().from('renew_settings').select('change_customer, change_agent').eq('tenant_id', tenantId).maybeSingle();
+  if (error || !data) return { change_customer: true, change_agent: true };
+  return { change_customer: data.change_customer !== false, change_agent: data.change_agent !== false };
 }
 
 /** ข้อความที่ร้านแก้เอง — อ่านแยก (ยังไม่รัน 0046 = ไม่มีคอลัมน์ → ใช้ข้อความตั้งต้นทั้งหมด ระบบไม่พัง) */
@@ -242,10 +253,17 @@ export function lineSignatureOk(raw: string, sig: string, secret: string): boole
 
 // ---------------------------------------------------------------- แพ็กเกจ / รายการ
 export async function packages(tenantId: string, onlyActive = false): Promise<Pkg[]> {
-  let q = admin().from('renew_packages').select('id, name, price, days, active, sort').eq('tenant_id', tenantId);
-  if (onlyActive) q = q.eq('active', true);
-  const { data } = await q.order('sort').order('created_at');
-  return ((data ?? []) as Pkg[]).map((p) => ({ ...p, price: Number(p.price) }));
+  const run = (cols: string) => {
+    let q = admin().from('renew_packages').select(cols).eq('tenant_id', tenantId);
+    if (onlyActive) q = q.eq('active', true);
+    return q.order('sort').order('created_at');
+  };
+  let { data, error } = await run('id, name, price, agent_price, days, active, sort');
+  if (error && /agent_price/.test(error.message)) ({ data } = await run('id, name, price, days, active, sort'));   // ยังไม่รัน 0050
+  return ((data ?? []) as unknown as Record<string, unknown>[]).map((p) => ({
+    ...(p as unknown as Pkg), price: Number(p.price),
+    agent_price: p.agent_price === null || p.agent_price === undefined || p.agent_price === '' ? null : Number(p.agent_price),
+  }));
 }
 
 export async function getCustomer(tenantId: string, id: string): Promise<Customer | null> {
@@ -279,11 +297,22 @@ export function feeOf(ctx: Ctx, c: Customer): { fee: number; why: string; readd:
   return { fee: 0, why: '', readd: false };
 }
 
-/** แพ็กเกจที่ลูกค้าเลือกต่อได้: แพ็กเดิมก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม) */
-export function choices(c: Customer, pkgs: Pkg[]): (Pkg & { current: boolean })[] {
-  const act = pkgs.filter((p) => p.active);
-  return [...act.filter((p) => p.id === c.package_id).map((p) => ({ ...p, current: true })),
-    ...act.filter((p) => p.id !== c.package_id).map((p) => ({ ...p, current: false }))].slice(0, 4);
+/** ตัวแทน / ลูกค้า — ราคาและสิทธิ์เปลี่ยนแพ็กเกจต่างกัน (0050) */
+export const isAgent = (c: Pick<Customer, 'tier'>) => c.tier === 'agent';
+/** ราคาต่อของรายการนี้: ตัวแทนใช้ราคาตัวแทน (ถ้าร้านตั้งไว้) */
+export const priceOf = (c: Pick<Customer, 'tier'>, p: Pkg) => (isAgent(c) && p.agent_price !== null ? p.agent_price : p.price);
+/** กลุ่มของลูกค้าคนนี้เปลี่ยนแพ็กเกจเองในแชทได้ไหม */
+export const canChange = (ctx: Ctx, c: Pick<Customer, 'tier'>) => (isAgent(c) ? ctx.s.change_agent : ctx.s.change_customer);
+
+/**
+ * แพ็กเกจที่ลูกค้าเลือกต่อได้: แพ็กเดิมก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม) · price = ราคาของกลุ่มนี้แล้ว
+ * ร้านปิด "เปลี่ยนแพ็กเกจ" ของกลุ่มนี้ = ต่อแพ็กเดิมได้อย่างเดียว (ยังไม่มีแพ็ก / แพ็กเดิมปิดขาย = ให้เลือกแพ็กที่เปิดอยู่)
+ */
+export function choices(ctx: Ctx, c: Customer, pkgs: Pkg[]): (Pkg & { current: boolean })[] {
+  const act = pkgs.filter((p) => p.active).map((p) => ({ ...p, price: priceOf(c, p) }));
+  const cur = act.filter((p) => p.id === c.package_id).map((p) => ({ ...p, current: true }));
+  if (!canChange(ctx, c) && cur.length) return cur;
+  return [...cur, ...act.filter((p) => p.id !== c.package_id).map((p) => ({ ...p, current: false }))].slice(0, 4);
 }
 
 /** เลื่อนวันหมดอายุ (จ่ายผ่าน LINE / แอดมินกด "ต่อเอง") — นับต่อจากวันหมดอายุ หรือจากวันนี้ถ้าหมดไปแล้ว */
@@ -352,7 +381,7 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: string): LineMsg {
         ...(late > 0 ? [line(`หากแจ้งต่อหลังจากนี้ +${baht(late)}`, { size: 'xs', color: '#8a8a8a' })] : []),
         ...(removed > 0 ? [line(`แจ้งหลังจาก${w.remove}แล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])];
 
-  const buttons: Record<string, unknown>[] = choices(c, pkgs).map((p) => {
+  const buttons: Record<string, unknown>[] = choices(ctx, c, pkgs).map((p) => {
     const total = p.price + f.fee;
     return {
       type: 'button', height: 'sm', style: p.current ? 'primary' : 'secondary', ...(p.current ? { color: '#ec4899' } : {}),
@@ -395,7 +424,7 @@ export const matchShortIds = <T extends Pick<Customer, 'id'>>(rows: T[], s: stri
 /** แต่ละเมลต่อด้วยแพ็กเดิม (ถ้ายังเปิดขาย ไม่งั้นแพ็กแรกที่เปิดอยู่) + ค่าธรรมเนียม · ไม่มีแพ็กเกจ = ข้าม */
 export function billLines(ctx: Ctx, rows: Customer[], pkgs: Pkg[]) {
   return rows.flatMap((c) => {
-    const pkg = choices(c, pkgs)[0];
+    const pkg = choices(ctx, c, pkgs)[0];
     if (!pkg) return [];
     const f = feeOf(ctx, c);
     return [{ c, pkg, fee: f, price: Math.round((pkg.price + f.fee) * 100) / 100 }];
@@ -434,7 +463,7 @@ export function billMessage(ctx: Ctx, rows: Customer[], pkgs: Pkg[], title = '�
         { type: 'button', style: 'primary', color: '#ec4899', height: 'sm',
           action: { type: 'postback', label: `ชำระทั้งหมด ${baht(total)}`.slice(0, 40), data: `a=rnall&r=${shortIds(lines.map((l) => l.c))}`, displayText: `ต่อทั้งหมด ${lines.length} รายการ ${baht(total)}` } },
         { type: 'button', style: 'secondary', height: 'sm',
-          action: { type: 'postback', label: 'ต่อทีละเมล / เปลี่ยนแพ็กเกจ', data: `a=one&r=${shortIds(lines.map((l) => l.c))}`, displayText: 'ต่อทีละเมล' } },
+          action: { type: 'postback', label: lines.some((l) => canChange(ctx, l.c)) ? 'ต่อทีละเมล / เปลี่ยนแพ็กเกจ' : 'ต่อทีละเมล', data: `a=one&r=${shortIds(lines.map((l) => l.c))}`, displayText: 'ต่อทีละเมล' } },
       ] },
     },
   };
