@@ -171,7 +171,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
           </div>
         )}
         {notice && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between shadow-sm">
+          // ลอยอยู่เหนือหน้าต่าง (modal z-50) — ข้อผิดพลาดตอนกดบันทึกในหน้าต่างเพิ่มอีเมล/แอป/API ต้องมองเห็น ไม่งั้นดูเหมือนกดปุ่มไม่ได้
+          <div role="status" className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[min(92vw,32rem)] gap-3 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between shadow-lg">
             <div className="flex items-center gap-2"><i className="fa-solid fa-circle-check text-emerald-500 text-base" /><span>{notice}</span></div>
             <button onClick={() => setNotice('')} className="text-emerald-500 hover:text-emerald-700"><i className="fa-solid fa-xmark" /></button>
           </div>
@@ -1055,7 +1056,8 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
     if (agent) { const bad = access ? accessProblem(pinType, access) : `กรุณากรอก${ACCESS_LABEL[pinType]}ให้ลูกค้า`; if (bad) { onErr(bad); return; } }
     setBusy(true);
     const r = await fetch('/api/manage/mailbox', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: access, access_type: pinType } : {}), app_id: appId || null }) });
+      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: access, access_type: pinType } : {}), app_id: appId || null }) }).catch(() => null);
+    if (!r) { setBusy(false); onErr('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่'); return; }
     const j = await r.json().catch(() => ({})); setBusy(false);
     if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
     onAdded(j.box as MBox, (j.account as MAcc | null) ?? null); onClose();
