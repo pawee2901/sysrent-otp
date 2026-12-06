@@ -145,6 +145,8 @@ const APP_ALIASES: [RegExp, string[]][] = [
   [/viu/i, ['viu']],
   [/iqiyi|爱奇艺/i, ['iqiyi', '爱奇艺']],
   [/wetv|tencent|腾讯/i, ['wetv', 'tencent', '腾讯']],
+  // TrueNow / TrueVisions ล็อกอินด้วยบัญชี TrueID — เมล OTP มาจาก TrueID ไม่มีคำว่า truenow
+  [/true\s*(now|id|visions?|digital)|trueid/i, ['trueid', 'truenow', 'truevisions', 'truecorp', 'true id']],
 ];
 
 /**
