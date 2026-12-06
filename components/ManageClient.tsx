@@ -731,6 +731,8 @@ function AppsTab({ list, setList, toast, openEdit, guides, openGuide, filters, o
   guides: Guides | null; openGuide: (a: MApp) => void; // null = แพ็กเกจจำกัดเมล (แก้หน้าร้านไม่ได้)
   filters: FilterState | null; openFilter: (a: MApp) => void;
 }) {
+  // ปุ่มบนการ์ดแอป: ไอคอน + ข้อความบรรทัดเดียว กว้างเท่ากัน (เดิมข้อความตัดหลายบรรทัด)
+  const appBtn = 'inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 h-8 px-2 rounded-lg border text-[11px] font-bold transition-colors';
   return (
     <div className="main-card rounded-3xl border border-gray-100 p-5 md:p-7 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
@@ -757,16 +759,18 @@ function AppsTab({ list, setList, toast, openEdit, guides, openGuide, filters, o
                   : <p className="text-[9px] text-gray-400 truncate">Keywords: {a.keywords || '-'}</p>; })()}
               </div>
             </div>
-            <div className="flex items-center justify-between pt-2 border-t border-black/5">
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${a.active ? 'text-emerald-600 bg-emerald-100/60' : 'text-rose-600 bg-rose-100/60'}`}>{a.active ? 'เปิดใช้งาน' : 'ปิดอยู่'}</span>
-              <div className="flex items-center gap-1">
-                {guides && <button onClick={() => openGuide(a)} title="หน้าแยกปัญหา: ลูกค้าเลือกปัญหาที่เจอ + อ่านวิธีแก้ ก่อนค้นหารหัส"
-                  className={`text-xs px-2.5 py-1 rounded-lg border font-semibold ${guides[a.id]?.on ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-list-check mr-1" />หน้าแยกปัญหา</button>}
-                {filters && <button onClick={() => openFilter(a)} title="ตัวกรองอีเมล: เลือกว่าลูกค้าเห็นเมลแบบไหน (เช่น เฉพาะรหัสเข้าสู่ระบบ)"
-                  className={`text-xs px-2.5 py-1 rounded-lg border font-semibold ${filters.apps[a.id] ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-filter mr-1" />ตัวกรอง</button>}
-                <button onClick={() => openEdit(a)} className="text-xs text-gray-600 hover:text-purple-700 bg-white hover:bg-gray-50 px-2.5 py-1 rounded-lg border border-gray-200 font-semibold"><i className="fa-solid fa-pen-to-square mr-1" />แก้ไข</button>
+            <div className="pt-3 border-t border-black/5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-bold px-2 py-0.5 rounded-full ${a.active ? 'text-emerald-600 bg-emerald-100/60' : 'text-rose-600 bg-rose-100/60'}`}><i className={`fa-solid fa-circle text-[6px]`} />{a.active ? 'เปิดใช้งาน' : 'ปิดอยู่'}</span>
                 <button onClick={async () => { if (!confirm(`ลบแอป "${a.name}"?`)) return; const r = await fetch(`/api/manage/app?id=${a.id}`, { method: 'DELETE' }); if (r.ok) { setList((l) => l.filter((x) => x.id !== a.id)); toast('ลบแล้ว'); } else toast('ลบไม่สำเร็จ'); }}
-                  className="text-xs text-rose-500 hover:text-rose-700 bg-white hover:bg-rose-50 px-2 py-1 rounded-lg border border-gray-200"><i className="fa-regular fa-trash-can" /></button>
+                  title="ลบแอป" aria-label={`ลบแอป ${a.name}`} className="w-7 h-7 flex items-center justify-center text-xs text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"><i className="fa-regular fa-trash-can" /></button>
+              </div>
+              <div className={`grid gap-1.5 ${guides || filters ? (guides && filters ? 'grid-cols-3' : 'grid-cols-2') : 'grid-cols-1'}`}>
+                {guides && <button onClick={() => openGuide(a)} title="หน้าแยกปัญหา: ลูกค้าเลือกปัญหาที่เจอ + อ่านวิธีแก้ ก่อนค้นหารหัส"
+                  className={`${appBtn} ${guides[a.id]?.on ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-list-check" /><span>แยกปัญหา</span></button>}
+                {filters && <button onClick={() => openFilter(a)} title="ตัวกรองอีเมล: เลือกว่าลูกค้าเห็นเมลแบบไหน (เช่น เฉพาะรหัสเข้าสู่ระบบ)"
+                  className={`${appBtn} ${filters.apps[a.id] ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-gray-600 bg-white border-gray-200 hover:bg-gray-50'}`}><i className="fa-solid fa-filter" /><span>ตัวกรอง</span></button>}
+                <button onClick={() => openEdit(a)} className={`${appBtn} text-gray-600 hover:text-purple-700 bg-white hover:bg-gray-50 border-gray-200`}><i className="fa-solid fa-pen-to-square" /><span>แก้ไข</span></button>
               </div>
             </div>
           </div>
