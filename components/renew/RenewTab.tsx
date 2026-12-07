@@ -459,15 +459,24 @@ function RenewModal({ c, pkgs, today, onClose, onDone, toast }: { c: Cust; pkgs:
   const [busy, setBusy] = useState(false);
   const p = pkgs.find((x) => x.id === pid);
   const base = c.expires_on > today ? c.expires_on : today;
+  const auto = p ? addDays(base, p.days) : '';
+  const [until, setUntil] = useState(auto);
+  useEffect(() => setUntil(auto), [auto]);   // เปลี่ยนแพ็กเกจ = คำนวณวันใหม่
+  const custom = !!until && until !== auto;
   return (
     <Modal title={`ต่อเอง — ${c.customer_email}`} onClose={onClose}>
       <p className="text-[11px] text-gray-500">ใช้เมื่อลูกค้าโอนนอกระบบ หรือแอดมินตรวจสลิปเอง · นับต่อจากวันหมดอายุ หรือนับจากวันนี้ถ้าหมดไปแล้ว</p>
       <select className={inp} value={pid} onChange={(e) => setPid(e.target.value)}>{pkgs.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.days} วัน · {baht(priceFor(c.tier, x))}{c.tier === 'agent' ? ' (ตัวแทน)' : ''}</option>)}</select>
-      {p && <p className="text-xs text-gray-700">ใช้ได้ถึง <b>{dTh(addDays(base, p.days))}</b></p>}
+      {p && <div className="space-y-1.5">
+        <label className={lbl}>ใช้ได้ถึงวันที่ (วัน / เดือน / ปี)</label>
+        <input type="date" className={inp} value={until} onChange={(e) => setUntil(e.target.value)} />
+        <p className="text-xs text-gray-700">ใช้ได้ถึง <b>{until ? dTh(until) : '-'}</b>
+          {custom && <> · <button type="button" className="text-violet-600 underline" onClick={() => setUntil(auto)}>ใช้วันตามแพ็กเกจ ({dTh(auto)})</button></>}</p>
+      </div>}
       {c.line_user_id && <label className="flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />แจ้งลูกค้าทาง LINE</label>}
-      <button type="button" disabled={busy || !p} className={btn + ' w-full'} onClick={async () => {
+      <button type="button" disabled={busy || !p || !until} className={btn + ' w-full'} onClick={async () => {
         setBusy(true);
-        const r = await call({ action: 'cust_op', id: c.id, op: 'renew', package_id: pid, notify });
+        const r = await call({ action: 'cust_op', id: c.id, op: 'renew', package_id: pid, notify, ...(custom ? { until } : {}) });
         setBusy(false);
         if (r.ok) onDone(String(r.until)); else toast(r.error ?? 'ไม่สำเร็จ');
       }}>ต่ออายุ</button>

@@ -382,9 +382,9 @@ export function choices(ctx: Ctx, c: Customer, pkgs: Pkg[]): (Pkg & { current: b
 }
 
 /** เลื่อนวันหมดอายุ (จ่ายผ่าน LINE / แอดมินกด "ต่อเอง") — นับต่อจากวันหมดอายุ หรือจากวันนี้ถ้าหมดไปแล้ว */
-export async function extend(ctx: Ctx, c: Customer, packageId: string | null, days: number): Promise<string> {
+export async function extend(ctx: Ctx, c: Customer, packageId: string | null, days: number, until?: string): Promise<string> {
   const base = c.expires_on > todayTh() ? c.expires_on : todayTh();
-  const exp = addDays(base, days);
+  const exp = until ?? addDays(base, days);   // until = แอดมินกำหนดวันหมดอายุเอง (YYYY-MM-DD)
   await admin().from('renew_customers').update({
     expires_on: exp, package_id: packageId ?? c.package_id, renewed_count: c.renewed_count + 1,
     reminded_for: null, lapsed_for: null, removed_at: null, status: 'active', updated_at: new Date().toISOString(),

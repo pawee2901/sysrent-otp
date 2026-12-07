@@ -66,7 +66,7 @@ const schema = z.discriminatedUnion('action', [
     size: z.number().int().min(0).max(50).default(0), note: z.string().trim().max(200).default(''),
   }),
   z.object({ action: z.literal('fam_delete'), id: z.string().regex(/^[a-z0-9]{6,24}$/i) }),
-  z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional() }),
+  z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional(), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
   z.object({ action: z.literal('pay_confirm'), id: uuid }),
   z.object({ action: z.literal('pay_reject'), id: uuid }),
 ]);
@@ -255,7 +255,7 @@ export async function POST(req: Request) {
       const { error } = await db.from('renew_customers').delete().eq('id', d.id).eq('tenant_id', t.id);
       return error ? err('ลบไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
     }
-    case 'cust_op': return custOp(ctx, d.id, d.op, d.package_id ?? null, d.notify ?? true);
+    case 'cust_op': return custOp(ctx, d.id, d.op, d.package_id ?? null, d.notify ?? true, d.until);
     case 'pay_confirm': {
       const r = await confirmPayment(ctx, d.id);
       return r.ok ? NextResponse.json({ ok: true, until: r.until }) : err(r.error);
@@ -268,7 +268,7 @@ export async function POST(req: Request) {
   }
 }
 
-async function custOp(ctx: Ctx, id: string, op: string, packageId: string | null, notify: boolean) {
+async function custOp(ctx: Ctx, id: string, op: string, packageId: string | null, notify: boolean, untilDate?: string) {
   const db = admin();
   const c = await getCustomer(ctx.shop.id, id);
   if (!c) return err('ไม่พบลูกค้า', 404);
@@ -279,7 +279,8 @@ async function custOp(ctx: Ctx, id: string, op: string, packageId: string | null
     const pkgs = await packages(ctx.shop.id);
     const pkg = pkgs.find((p) => p.id === (packageId ?? c.package_id));
     if (!pkg) return err('เลือกแพ็กเกจที่จะต่อก่อน');
-    const until = await extend(ctx, c, pkg.id, pkg.days);
+    if (untilDate && isNaN(Date.parse(untilDate + 'T00:00:00Z'))) return err('วันที่ไม่ถูกต้อง');
+    const until = await extend(ctx, c, pkg.id, pkg.days, untilDate);
     await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).in('status', ['pending', 'slip']);
     await log(ctx, '🔁 แอดมินต่อเอง', [`เมลลูกค้า: ${c.customer_email}`, `แพ็กเกจ: ${pkg.name}`, `ใช้ได้ถึง ${dateTh(until)}`]);
     if (notify && c.line_user_id) await linePush(ctx, c.line_user_id, [lineText(renewedText(ctx, c, until, !!c.removed_at, pkg.name))]);
