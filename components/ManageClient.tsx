@@ -26,10 +26,14 @@ type MTenant = { shop_name: string; logo_path: string | null; theme_color: strin
 
 const HEX = /^#[0-9a-f]{6}$/i;
 type Tab = 'imap' | 'apps' | 'api' | 'addons' | 'renew';
+/** ชนิดอีเมลที่เพิ่มผ่านฟอร์ม · totp = บัญชีที่มีแค่คีย์ 2 ชั้น (Authenticator) ไม่มีรหัสเข้ากล่องเมล */
+type AddKind = 'gmail' | 'maily' | 'totp';
 const isGraph = (b: MBox) => b.provider === 'graph';
 const isHotmail = (b: MBox) => isGraph(b) || /office365|outlook|hotmail|live/i.test(b.host);
 const isMaily = (b: MBox) => b.provider === 'maily';
-const BOX_ICON = (b: MBox) => isMaily(b) ? { ic: 'fa-solid fa-inbox', cls: 'bg-purple-50 text-purple-600' }
+const isTotp = (b: MBox) => b.provider === 'totp';
+const BOX_ICON = (b: MBox) => isTotp(b) ? { ic: 'fa-solid fa-shield-halved', cls: 'bg-emerald-50 text-emerald-600' }
+  : isMaily(b) ? { ic: 'fa-solid fa-inbox', cls: 'bg-purple-50 text-purple-600' }
   : isHotmail(b) ? { ic: 'fa-brands fa-microsoft', cls: 'bg-sky-50 text-sky-600' } : { ic: 'fa-brands fa-google', cls: 'bg-red-50 text-red-500' };
 /** วิดีโอสอนเชื่อมอีเมล (ไฟล์ใน Google Drive ของ SysRent — แชร์แบบทุกคนที่มีลิงก์ดูได้) */
 const EMAIL_GUIDE_VIDEO = '1__RVWvpQXg_7OAqAQ_IeuAsX4lICgCke';
@@ -82,12 +86,13 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
   const toast = (text: string) => { setNotice(text); setTimeout(() => setNotice(''), 3500); };
 
   // modals
-  const [emailModal, setEmailModal] = useState<null | 'gmail' | 'maily'>(null);
+  const [emailModal, setEmailModal] = useState<null | AddKind>(null);
   const [appModal, setAppModal] = useState<null | MApp | 'new'>(null);
   const [guides, setGuides] = useState<Guides>(guidesInit);
   const [guideApp, setGuideApp] = useState<MApp | null>(null);
   const [filters, setFilters] = useState<FilterState>(filtersInit);
   const [filterApp, setFilterApp] = useState<MApp | null>(null);
+  const [forwardOpen, setForwardOpen] = useState(false);   // หน้าต่างส่งต่อ Gmail (การ์ดข้าง Gmail)
   const [apiModal, setApiModal] = useState<null | MApi | 'new'>(null);
   const [guide, setGuide] = useState(false);
   const [pinModal, setPinModal] = useState<PinTarget | null>(null);
@@ -188,8 +193,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
           </div>
         )}
         {tab === 'imap' && <MailboxTab agent={agent} pinOff={pinOff} screenCounts={screenCounts} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
-          openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
-        {tab === 'imap' && !mailLimit && !demo && <ForwardCard boxes={mboxes} agent={agent} toast={toast}
+          openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} openForward={mailLimit || demo ? null : () => setForwardOpen(true)} />}
+        {forwardOpen && <ForwardCard onClose={() => setForwardOpen(false)} boxes={mboxes} agent={agent} toast={toast}
           onAccount={(a) => { const acc = a as MAcc; setAccList((l) => [...l.filter((x) => x.id !== acc.id), acc]); }}
           accessField={(v, set) => <AccessInput type={v.type} value={v.value} onType={(t) => set((x) => ({ ...x, type: t }))} onValue={(val) => set((x) => ({ ...x, value: val }))} />} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
@@ -200,7 +205,8 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
 
       {/* MODALS */}
       {emailModal && <EmailModal agent={agent} kind={emailModal} apps={mailLimit ? [] : list} onClose={() => setEmailModal(null)} onErr={toast} onGuide={() => setGuide(true)}
-        onAdded={(b, a) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]); toast(a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
+        onAdded={(b, a, now) => { setMboxes((l) => [...l, b]); if (a) setAccList((l) => [...l.filter((x) => x.id !== a.id), a]);
+          toast(now ? `เพิ่มบัญชีรหัส 2 ชั้นแล้ว — รหัสตอนนี้ ${now} (ตรงกับแอป Authenticator = คีย์ถูก)` : a ? 'เพิ่มอีเมลพร้อมรหัส 4 หลักเรียบร้อยแล้ว' : 'เพิ่มอีเมลเรียบร้อยแล้ว'); }} />}
       {filterApp && <FilterManager app={filterApp} initial={filters} toast={toast} onClose={() => setFilterApp(null)} onSaved={setFilters} />}
       {guideApp && <GuideEditor app={guideApp} initial={guides[guideApp.id] ?? null} toast={toast} onClose={() => setGuideApp(null)}
         onSaved={(g) => setGuides((m) => { const n = { ...m }; if (g) n[guideApp.id] = g; else delete n[guideApp.id]; return n; })} />}
@@ -225,10 +231,11 @@ async function patchAcc(id: string, fields: Partial<MAcc>): Promise<{ item?: MAc
 type Row = { box: MBox; acc: MAcc | null };
 
 /* ---------- TAB 1: อีเมลของร้าน (Gmail + Hotmail) พร้อมรหัส 4 หลักในแถวเดียวกัน ---------- */
-function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router }: {
+function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMailsUrl, boxes, setBoxes, accs, setAccs, apps: allApps, toast, msReady, hasMaily, openAdd: openModal, openPin, router, openForward }: {
   agent: boolean; pinOff: boolean; screenCounts: Record<string, number>; mailLimit: number | null; buyMailsUrl: string; boxes: MBox[]; setBoxes: React.Dispatch<React.SetStateAction<MBox[]>>; accs: MAcc[]; setAccs: React.Dispatch<React.SetStateAction<MAcc[]>>;
-  apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: 'gmail' | 'maily') => void; openPin: (t: PinTarget) => void;
+  apps: MApp[]; toast: (t: string) => void; msReady: boolean; hasMaily: boolean; openAdd: (k: AddKind) => void; openPin: (t: PinTarget) => void;
   router: ReturnType<typeof useRouter>;
+  openForward: (() => void) | null;   // การ์ด "ส่งต่อ Gmail" — null = ไม่มีให้ใช้ (แพ็กเกจจำกัดเมล)
 }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
@@ -249,7 +256,7 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
   const apps = mailLimit ? [] : allApps;
   const full = !!mailLimit && boxes.length >= mailLimit;
   const overQuota = (b: MBox) => !!mailLimit && boxes.indexOf(b) >= mailLimit;
-  const openAdd = (k: 'gmail' | 'maily') => { if (full) toast(MS_MSG.limit); else openModal(k); };
+  const openAdd = (k: AddKind) => { if (full) toast(MS_MSG.limit); else openModal(k); };
   const appIds = useMemo(() => new Set(apps.map((a) => a.id)), [apps]);
   const isNetflixApp = (id: string | null | undefined) => { const a = id ? apps.find((x) => x.id === id) : undefined; return !!a && /netflix/i.test(`${a.name} ${a.keywords ?? ''}`); };
   const rows = useMemo<Row[]>(() => {
@@ -265,7 +272,8 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
 
   const match = (r: Row, f: string) => {
     if (f === '__all') return true;
-    if (f === '__gmail') return !isHotmail(r.box) && !isMaily(r.box);
+    if (f === '__gmail') return !isHotmail(r.box) && !isMaily(r.box) && !isTotp(r.box);
+    if (f === '__totp') return isTotp(r.box);
     if (f === '__maily') return isMaily(r.box);
     if (f === '__hotmail') return isHotmail(r.box);
     if (f === '__broken') return r.box.ms_status === 'broken';
@@ -379,8 +387,8 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
           </div>
         )}
 
-        {/* ปุ่มเพิ่มอีเมลของแต่ละแบบ — 3 กล่องแถวเดียวกันทุกขนาดจอ */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        {/* ปุ่มเพิ่มอีเมลของแต่ละแบบ — มือถือ 2 คอลัมน์ · จอใหญ่ทุกกล่องแถวเดียว */}
+        <div className={`grid grid-cols-2 gap-2 sm:gap-3 ${openForward ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'}`}>
           <button type="button" onClick={() => openAdd('gmail')}
             className="relative bg-white hover:bg-red-50/40 border border-gray-200 hover:border-red-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
             <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-red-50 text-red-500 flex items-center justify-center text-lg"><i className="fa-brands fa-google" /></span>
@@ -388,6 +396,14 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">อีเมล + App Password</span>
             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
+          {/* ส่งต่อ Gmail: หลายบัญชีส่งต่อเข้ากล่องรับรหัสกล่องเดียว (ไม่ต้องใช้ App Password ทุกบัญชี) */}
+          {openForward && <button type="button" onClick={openForward}
+            className="relative bg-white hover:bg-sky-50/40 border border-gray-200 hover:border-sky-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
+            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg"><i className="fa-solid fa-share-from-square" /></span>
+            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">ส่งต่อ Gmail</span>
+            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">หลายบัญชีเข้ากล่องเดียว</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+          </button>}
           <a href="/api/manage/microsoft/connect" aria-disabled={!msReady}
             onClick={(e) => { if (!msReady || full) { e.preventDefault(); toast(full ? MS_MSG.limit : MS_MSG.missing_config); } }}
             className={`relative bg-white border border-gray-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all ${msReady ? 'hover:bg-sky-50/40 hover:border-sky-200' : 'opacity-60 cursor-not-allowed'}`}>
@@ -404,6 +420,14 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
             <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Maily</span>
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{hasMaily ? 'ใช้ Token ในหน้า API' : 'ใส่ Token ในหน้า API ก่อน'}</span>
             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+          </button>
+          {/* บัญชีที่ต้นทางให้แค่อีเมล + รหัสผ่าน + คีย์ 2 ชั้น (ไม่มีรหัสเข้ากล่องเมล) → ระบบสร้างรหัส Authenticator ให้ลูกค้าเอง */}
+          <button type="button" onClick={() => openAdd('totp')}
+            className="relative bg-white hover:bg-emerald-50/40 border border-gray-200 hover:border-emerald-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
+            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg"><i className="fa-solid fa-shield-halved" /></span>
+            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">รหัส 2 ชั้น</span>
+            <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">คีย์ Authenticator ไม่ต้องใช้รหัสเมล</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
         </div>
 
@@ -478,6 +502,7 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
           {chip('__gmail', 'Gmail')}
           {chip('__hotmail', 'Hotmail')}
           {chip('__maily', 'Maily')}
+          {rows.some((r) => isTotp(r.box)) && chip('__totp', 'รหัส 2 ชั้น')}
           {rows.some((r) => r.box.ms_status === 'broken') && chip('__broken', 'ต้องเชื่อมใหม่', true)}
           {apps.map((a) => chip(a.id, a.name))}
           {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
@@ -1055,41 +1080,52 @@ function Modal({ title, icon, onClose, children }: { title: string; icon: string
   );
 }
 
-function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { agent: boolean; kind: 'gmail' | 'maily'; apps: MApp[]; onClose: () => void; onAdded: (b: MBox, a: MAcc | null) => void; onErr: (t: string) => void; onGuide: () => void }) {
+function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { agent: boolean; kind: AddKind; apps: MApp[]; onClose: () => void; onAdded: (b: MBox, a: MAcc | null, now?: string) => void; onErr: (t: string) => void; onGuide: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState(randomPin);
   const [pinType, setPinType] = useState<AccessType>('pin');
   const [appId, setAppId] = useState('');
   const [mailyPin, setMailyPin] = useState('');
+  const [totpKey, setTotpKey] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const maily = kind === 'maily';
+    const totp = kind === 'totp';
+    if (totp && !totpKey.trim()) { onErr('วางคีย์รหัส 2 ชั้นของบัญชีนี้ก่อนค่ะ'); return; }
     if (maily && mailyPin && mailyPin.length !== 6) { onErr('PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลักค่ะ'); return; }
-    if (!email.trim() || (!maily && password.trim().length < 4)) { onErr(maily ? 'กรอกอีเมล' : 'กรอกอีเมลและ App Password'); return; }
+    if (!email.trim() || (!maily && !totp && password.trim().length < 4)) { onErr(maily || totp ? 'กรอกอีเมล' : 'กรอกอีเมลและ App Password'); return; }
     const access = normalizeAccess(pinType, pin);
     if (agent) { const bad = access ? accessProblem(pinType, access) : `กรุณากรอก${ACCESS_LABEL[pinType]}ให้ลูกค้า`; if (bad) { onErr(bad); return; } }
     setBusy(true);
     const r = await fetch('/api/manage/mailbox', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, provider: kind, password: maily ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(agent ? { access_pin: access, access_type: pinType } : {}), app_id: appId || null }) }).catch(() => null);
+      body: JSON.stringify({ email, provider: kind, password: maily || totp ? undefined : password, ...(maily && mailyPin ? { maily_pin: mailyPin } : {}), ...(totp ? { totp: totpKey } : {}), ...(agent ? { access_pin: access, access_type: pinType } : {}), app_id: appId || null }) }).catch(() => null);
     if (!r) { setBusy(false); onErr('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่'); return; }
     const j = await r.json().catch(() => ({})); setBusy(false);
     if (!r.ok) { onErr(j.error ?? 'บันทึกไม่สำเร็จ'); return; }
-    onAdded(j.box as MBox, (j.account as MAcc | null) ?? null); onClose();
+    onAdded(j.box as MBox, (j.account as MAcc | null) ?? null, typeof j.now === 'string' ? j.now : undefined); onClose();
   }
   return (
-    <Modal title={kind === 'maily' ? 'เพิ่มอีเมล Maily.space' : 'เพิ่มอีเมล Gmail'} icon={kind === 'maily' ? 'fa-solid fa-inbox' : 'fa-brands fa-google'} onClose={onClose}>
+    <Modal title={kind === 'maily' ? 'เพิ่มอีเมล Maily.space' : kind === 'totp' ? 'เพิ่มบัญชีรหัส 2 ชั้น (Authenticator)' : 'เพิ่มอีเมล Gmail'}
+      icon={kind === 'maily' ? 'fa-solid fa-inbox' : kind === 'totp' ? 'fa-solid fa-shield-halved' : 'fa-brands fa-google'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">
           <label className="text-xs font-bold text-gray-700">ที่อยู่อีเมล (Email Address)</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder={kind === 'maily' ? 'เช่น shop01@lico.moe' : 'เช่น example@gmail.com'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" />
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder={kind === 'maily' ? 'เช่น shop01@lico.moe' : kind === 'totp' ? 'อีเมลที่ใช้ล็อกอินแอป เช่น example@gmail.com' : 'เช่น example@gmail.com'} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs focus:ring-2 focus:ring-purple-600 outline-none" />
           {kind === 'maily' && <p className="text-[10px] text-gray-400">* ใช้ได้กับ @lico.moe, @rdcw.plus, @gooddaymail.com · ระบบอ่านด้วย Token ของ Maily ที่ใส่ในหน้า ตั้งค่า API</p>}
         </div>
         {kind === 'maily' && <div className="space-y-1.5">
           <label className="text-xs font-bold text-gray-700">PIN กล่อง Maily (6 หลัก) <span className="text-gray-400 font-medium">— ถ้าตั้งไว้ใน maily.space</span></label>
           <input type="password" value={mailyPin} inputMode="numeric" maxLength={6} autoComplete="new-password" onChange={(e) => setMailyPin(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="เช่น 123456" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-mono tracking-[0.3em] focus:ring-2 focus:ring-purple-600 outline-none" />
           <p className="text-[10px] text-gray-400">* กล่องที่ตั้ง PIN ไว้ต้องใส่ ไม่งั้น Maily จะไม่ให้อ่านเมล · ใส่ PIN แล้วไม่ต้องมี Token ก็อ่านได้ · เก็บแบบเข้ารหัส</p>
+        </div>}
+        {kind === 'totp' && <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-700">คีย์รหัส 2 ชั้น (Secret key)</label>
+          <textarea value={totpKey} onChange={(e) => setTotpKey(e.target.value)} rows={2} spellCheck={false} autoComplete="off"
+            placeholder="เช่น JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP หรือ otpauth://totp/..."
+            className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:ring-2 focus:ring-emerald-600 outline-none resize-none" />
+          <p className="text-[10px] text-gray-400">* คีย์ที่ต้นทางให้มาพร้อมบัญชี (ตัวเดียวกับที่ใส่ในแอป Google Authenticator แบบ "ป้อนคีย์การตั้งค่า") · ไม่ต้องใช้รหัสเข้ากล่องเมล · ลูกค้ากรอกอีเมลนี้แล้วได้เลข 6 หลักทันที · คีย์เก็บแบบเข้ารหัส</p>
         </div>}
         {kind === 'gmail' && <div className="space-y-1.5">
           <label className="text-xs font-bold text-gray-700">App Password (รหัสผ่านแอป 16 หลัก)</label>
@@ -1109,7 +1145,7 @@ function EmailModal({ agent, kind, apps, onClose, onAdded, onErr, onGuide }: { a
             </select>
           </div>}
         </div>
-        <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ` + ${ACCESS_LABEL[pinType]}` : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : ''}</p>
+        <p className="text-[10px] text-gray-400">ลูกค้ากรอกอีเมลนี้{agent ? ` + ${ACCESS_LABEL[pinType]}` : ''} ในหน้า OTP เพื่อกดขอรหัส{kind === 'gmail' ? ' · App Password เก็บแบบเข้ารหัส ลูกค้าไม่เห็น' : kind === 'totp' ? ' · ลูกค้าเห็นแค่เลข 6 หลัก ไม่เห็นคีย์' : ''}</p>
         <div className="pt-2 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl">ยกเลิก</button>
           <button type="submit" disabled={busy} className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm">{busy ? 'กำลังบันทึก…' : 'บันทึกอีเมล'}</button>

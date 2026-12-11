@@ -7,10 +7,25 @@ import { extractOtp, stripHtml } from '@/lib/otp-extract';
 import { GraphAuthError, graphRecent, markGraphBox, tenantMsApp } from '@/lib/msgraph';
 import { filterAllows, type MailFilter } from '@/lib/otp-filters';
 import { cleanToken, cloudRunRecent, cloudRunUrlOk, isMailyEmail, mailyRecent } from '@/lib/otp-sources';
+import { deserializeTotp, totpHtml, totpNow } from '@/lib/totp';
 
 /** อ่านกล่องอีเมลไม่ได้ (รหัสผ่าน/การเชื่อมต่อ Microsoft หมดอายุ ฯลฯ) */
 export class MailboxError extends Error {
-  constructor(public kind: 'graph' | 'imap' | 'maily', public mailbox: string, detail: string) { super(detail); }
+  constructor(public kind: 'graph' | 'imap' | 'maily' | 'totp', public mailbox: string, detail: string) { super(detail); }
+}
+
+/** กล่อง provider 'totp' (บัญชีที่มีแค่คีย์ 2 ชั้น ไม่มีรหัสเข้ากล่องเมล) → รหัส Authenticator ของตอนนี้ · คีย์ใช้ไม่ได้ → MailboxError */
+function totpHit(box: Pick<Box, 'email' | 'pass_enc'>): OtpHit {
+  let cfg = null;
+  try { cfg = box.pass_enc ? deserializeTotp(decryptSecret(box.pass_enc)) : null; } catch { cfg = null; }
+  if (!cfg) throw new MailboxError('totp', box.email, 'คีย์รหัส 2 ชั้นใช้ไม่ได้ (ถอดรหัสไม่ได้ / ยังไม่ได้ใส่)');
+  const t = totpNow(cfg);
+  return {
+    code: t.code, link: null, from: 'Authenticator', subject: 'รหัสยืนยัน 2 ชั้น (Authenticator)',
+    date: t.start.toISOString(), mailbox: box.email,
+    preview: `รหัสยืนยัน 2 ชั้น ${t.code} ใช้ได้อีกประมาณ ${t.left} วินาที`,
+    html: totpHtml(t.code, t.left, cfg.period, t.expires),
+  };
 }
 
 export type OtpHit = {
@@ -37,6 +52,11 @@ export async function boxInbox(tenantId: string, boxId: string, max = 15, days =
   const { data: b } = await db.from('otp_mailboxes').select('id, email, host, port, pass_enc, provider, refresh_enc').eq('id', boxId).eq('tenant_id', tenantId).maybeSingle();
   const box = b as Box | null;
   if (!box) return [];
+  // รหัส 2 ชั้น: ไม่มีกล่องเมลจริง → แสดงรหัสตอนนี้ ให้แอดมินเทียบกับแอป Authenticator
+  if (box.provider === 'totp') {
+    const h = totpHit(box);
+    return [{ from: h.from, subject: h.subject, date: h.date, to: [box.email], code: h.code, html: h.html }];
+  }
   const since = new Date(Date.now() - days * 86_400_000);
   const out: Mail[] = [];
   try {
@@ -103,7 +123,11 @@ export async function fetchOtps(opts: {
   const account = opts.account.trim().toLowerCase();
   // กล่องที่เป็นอีเมลเดียวกับบัญชีลูกค้า → อ่านกล่องนั้นอย่างเดียว (เร็วและแม่นที่สุด)
   const own = all.filter((b) => b.email.toLowerCase() === account);
-  const list = own.length || opts.limit ? own : [...all];
+  // บัญชีรหัส 2 ชั้น (Authenticator): คำนวณรหัสเลย ไม่ต้องอ่านเมล · ไม่ผ่านตัวกรองคำค้น (หมวดแอปตรวจที่ API แล้ว)
+  const totp = own.find((b) => b.provider === 'totp');
+  if (totp) return [totpHit(totp)];
+  // กล่อง 2 ชั้นไม่มีเมลให้สแกน → ไม่นับเป็นกล่องกลาง
+  const list = own.length || opts.limit ? own : all.filter((b) => b.provider !== 'totp');
   // อีเมลโดเมน Maily ที่ร้านไม่ได้เพิ่มเป็นกล่อง แต่มี token → อ่านกล่องนั้นตรง ๆ ได้
   if (!own.length && !opts.limit && isMailyEmail(account) && mailyTokens.length) {
     list.push({ id: '', email: account, host: 'api.maily.space', port: 443, pass_enc: null, provider: 'maily', refresh_enc: null });

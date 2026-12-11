@@ -17,6 +17,7 @@ export async function GET(req: Request) {
     const why = e instanceof MailboxError
       ? e.kind === 'graph' ? 'อ่านกล่อง Hotmail ไม่ได้ — กด "เชื่อมใหม่" ที่การ์ดอีเมลนี้'
         : e.kind === 'maily' ? 'อ่านกล่อง Maily ไม่ได้ — ตรวจ Token ในแท็บ ตั้งค่า API'
+        : e.kind === 'totp' ? 'คีย์รหัส 2 ชั้นใช้ไม่ได้ — กด "แก้ไขคีย์ 2 ชั้น" แล้ววางคีย์ใหม่'
           : 'อ่านกล่อง Gmail ไม่ได้ — App Password อาจเปลี่ยน กด "แก้ไขรหัสผ่าน"'
       : 'เชื่อมต่อกล่องอีเมลไม่ได้ กรุณาลองใหม่';
     console.error('[inbox]', (e as Error).message);

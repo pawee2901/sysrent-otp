@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
  * แถวใต้อีเมลในแท็บอีเมล (หลังบ้านร้าน)
  *  - กล่องข้อความ: เปิดดูเมลล่าสุดทั้งหมดที่เข้ากล่องนี้ (เหมือนกล่องอีเมล) ในหลังบ้าน
  *  - เปลี่ยน App Password ของกล่อง Gmail/IMAP โดยไม่ต้องลบแล้วเพิ่มใหม่ (ระบบลองล็อกอินก่อนบันทึก)
+ *  - บัญชีรหัส 2 ชั้น: เปลี่ยนคีย์ Authenticator
  */
 type Box = { id: string; email: string; provider?: string };
 
@@ -22,30 +23,32 @@ export function MailboxExtras({ box, toast }: { box: Box; toast: (t: string) => 
   const [mode, setMode] = useState<'' | 'pass'>('');
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
-  const imap = box.provider !== 'graph' && box.provider !== 'maily';
+  const totp = box.provider === 'totp';
+  const imap = box.provider !== 'graph' && box.provider !== 'maily' && !totp;
 
   async function savePass() {
-    if (pw.trim().length < 4) { toast('กรอก App Password ใหม่ก่อน'); return; }
+    if (totp ? !pw.trim() : pw.trim().length < 4) { toast(totp ? 'วางคีย์รหัส 2 ชั้นใหม่ก่อน' : 'กรอก App Password ใหม่ก่อน'); return; }
     setBusy(true);
-    const { error } = await patch({ id: box.id, password: pw });
+    const { j, error } = await patch(totp ? { id: box.id, totp: pw } : { id: box.id, password: pw });
     setBusy(false);
     if (error) { toast(error); return; }
-    setPw(''); setMode(''); toast('เปลี่ยนรหัสผ่านเรียบร้อย — ระบบล็อกอินด้วยรหัสใหม่ผ่านแล้ว');
+    setPw(''); setMode('');
+    toast(totp ? `เปลี่ยนคีย์แล้ว — รหัสตอนนี้ ${j?.now ?? '-'} (ตรงกับแอป Authenticator = คีย์ถูก)` : 'เปลี่ยนรหัสผ่านเรียบร้อย — ระบบล็อกอินด้วยรหัสใหม่ผ่านแล้ว');
   }
 
-  if (!imap) return null;   // Hotmail / Maily ไม่มี App Password
+  if (!imap && !totp) return null;   // Hotmail / Maily ไม่มี App Password
   return (
     <div className="space-y-1.5">
       {mode === 'pass' && (
         <div className="space-y-1.5 rounded-lg bg-gray-50 p-2">
           <input type="password" value={pw} autoFocus autoComplete="new-password" onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') savePass(); }}
-            placeholder="App Password ใหม่ (16 ตัว)" aria-label={`App Password ใหม่ของ ${box.email}`}
+            placeholder={totp ? 'คีย์รหัส 2 ชั้นใหม่ หรือ otpauth://totp/...' : 'App Password ใหม่ (16 ตัว)'} aria-label={`${totp ? 'คีย์รหัส 2 ชั้นใหม่' : 'App Password ใหม่'}ของ ${box.email}`}
             className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs font-mono outline-none focus:ring-2 focus:ring-purple-600" />
           <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[10px] text-gray-400">ระบบลองล็อกอินก่อน ผ่านแล้วค่อยบันทึก</span>
+            <span className="text-[10px] text-gray-400">{totp ? 'บันทึกแล้วระบบบอกรหัสตอนนี้ ไว้เทียบกับแอป' : 'ระบบลองล็อกอินก่อน ผ่านแล้วค่อยบันทึก'}</span>
             <div className="flex gap-1.5">
               <button type="button" onClick={() => { setPw(''); setMode(''); }} className={`${btn} text-gray-500 hover:bg-gray-100`}>ยกเลิก</button>
-              <button type="button" disabled={busy} onClick={savePass} className={`${btn} bg-purple-600 text-white hover:bg-purple-700`}>{busy ? 'กำลังตรวจ…' : 'บันทึกรหัสผ่าน'}</button>
+              <button type="button" disabled={busy} onClick={savePass} className={`${btn} bg-purple-600 text-white hover:bg-purple-700`}>{busy ? 'กำลังตรวจ…' : totp ? 'บันทึกคีย์' : 'บันทึกรหัสผ่าน'}</button>
             </div>
           </div>
         </div>
@@ -53,6 +56,7 @@ export function MailboxExtras({ box, toast }: { box: Box; toast: (t: string) => 
       {mode === '' && (
         <div className="flex items-center gap-3">
           {imap && <button type="button" onClick={() => setMode('pass')} className={linkBtn}><i className="fa-solid fa-key" />แก้ไขรหัสผ่าน</button>}
+          {totp && <button type="button" onClick={() => setMode('pass')} className={linkBtn}><i className="fa-solid fa-shield-halved" />แก้ไขคีย์ 2 ชั้น</button>}
         </div>
       )}
     </div>
@@ -64,9 +68,9 @@ export function InboxButton({ box }: { box: Box }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title="ดูเมลทั้งหมดที่เข้ากล่องนี้ (3 วันล่าสุด)"
+      <button type="button" onClick={() => setOpen(true)} title={box.provider === 'totp' ? 'ดูรหัส 2 ชั้นตอนนี้ (เทียบกับแอป Authenticator)' : 'ดูเมลทั้งหมดที่เข้ากล่องนี้ (3 วันล่าสุด)'}
         className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-bold text-gray-500 hover:text-purple-600 hover:bg-purple-50 transition-all">
-        <i className="fa-regular fa-envelope" />ข้อความ
+        {box.provider === 'totp' ? <><i className="fa-solid fa-shield-halved" />ดูรหัส</> : <><i className="fa-regular fa-envelope" />ข้อความ</>}
       </button>
       {open && <InboxModal box={box} onClose={() => setOpen(false)} />}
     </>

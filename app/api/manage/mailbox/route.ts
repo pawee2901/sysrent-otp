@@ -7,6 +7,7 @@ import { ImapFlow } from 'imapflow';
 import { canAddMailbox, mailLimitMsg, mailLimitOf, needsPin } from '@/lib/tenant';
 import { isMailyEmail, MAILY_DOMAINS } from '@/lib/otp-sources';
 import { ACCESS_TYPES, accessProblem, normalizeAccess } from '@/lib/access';
+import { parseTotp, serializeTotp, totpNow } from '@/lib/totp';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,13 +18,14 @@ const PROVIDERS: Record<string, { host: string; port: number }> = {
 
 const schema = z.object({
   email: z.string().trim().toLowerCase().email().max(120),
-  provider: z.enum(['gmail', 'outlook', 'other', 'maily']),
+  provider: z.enum(['gmail', 'outlook', 'other', 'maily', 'totp']),
   host: z.string().trim().max(120).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   password: z.string().max(200).optional(),  // App Password ของกล่องร้าน (Maily ไม่ต้องใช้ — อ่านด้วย token ในหน้า API)
   access_pin: z.string().trim().max(120).optional(),   // รหัส 4 หลัก / ชื่อยูส / อีเมลตัวแทน (ตาม access_type)
   access_type: z.enum(ACCESS_TYPES).default('pin'),
   maily_pin: z.string().trim().regex(/^(\d{6})?$/, 'PIN กล่อง Maily ต้องเป็นตัวเลข 6 หลัก').optional(),  // PIN ของกล่องฝั่ง Maily (ถ้าตั้งไว้)
+  totp: z.string().max(600).optional(),   // คีย์รหัส 2 ชั้น (Authenticator) หรือลิงก์ otpauth:// — บัญชีที่ไม่มีรหัสเข้ากล่องเมล
   app_id: z.string().regex(/^[0-9a-f-]{36}$/i).nullable().optional(),
 });
 
@@ -44,12 +46,15 @@ export async function POST(req: Request) {
   if (!(await canAddMailbox(t))) return NextResponse.json({ error: mailLimitMsg(limit!) }, { status: 403 });
   if (limit) d.app_id = null; // แพ็กเกจจำกัดเมลไม่มีหมวดแอป
   const isMaily = d.provider === 'maily';
+  const isTotp = d.provider === 'totp';
+  const totp = isTotp ? parseTotp(d.totp ?? '') : null;
+  if (isTotp && !totp) return NextResponse.json({ error: TOTP_BAD }, { status: 400 });
   const agent = await needsPin(t);   // เว็บตัวแทน หรือซื้อฟังก์ชันตั้ง PIN
   d.access_pin = normalizeAccess(d.access_type, d.access_pin ?? '');
   if (agent && !d.access_pin) return NextResponse.json({ error: d.access_type === 'pin' ? 'กรุณาตั้งรหัส 4 หลักให้อีเมลนี้' : 'กรุณากรอกชื่อยูส / อีเมลตัวแทนของอีเมลนี้' }, { status: 400 });
   const accessErr = accessProblem(d.access_type, d.access_pin);
   if (agent && accessErr) return NextResponse.json({ error: accessErr }, { status: 400 });
-  if (!isMaily && (d.password ?? '').trim().length < 4) return NextResponse.json({ error: 'กรอก App Password ให้ครบ' }, { status: 400 });
+  if (!isMaily && !isTotp && (d.password ?? '').trim().length < 4) return NextResponse.json({ error: 'กรอก App Password ให้ครบ' }, { status: 400 });
   if (isMaily && !isMailyEmail(d.email)) return NextResponse.json({ error: `อีเมล Maily ต้องเป็นโดเมน ${MAILY_DOMAINS.map((x) => '@' + x).join(', ')}` }, { status: 400 });
   const db = admin();
   if (d.app_id) {
@@ -59,14 +64,14 @@ export async function POST(req: Request) {
   const { data: dup } = await db.from('otp_mailboxes').select('id').eq('tenant_id', t.id).eq('email', d.email).maybeSingle();
   if (dup) return NextResponse.json({ error: 'มีอีเมลนี้ในระบบแล้ว' }, { status: 409 });
 
-  const preset = isMaily ? { host: 'api.maily.space', port: 443 } : PROVIDERS[d.provider];
+  const preset = isMaily ? { host: 'api.maily.space', port: 443 } : isTotp ? { host: 'totp', port: 443 } : PROVIDERS[d.provider];
   const host = preset?.host ?? (d.host || '').trim();
   const port = preset?.port ?? (d.port ?? 993);
   if (!host) return NextResponse.json({ error: 'กรุณาระบุ IMAP host' }, { status: 400 });
 
-  // Maily: ช่อง pass_enc เก็บ PIN 6 หลักของกล่อง (ถ้ามี) — อย่างอื่นเก็บ App Password
+  // Maily: ช่อง pass_enc เก็บ PIN 6 หลักของกล่อง (ถ้ามี) · รหัส 2 ชั้น: เก็บคีย์ Authenticator · อย่างอื่นเก็บ App Password
   let passEnc: string | null = null;
-  const secret = isMaily ? d.maily_pin || '' : d.password!;
+  const secret = isMaily ? d.maily_pin || '' : totp ? serializeTotp(totp) : d.password!;
   if (secret) {
     try { passEnc = encryptSecret(secret); }
     catch { return NextResponse.json({ error: 'ยังไม่ได้ตั้ง OTP_ENC_KEY ในไฟล์ .env (อย่างน้อย 32 ตัว) จึงบันทึก App Password ไม่ได้' }, { status: 500 }); }
@@ -74,7 +79,7 @@ export async function POST(req: Request) {
 
   const { data: row, error } = await db.from('otp_mailboxes').insert({
     tenant_id: t.id, email: d.email, host, port, pass_enc: passEnc,
-    ...(isMaily ? { provider: 'maily' } : {}),
+    ...(isMaily ? { provider: 'maily' } : isTotp ? { provider: 'totp' } : {}),
   }).select('id, email, host, active, provider, pass_enc').single();
   if (error) {
     console.error('[mailbox] insert failed', error.message);
@@ -83,8 +88,10 @@ export async function POST(req: Request) {
   }
 
   const box = row && toClient(row);
+  // รหัสตอนนี้ ให้แอดมินเทียบกับแอป Authenticator ว่าคีย์ถูก
+  const now = totp ? totpNow(totp).code : undefined;
   // เว็บปกติไม่มีรหัส 4 หลัก → ถ้าไม่ได้เลือกหมวดแอป จบแค่เพิ่มกล่อง
-  if (!agent && !d.app_id) return NextResponse.json({ ok: true, box, account: null });
+  if (!agent && !d.app_id) return NextResponse.json({ ok: true, box, account: null, now });
 
   // ดัชนี unique เป็น lower(email) จึง upsert ตรง ๆ ไม่ได้ → หาก่อนแล้วค่อยอัปเดต/เพิ่ม
   const COLS = 'id, email, access_pin, access_type, app_id, netflix_4digit, netflix_6digit_allowed, active';
@@ -94,8 +101,10 @@ export async function POST(req: Request) {
     ? await db.from('otp_accounts').update(fields).eq('id', old.id).select(COLS).single()
     : await db.from('otp_accounts').insert({ tenant_id: t.id, email: d.email, ...fields }).select(COLS).single();
   if (accErr) console.error('[mailbox] set pin failed', accErr.message);
-  return NextResponse.json({ ok: true, box, account: acc ?? null });
+  return NextResponse.json({ ok: true, box, account: acc ?? null, now });
 }
+
+const TOTP_BAD = 'คีย์รหัส 2 ชั้นไม่ถูกต้อง — วางคีย์ตัวอักษร A–Z กับเลข 2–7 (เช่น JBSW Y3DP EHPK 3PXP) หรือลิงก์ otpauth://totp/...';
 
 /** ไม่ส่งค่าที่เข้ารหัสไปหน้าเว็บ — บอกแค่ว่ากล่อง Maily ตั้ง PIN ไว้หรือยัง */
 function toClient({ pass_enc, ...b }: { pass_enc: string | null; provider?: string | null } & Record<string, unknown>) {
@@ -105,6 +114,7 @@ function toClient({ pass_enc, ...b }: { pass_enc: string | null; provider?: stri
 const toggleSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), active: z.boolean() });
 const mailyPinSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), maily_pin: z.string().trim().regex(/^(\d{6})?$/) });
 const passSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), password: z.string().trim().min(4).max(200) });
+const totpSchema = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/i), totp: z.string().max(600) });
 
 /** ลองล็อกอิน IMAP ด้วยรหัสใหม่ก่อนบันทึก (กันบันทึกรหัสผิดแล้วลูกค้าขอรหัสไม่ได้) → ข้อความผิดพลาด หรือ null */
 async function tryImapLogin(host: string, port: number, user: string, pass: string): Promise<string | null> {
@@ -127,12 +137,26 @@ export async function PATCH(req: Request) {
   if (!t) return NextResponse.json({ error: 'ไม่มีสิทธิ์' }, { status: 403 });
   const body = await req.json().catch(() => null);
 
+  // เปลี่ยนคีย์รหัส 2 ชั้นของบัญชี Authenticator
+  const tp = totpSchema.safeParse(body);
+  if (tp.success) {
+    const cfg = parseTotp(tp.data.totp);
+    if (!cfg) return NextResponse.json({ error: TOTP_BAD }, { status: 400 });
+    let passEnc: string;
+    try { passEnc = encryptSecret(serializeTotp(cfg)); }
+    catch { return NextResponse.json({ error: 'ยังไม่ได้ตั้ง OTP_ENC_KEY จึงบันทึกคีย์ไม่ได้' }, { status: 500 }); }
+    const { data, error } = await admin().from('otp_mailboxes').update({ pass_enc: passEnc })
+      .eq('id', tp.data.id).eq('tenant_id', t.id).eq('provider', 'totp').select('id').maybeSingle();
+    if (error || !data) return NextResponse.json({ error: 'บันทึกคีย์ไม่สำเร็จ' }, { status: 500 });
+    return NextResponse.json({ ok: true, now: totpNow(cfg).code });
+  }
+
   // เปลี่ยน App Password ของกล่อง Gmail/IMAP โดยไม่ต้องลบแล้วเพิ่มใหม่ (ลองล็อกอินก่อนบันทึก)
   const pass = passSchema.safeParse(body);
   if (pass.success) {
     const { data: box } = await admin().from('otp_mailboxes').select('id, email, host, port, provider').eq('id', pass.data.id).eq('tenant_id', t.id).maybeSingle();
     if (!box) return NextResponse.json({ error: 'ไม่พบอีเมลนี้' }, { status: 404 });
-    if (box.provider === 'graph' || box.provider === 'maily') return NextResponse.json({ error: 'อีเมลนี้ไม่ได้ใช้ App Password' }, { status: 400 });
+    if (box.provider === 'graph' || box.provider === 'maily' || box.provider === 'totp') return NextResponse.json({ error: 'อีเมลนี้ไม่ได้ใช้ App Password' }, { status: 400 });
     const pw = box.host === 'imap.gmail.com' ? pass.data.password.replace(/\s+/g, '') : pass.data.password;
     const bad = await tryImapLogin(box.host as string, Number(box.port ?? 993), box.email as string, pw);
     if (bad) return NextResponse.json({ error: bad }, { status: 400 });

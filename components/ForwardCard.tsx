@@ -14,12 +14,13 @@ const tTh = (iso: string) => new Date(iso).toLocaleString('th-TH', { day: 'numer
  *   2) เพิ่มอีเมลบัญชีแอปที่จะส่งต่อเข้ามา → ทำตามขั้นตอนใน Gmail → รหัสยืนยันขึ้นในหน้านี้ → กดยืนยันเองได้
  * ลูกค้าค้นหาด้วยอีเมลบัญชีแอปได้ทันทีหลังส่งต่อทำงาน
  */
-export function ForwardCard({ boxes, agent, toast, onAccount, accessField }: {
-  boxes: { id: string; email: string; active: boolean }[];
+export function ForwardCard({ boxes, agent, toast, onAccount, accessField, onClose }: {
+  boxes: { id: string; email: string; active: boolean; provider?: string }[];
   agent: boolean;   // เว็บที่ลูกค้าต้องกรอกรหัส → ตั้งรหัสให้อีเมลที่เพิ่มด้วย
   toast: (t: string) => void;
   onAccount: (a: unknown) => void;
   accessField: (v: Access, set: React.Dispatch<React.SetStateAction<Access>>) => ReactNode;
+  onClose?: () => void;   // เปิดเป็นหน้าต่าง (กดจากการ์ด "ส่งต่อ Gmail" ข้างการ์ด Gmail)
 }) {
   const [d, setD] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,14 +59,24 @@ export function ForwardCard({ boxes, agent, toast, onAccount, accessField }: {
   }
   const copy = (s: string, what: string) => navigator.clipboard?.writeText(s).then(() => toast(`คัดลอก${what}แล้ว`)).catch(() => {});
 
-  if (!d) return null;
-  const usable = boxes.filter((b) => b.active);
+  // เปิดเป็นหน้าต่าง: พื้นหลังมืด + ปุ่มปิด · โหลดอยู่ก็แสดงหน้าต่างไว้ก่อน
+  const wrap = (body: ReactNode) => !onClose ? body : (
+    <div className="adm-modal fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3" style={{ backdropFilter: 'blur(2px)' }} role="dialog" aria-modal="true" aria-label="ส่งต่อ Gmail เข้ากล่องรับรหัส"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="relative w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-3xl bg-white shadow-xl">
+        <button type="button" onClick={onClose} aria-label="ปิด" className="absolute top-3 right-3 z-10 text-gray-400 hover:text-gray-600 w-8 h-8 rounded-full flex items-center justify-center"><i className="fa-solid fa-xmark" /></button>
+        {body}
+      </div>
+    </div>
+  );
+  if (!d) return onClose ? wrap(<p className="p-10 text-center text-xs text-gray-400"><i className="fa-solid fa-spinner fa-spin mr-1" />กำลังโหลด…</p>) : null;
+  const usable = boxes.filter((b) => b.active && b.provider !== 'totp');   // บัญชีรหัส 2 ชั้นไม่มีกล่องเมลให้รับ
   const recv = d.receiver?.email ?? '';
   const step = 'flex gap-2 text-xs text-gray-600 leading-relaxed';
   const num = 'w-5 h-5 rounded-full bg-gray-900 text-white text-[10px] font-black flex items-center justify-center flex-shrink-0 mt-px';
 
-  return (
-    <div className="main-card rounded-3xl border border-sky-200 p-5 md:p-6 space-y-4">
+  return wrap(
+    <div className={onClose ? 'p-5 md:p-6 pr-12 md:pr-12 space-y-4' : 'main-card rounded-3xl border border-sky-200 p-5 md:p-6 space-y-4'}>
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2"><i className="fa-solid fa-share-from-square text-sky-600 text-lg" /><h2 className="text-base font-extrabold text-gray-900">ส่งต่อ Gmail เข้ากล่องรับรหัส</h2></div>
