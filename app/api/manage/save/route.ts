@@ -53,7 +53,7 @@ export async function POST(req: Request) {
     const curTexts = (cur?.texts as Record<string, unknown> | null) ?? {};
     const pinOff = curTexts.pin_off === '1';
     // หน้าแยกปัญหา (/api/manage/guides) ตัวกรองอีเมล (/api/manage/filters) และแฟมของระบบต่อเมล (/api/manage/renew) เก็บในคอลัมน์เดียวกัน → คงไว้
-    const keep = { ...(pinOff ? { pin_off: '1' } : {}), ...Object.fromEntries((['guides', 'filters', 'renew_fams', 'renew_buttons', 'renew_change'] as const).filter((k) => curTexts[k]).map((k) => [k, curTexts[k]])) };
+    const keep = { ...(pinOff ? { pin_off: '1' } : {}), ...Object.fromEntries((['guides', 'filters', 'renew_fams', 'renew_buttons', 'renew_change', 'forward'] as const).filter((k) => curTexts[k]).map((k) => [k, curTexts[k]])) };
     const { error: txErr } = await admin().from('otp_tenants').update({ texts: { ...clean, ...keep } }).eq('id', t.id);
     if (txErr) {
       const schemaErr = /texts|does not exist|schema cache/i.test(txErr.message);

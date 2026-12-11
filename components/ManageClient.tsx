@@ -15,6 +15,7 @@ import { InboxButton, MailboxExtras } from '@/components/MailboxExtras';
 import { GuideEditor } from '@/components/GuideEditor';
 import type { Guides } from '@/lib/otp-guides';
 import { FilterManager } from '@/components/FilterManager';
+import { ForwardCard } from '@/components/ForwardCard';
 import { findFilter, type FilterState } from '@/lib/otp-filters';
 
 export type MApp = { id: string; name: string; code: string | null; keywords: string; logo_path: string | null; bg_color: string; border_color: string; active: boolean };
@@ -188,6 +189,9 @@ export function ManageClient({ tenant, apps, boxes, apis, accounts = [], needMig
         )}
         {tab === 'imap' && <MailboxTab agent={agent} pinOff={pinOff} screenCounts={screenCounts} mailLimit={mailLimit} buyMailsUrl={buyMailsUrl} boxes={mboxes} setBoxes={setMboxes} accs={accList} setAccs={setAccList} apps={list} toast={toast} msReady={msReady}
           openAdd={setEmailModal} hasMaily={apiList.some((a) => (a.type || 'maily') === 'maily')} openPin={setPinModal} router={router} />}
+        {tab === 'imap' && !mailLimit && !demo && <ForwardCard boxes={mboxes} agent={agent} toast={toast}
+          onAccount={(a) => { const acc = a as MAcc; setAccList((l) => [...l.filter((x) => x.id !== acc.id), acc]); }}
+          accessField={(v, set) => <AccessInput type={v.type} value={v.value} onType={(t) => set((x) => ({ ...x, type: t }))} onValue={(val) => set((x) => ({ ...x, value: val }))} />} />}
         {tab === 'addons' && addons && <AddonsTab {...addons} toast={toast} demo={demo} />}
         {tab === 'renew' && <RenewTab toast={toast} />}
         {tab === 'apps' && <AppsTab list={list} setList={setList} toast={toast} openEdit={setAppModal} guides={mailLimit ? null : guides} openGuide={setGuideApp} filters={mailLimit ? null : filters} openFilter={setFilterApp} />}
