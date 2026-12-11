@@ -240,6 +240,10 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('__all'); // __all | __gmail | __hotmail | __nopin | <app id>
   const [howTo, setHowTo] = useState<'' | 'gmail' | 'hotmail' | 'video'>('');
+  // กล่องวิธีใช้งาน เปิด/ปิดได้ (จำไว้ในเครื่อง) · ร้านที่ยังไม่มีอีเมลเปิดไว้ให้ก่อน
+  const [guideOpen, setGuideOpen] = useState(boxes.length === 0);
+  useEffect(() => { const v = localStorage.getItem('mbox-guide-open'); if (v !== null) setGuideOpen(v === '1'); }, []);
+  const toggleGuide = () => setGuideOpen((o) => { localStorage.setItem('mbox-guide-open', o ? '0' : '1'); if (o) setHowTo(''); return !o; });
   // สวิตช์ "ลูกค้าต้องกรอกรหัส 4 หลักก่อนค้นหา" (ปิด = ค้นด้วยอีเมลอย่างเดียว · รหัสที่ตั้งไว้ยังอยู่ เปิดกลับได้)
   const [pinOff, setPinOff] = useState(pinOffInit);
   async function togglePin(on: boolean) {
@@ -350,7 +354,7 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
   }
 
   const chip = (id: string, label: string, warn = false) => (
-    <button key={id} type="button" onClick={() => setFilter(id)} className={`app-chip ${warn ? 'warn' : ''} ${filter === id ? 'active' : ''}`}>
+    <button key={id} type="button" onClick={() => setFilter(id)} className={`app-chip flex-shrink-0 whitespace-nowrap ${warn ? 'warn' : ''} ${filter === id ? 'active' : ''}`}>
       {label} <span>{rows.filter((r) => match(r, id)).length}</span>
     </button>
   );
@@ -387,47 +391,47 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
           </div>
         )}
 
-        {/* ปุ่มเพิ่มอีเมลของแต่ละแบบ — มือถือ 2 คอลัมน์ · จอใหญ่ทุกกล่องแถวเดียว */}
-        <div className={`grid grid-cols-2 gap-2 sm:gap-3 ${openForward ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'}`}>
-          <button type="button" onClick={() => openAdd('gmail')}
-            className="relative bg-white hover:bg-red-50/40 border border-gray-200 hover:border-red-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
-            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-red-50 text-red-500 flex items-center justify-center text-lg"><i className="fa-brands fa-google" /></span>
-            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Gmail</span>
+        {/* ปุ่มเพิ่มอีเมลของแต่ละแบบ — มือถือ: แถวเดียว ไอคอน + ชื่อสั้น · จอใหญ่: การ์ดเต็มพร้อมคำอธิบาย */}
+        <div className={`grid gap-1.5 sm:gap-3 ${openForward ? 'grid-cols-5 sm:grid-cols-3 lg:grid-cols-5' : 'grid-cols-4'}`}>
+          <button type="button" onClick={() => openAdd('gmail')} title="เพิ่ม Gmail (อีเมล + App Password)"
+            className="relative bg-white hover:bg-red-50/40 border border-gray-200 hover:border-red-200 rounded-xl sm:rounded-2xl px-1 py-2.5 sm:p-4 flex flex-col items-center text-center gap-1 sm:gap-2 transition-all">
+            <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-red-50 text-red-500 flex items-center justify-center text-base sm:text-lg"><i className="fa-brands fa-google" /></span>
+            <span className="text-[11px] sm:text-sm font-extrabold text-gray-900 leading-tight">Gmail</span>
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">อีเมล + App Password</span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+            <span className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
           {/* ส่งต่อ Gmail: หลายบัญชีส่งต่อเข้ากล่องรับรหัสกล่องเดียว (ไม่ต้องใช้ App Password ทุกบัญชี) */}
-          {openForward && <button type="button" onClick={openForward}
-            className="relative bg-white hover:bg-sky-50/40 border border-gray-200 hover:border-sky-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
-            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg"><i className="fa-solid fa-share-from-square" /></span>
-            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">ส่งต่อ Gmail</span>
+          {openForward && <button type="button" onClick={openForward} title="ส่งต่อ Gmail หลายบัญชีเข้ากล่องรับรหัสกล่องเดียว"
+            className="relative bg-white hover:bg-sky-50/40 border border-gray-200 hover:border-sky-200 rounded-xl sm:rounded-2xl px-1 py-2.5 sm:p-4 flex flex-col items-center text-center gap-1 sm:gap-2 transition-all">
+            <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-base sm:text-lg"><i className="fa-solid fa-share-from-square" /></span>
+            <span className="text-[11px] sm:text-sm font-extrabold text-gray-900 leading-tight"><span className="sm:hidden">ส่งต่อ</span><span className="hidden sm:inline">ส่งต่อ Gmail</span></span>
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">หลายบัญชีเข้ากล่องเดียว</span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+            <span className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>}
           <a href="/api/manage/microsoft/connect" aria-disabled={!msReady}
             onClick={(e) => { if (!msReady || full) { e.preventDefault(); toast(full ? MS_MSG.limit : MS_MSG.missing_config); } }}
-            className={`relative bg-white border border-gray-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all ${msReady ? 'hover:bg-sky-50/40 hover:border-sky-200' : 'opacity-60 cursor-not-allowed'}`}>
-            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg"><i className="fa-brands fa-microsoft" /></span>
-            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Hotmail</span>
+            className={`relative bg-white border border-gray-200 rounded-xl sm:rounded-2xl px-1 py-2.5 sm:p-4 flex flex-col items-center text-center gap-1 sm:gap-2 transition-all ${msReady ? 'hover:bg-sky-50/40 hover:border-sky-200' : 'opacity-60 cursor-not-allowed'}`}>
+            <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-base sm:text-lg"><i className="fa-brands fa-microsoft" /></span>
+            <span className="text-[11px] sm:text-sm font-extrabold text-gray-900 leading-tight">Hotmail</span>
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{msReady ? 'ล็อกอิน Microsoft ได้เลย' : 'ยังไม่เปิดใช้งาน'}</span>
-            <span className={`inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-lg ${msReady ? 'text-sky-700 bg-sky-50' : 'text-gray-500 bg-gray-100'}`}>
+            <span className={`hidden sm:inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold px-2 py-0.5 rounded-lg ${msReady ? 'text-sky-700 bg-sky-50' : 'text-gray-500 bg-gray-100'}`}>
               <i className={msReady ? 'fa-solid fa-arrow-right-to-bracket' : 'fa-solid fa-lock'} />{msReady ? 'เชื่อมต่อ' : 'ปิดอยู่'}
             </span>
           </a>
-          <button type="button" onClick={() => openAdd('maily')}
-            className="relative bg-white hover:bg-purple-50/40 border border-gray-200 hover:border-purple-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
-            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center text-lg"><i className="fa-solid fa-inbox" /></span>
-            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">Maily</span>
+          <button type="button" onClick={() => openAdd('maily')} title="เพิ่มอีเมล Maily"
+            className="relative bg-white hover:bg-purple-50/40 border border-gray-200 hover:border-purple-200 rounded-xl sm:rounded-2xl px-1 py-2.5 sm:p-4 flex flex-col items-center text-center gap-1 sm:gap-2 transition-all">
+            <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center text-base sm:text-lg"><i className="fa-solid fa-inbox" /></span>
+            <span className="text-[11px] sm:text-sm font-extrabold text-gray-900 leading-tight">Maily</span>
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">{hasMaily ? 'ใช้ Token ในหน้า API' : 'ใส่ Token ในหน้า API ก่อน'}</span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+            <span className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
           {/* บัญชีที่ต้นทางให้แค่อีเมล + รหัสผ่าน + คีย์ 2 ชั้น (ไม่มีรหัสเข้ากล่องเมล) → ระบบสร้างรหัส Authenticator ให้ลูกค้าเอง */}
-          <button type="button" onClick={() => openAdd('totp')}
-            className="relative bg-white hover:bg-emerald-50/40 border border-gray-200 hover:border-emerald-200 rounded-2xl px-2 py-3 sm:p-4 flex flex-col items-center text-center gap-1.5 sm:gap-2 transition-all">
-            <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg"><i className="fa-solid fa-shield-halved" /></span>
-            <span className="text-xs sm:text-sm font-extrabold text-gray-900 leading-tight">รหัส 2 ชั้น</span>
+          <button type="button" onClick={() => openAdd('totp')} title="เพิ่มบัญชีรหัส 2 ชั้น (คีย์ Authenticator ไม่ต้องใช้รหัสเมล)"
+            className="relative bg-white hover:bg-emerald-50/40 border border-gray-200 hover:border-emerald-200 rounded-xl sm:rounded-2xl px-1 py-2.5 sm:p-4 flex flex-col items-center text-center gap-1 sm:gap-2 transition-all">
+            <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-base sm:text-lg"><i className="fa-solid fa-shield-halved" /></span>
+            <span className="text-[11px] sm:text-sm font-extrabold text-gray-900 leading-tight"><span className="sm:hidden">2 ชั้น</span><span className="hidden sm:inline">รหัส 2 ชั้น</span></span>
             <span className="hidden sm:block text-[11px] text-gray-400 leading-snug">คีย์ Authenticator ไม่ต้องใช้รหัสเมล</span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] sm:text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
+            <span className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg"><i className="fa-solid fa-plus" />เพิ่ม</span>
           </button>
         </div>
 
@@ -442,11 +446,15 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
         )}
 
         {/* กล่องวิธีใช้งาน: สรุปสั้น + คู่มือมีภาพ (Gmail = App Password · Hotmail = เชื่อมต่อ Microsoft) */}
-        <div className="bg-blue-50/80 border border-blue-200/70 rounded-2xl p-4 text-xs text-blue-900 space-y-3">
-          <div className="flex items-start gap-2.5">
-            <div className="w-6 h-6 rounded-full bg-blue-500 text-white flex items-center justify-center text-[11px] flex-shrink-0"><i className="fa-solid fa-book-open" /></div>
+        <div className={`bg-blue-50/80 border border-blue-200/70 rounded-2xl text-xs text-blue-900 ${guideOpen ? 'p-4 space-y-3' : 'px-4 py-2.5'}`}>
+          <button type="button" onClick={toggleGuide} aria-expanded={guideOpen} className="w-full flex items-center gap-2.5 text-left">
+            <span className="w-6 h-6 rounded-full bg-blue-500 text-white flex items-center justify-center text-[11px] flex-shrink-0"><i className="fa-solid fa-book-open" /></span>
+            <span className="flex-1 text-sm font-extrabold text-blue-950">วิธีใช้งาน{!guideOpen && <span className="ml-1.5 text-[11px] font-bold text-blue-700/70">· คู่มือ Gmail / Hotmail / วิดีโอ</span>}</span>
+            <span className="text-[11px] font-bold text-blue-700 whitespace-nowrap">{guideOpen ? 'ซ่อน' : 'เปิดดู'}<i className={`fa-solid fa-chevron-down ml-1 transition-transform ${guideOpen ? 'rotate-180' : ''}`} /></span>
+          </button>
+          {guideOpen && <>
+          <div className="pl-8">
             <div className="space-y-1.5 leading-relaxed">
-              <p className="text-sm font-extrabold text-blue-950">วิธีใช้งาน</p>
               {agent ? <>
                 <p>เพิ่มอีเมล → ตั้งรหัส 4 หลัก → ส่งอีเมล + รหัสให้ลูกค้า → ลูกค้ากรอกในหน้า OTP แล้วกดขอรหัสได้ทันที</p>
                 <p className="text-[11px] text-blue-800/80"><i className="fa-solid fa-key mr-1" />อีเมลที่ยังไม่ตั้งรหัส (ปุ่มสีแดง) ลูกค้าจะขอรหัสไม่ได้ · กดที่ปุ่มเพื่อตั้งหรือเปลี่ยนรหัส</p>
@@ -495,16 +503,18 @@ function MailboxTab({ agent, pinOff: pinOffInit, screenCounts, mailLimit, buyMai
               {!msReady && <p className="text-[11px] text-rose-600 font-bold"><i className="fa-solid fa-lock mr-1" />ระบบเชื่อม Hotmail ยังไม่เปิดใช้งานชั่วคราว — กรุณาติดต่อแอดมิน SysRent</p>}
             </div>
           )}
+          </>}
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        {/* มือถือ: แถวเดียวเลื่อนซ้าย-ขวา · จอใหญ่: ขึ้นบรรทัดใหม่ได้ */}
+        <div className="flex gap-1.5 overflow-x-auto sm:flex-wrap -mx-1 px-1 pb-1 sm:pb-0 [scrollbar-width:none]">
           {chip('__all', 'ทั้งหมด')}
           {chip('__gmail', 'Gmail')}
           {chip('__hotmail', 'Hotmail')}
           {chip('__maily', 'Maily')}
           {rows.some((r) => isTotp(r.box)) && chip('__totp', 'รหัส 2 ชั้น')}
           {rows.some((r) => r.box.ms_status === 'broken') && chip('__broken', 'ต้องเชื่อมใหม่', true)}
-          {apps.map((a) => chip(a.id, a.name))}
+          {apps.filter((a) => filter === a.id || rows.some((r) => match(r, a.id))).map((a) => chip(a.id, a.name))}
           {agent && chip('__nopin', 'ยังไม่ตั้งรหัส', true)}
         </div>
 
@@ -1285,15 +1295,15 @@ function MsHealthBar({ toast, broken, onShowBroken }: { toast: (m: string) => vo
     if (j.broken.length) onShowBroken();
   }
   return (
-    <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl px-4 py-2.5 border ${broken ? 'bg-rose-50/60 border-rose-200' : 'bg-sky-50/60 border-sky-100'}`}>
+    <div className={`flex items-center justify-between gap-2 rounded-2xl px-3 sm:px-4 py-2 sm:py-2.5 border ${broken ? 'bg-rose-50/60 border-rose-200' : 'bg-sky-50/60 border-sky-100'}`}>
       <p className="text-xs text-gray-700 leading-relaxed">
         <i className="fa-brands fa-microsoft text-sky-600 mr-1.5" />
         {broken
           ? <><b className="text-rose-600">Hotmail ต้องเชื่อมใหม่ {broken} กล่อง</b> — กดปุ่ม &quot;เชื่อมใหม่&quot; สีแดงที่อีเมลนั้น (ระบบกรอกอีเมลให้ ใส่แค่รหัสผ่าน)</>
-          : <>ระบบต่ออายุสิทธิ์ Hotmail ทุกกล่องให้อัตโนมัติวันละครั้ง · กดตรวจเองได้ทุกเมื่อ</>}
+          : <><span className="sm:hidden">ต่ออายุ Hotmail อัตโนมัติทุกวัน</span><span className="hidden sm:inline">ระบบต่ออายุสิทธิ์ Hotmail ทุกกล่องให้อัตโนมัติวันละครั้ง · กดตรวจเองได้ทุกเมื่อ</span></>}
       </p>
       <button type="button" onClick={run} disabled={busy} className="flex-shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-60">
-        {busy ? <><i className="fa-solid fa-spinner fa-spin mr-1" />กำลังตรวจ…</> : <><i className="fa-solid fa-stethoscope mr-1" />ตรวจ Hotmail ทั้งหมด</>}
+        {busy ? <><i className="fa-solid fa-spinner fa-spin mr-1" />กำลังตรวจ…</> : <><i className="fa-solid fa-stethoscope mr-1" />ตรวจ<span className="hidden sm:inline"> Hotmail ทั้งหมด</span></>}
       </button>
     </div>
   );
