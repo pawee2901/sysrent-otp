@@ -160,11 +160,15 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     }
     setStatus(''); setScreen('result'); setEmails(first); setDetail(first[0]); setShowPreview(false);
 
-    // ค้นซ้ำอัตโนมัติทุก 5 วินาที — พอมีเมล/รหัสใหม่เข้ามา อัปเดตให้เห็นทันที (กันค้างรหัสเดิม)
+    // ค้นซ้ำอัตโนมัติ — พอมีเมล/รหัสใหม่เข้ามา อัปเดตให้เห็นทันที (กันค้างรหัสเดิม)
     // เว็บที่ใช้รหัสยืนยัน (รหัส 4 หลัก / แยกจอ): ไม่ค้นซ้ำอัตโนมัติ — อีเมลเดียวหลายคนใช้ ค้างหน้าไว้แล้วรหัสของคนอื่นจะเด้งขึ้นมาเอง
     // ต้องการรหัสใหม่ = กดย้อนกลับแล้วกดค้นหาอีกครั้ง (นับโควตาตามจริง)
     if (needPin) return;
+    // ทุก 15 วินาที · ข้ามตอนสลับไปแท็บอื่น · หยุดเองหลัง 3 นาที (ลดการเรียกฐานข้อมูล — โควตา Supabase)
+    const pollUntil = Date.now() + 3 * 60_000;
     poll.current = setInterval(async () => {
+      if (Date.now() > pollUntil) { stop(); return; }
+      if (document.hidden) return;
       const items = await query(app.id, acc, true);
       if (!items || items.length === 0) return;
       setEmails(items);
@@ -173,7 +177,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
         if (!cur) return items[0];
         return new Date(items[0].date).getTime() > new Date(cur.date).getTime() ? items[0] : cur;
       });
-    }, 5000);
+    }, 15000);
   }
 
   /** ย้อนกลับจากหน้าผลลัพธ์ → หน้ากรอกอีเมล (อีเมล/รหัส 4 หลักยังอยู่ กดค้นหาใหม่ได้ทันที) */
