@@ -8,6 +8,7 @@ import { GuideArt } from '@/components/GuideArt';
 import type { GuideCard, Guides } from '@/lib/otp-guides';
 
 export type AppItem = { id: string; name: string; code: string | null; logo_path: string | null; bg_color: string; border_color: string };
+const NOT_FOUND = 'ไม่พบรหัส';   // ค้นแล้วไม่เจอ → บอกสั้น ๆ ไม่ขึ้นว่าเกิดข้อผิดพลาด
 type Hit = { code: string | null; link: string | null; subject: string; from: string; date: string; preview: string; html: string; blocked?: boolean };
 
 const fmtTime = (d: string) =>
@@ -155,7 +156,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
     // ไม่เจอ → แจ้งทันทีให้กดค้นหาอีกครั้ง (ไม่ค้างหน้ารอ) · เจอ → เปิดหน้ารหัสของฉบับล่าสุดเลย
     if (!first.length) {
       setStatus('error');
-      setErrMsg(card ? 'ยังไม่พบเมลของปัญหานี้ — ทำตามขั้นตอนด้านบนให้แอปส่งอีเมลก่อน แล้วกดค้นหาอีกครั้งค่ะ' : 'ไม่พบรหัส OTP ล่าสุดของอีเมลนี้ — กรุณากดขอรหัสจากแอปปลายทางก่อน แล้วกด "ค้นหารหัสยืนยัน" อีกครั้งค่ะ');
+      setErrMsg(NOT_FOUND);
       return;
     }
     setStatus(''); setScreen('result'); setEmails(first); setDetail(first[0]); setShowPreview(false);
@@ -223,7 +224,7 @@ export function OtpClient({ shopName, logo, apps, needPin = false, anyCode = fal
       <button type="submit" className="otp-btn" disabled={status === 'loading'}>{tx('button')}</button>
     </form>
     {status === 'loading' && <div className="loadbox">{spinner(32, 92)}<p className="pulse">กำลังดึงข้อมูลรหัส OTP ล่าสุด...</p></div>}
-    {status === 'error' && <div className="errbox"><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</div>}
+    {status === 'error' && <div className="errbox">{errMsg === NOT_FOUND ? <strong>{NOT_FOUND}</strong> : <><strong>เกิดข้อผิดพลาด</strong><br />{errMsg}</>}</div>}
     </>
   );
 

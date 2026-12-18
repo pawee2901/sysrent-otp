@@ -218,7 +218,6 @@ export async function POST(req: Request) {
   // ปุ่ม 4 ปิด = ไม่ให้เห็นรหัส 4 หลัก (ตัดเมลนั้นออก เมลรหัส 6 หลัก/ลิงก์ยืนยันยังขึ้นตามปกติ)
   // ปุ่ม 6 ปิด = ซ่อนรหัส 6 หลัก
   let hid4 = false;
-  const had4 = isNetflix && hits.some((h) => (h.code ?? '').replace(/\D/g, '').length === 4);
   if (isNetflix && acc && !acc.netflix_4digit) {
     const before = hits.length;
     hits = hits.filter((h) => (h.code ?? '').replace(/\D/g, '').length !== 4);
@@ -250,7 +249,6 @@ export async function POST(req: Request) {
   console.log(`[otp] ${tenant.slug} ${hits.length ? 'found' : 'none'} ${Date.now() - started}ms`);
 
   if (hits.length === 0) {
-    if (kind === 'code6' && had4) return NextResponse.json({ error: 'พบเมล Netflix แต่เป็นรหัส 4 หลัก ไม่ใช่ 6 หลัก — กรุณาเลือก "ส่งรหัสทางอีเมล" จากหน้ายืนยันบัญชีใน Netflix แล้วค้นหาอีกครั้ง' }, { status: 404 });
     if (kind && kind !== 'all') return NextResponse.json({ error: `ยังไม่พบเมล${KIND_LABEL[kind]}ล่าสุดของบัญชีนี้ — กรุณาทำตามขั้นตอนให้แอปส่งอีเมลก่อน แล้วค้นหาอีกครั้งใน 1–2 นาที` }, { status: 404 });
     if (hid4) return NextResponse.json({ error: 'รหัส Netflix 4 หลักถูกปิดไว้โดยแอดมินร้าน — หากต้องการใช้ กรุณาติดต่อแอดมินร้านค่ะ' }, { status: 404 });
     return NextResponse.json({ error: 'ยังไม่พบรหัสล่าสุดของบัญชีนี้ กรุณากดขอรหัสจากบริการก่อน แล้วลองใหม่ใน 1–2 นาที' }, { status: 404 });
