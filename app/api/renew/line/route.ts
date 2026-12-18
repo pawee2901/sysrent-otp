@@ -146,9 +146,10 @@ async function handleEvent(ctx: Ctx, ev: Ev): Promise<boolean> {
     const pkgs = await packages(ctx.shop.id);
     const pkg = choices(ctx, c, pkgs).find((p) => p.id === d.get('p'));
     if (!pkg) { await say([lineText('แพ็กเกจนี้ใช้ต่อรายการนี้ไม่ได้ กรุณาพิมพ์ "ต่อเมล" แล้วเลือกใหม่ค่ะ')]); return true; }
-    const busy = await busyReply(ctx, c, pkg.id, pkgs);
+    const months = Math.min(24, Math.max(1, Math.round(Number(d.get('m') ?? 1)) || 1));   // ปุ่ม "ต่อ N เดือน" (ไม่มี = 1)
+    const busy = await busyReply(ctx, c, pkg.id, pkgs, months);
     if (busy) { await say(busy); return true; }
-    const pay = await createPayment(ctx, c, pkg, uid);
+    const pay = await createPayment(ctx, c, pkg, uid, months);
     await say('error' in pay ? [lineText(pay.error)] : paymentMessages(ctx, pay, c));
     return true;
   }

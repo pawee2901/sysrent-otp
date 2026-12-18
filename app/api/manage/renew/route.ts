@@ -8,7 +8,7 @@ import { MSG_MAX, RENEW_MSGS, type MsgKey } from '@/lib/renew-messages';
 import {
   CUSTOMER_COLS, confirmPayment, dateTh, extend, getCustomer, lineBotInfo, linePush, lineText, linkCodeText, loadCtx, log, newAdminCode,
   newLinkCode, packages, rejectPayment, renewAddon, renewedText, sendReminder, todayTh, type Ctx,
-  FAM_MAX, loadFams, saveFams, saveCardButtons, saveChangeFlags,
+  FAM_MAX, loadFams, saveFams, saveCardButtons, saveChangeFlags, saveTerms, saveRenewFrom, previewPayment, TERM_MAX,
 } from '@/lib/renew';
 import { CARD_BTN_MAX, cardLinkOk } from '@/lib/renew-messages';
 
@@ -67,7 +67,11 @@ const schema = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('fam_delete'), id: z.string().regex(/^[a-z0-9]{6,24}$/i) }),
   z.object({ action: z.literal('cust_op'), id: uuid, op: z.enum(['renew', 'remind', 'removed', 'unremove', 'unbind', 'stop', 'resume']), package_id: uuid.nullable().optional(), notify: z.boolean().optional(), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
-  z.object({ action: z.literal('pay_confirm'), id: uuid }),
+  // until = วันหมดอายุที่แอดมินแก้เองตอนยืนยัน (key = id ลูกค้า) · ไม่ส่ง = ตามการตั้งค่า
+  z.object({ action: z.literal('pay_confirm'), id: uuid, until: z.record(uuid, ymd).optional() }),
+  z.object({ action: z.literal('pay_preview'), id: uuid }),
+  z.object({ action: z.literal('pkg_terms'), id: uuid, terms: z.array(z.object({ months: z.number().int().min(2, 'จำนวนเดือนต้อง 2 ขึ้นไป').max(24), price: money, agent_price: money.nullable() })).max(TERM_MAX) }),
+  z.object({ action: z.literal('renew_from'), value: z.enum(['auto', 'expiry']) }),
   z.object({ action: z.literal('pay_reject'), id: uuid }),
 ]);
 
@@ -110,6 +114,7 @@ export async function GET() {
     },
     messages: s.messages,   // ข้อความที่ร้านแก้เอง (ว่าง = ข้อความตั้งต้น)
     card_buttons: s.card_buttons,
+    terms: s.terms, renew_from: s.renew_from,
     line_add_friend: s.line_oa_id ? `https://line.me/R/ti/p/${encodeURIComponent(s.line_oa_id.startsWith('@') ? s.line_oa_id : '@' + s.line_oa_id)}` : '',
     admins: (admins.data ?? []).map((a) => a.display_name as string),
     packages: pkgs,
@@ -256,8 +261,21 @@ export async function POST(req: Request) {
       return error ? err('ลบไม่สำเร็จ', 500) : NextResponse.json({ ok: true });
     }
     case 'cust_op': return custOp(ctx, d.id, d.op, d.package_id ?? null, d.notify ?? true, d.until);
+    case 'pay_preview': {
+      const items = await previewPayment(ctx, d.id);
+      return items ? NextResponse.json({ ok: true, items }) : err('รายการนี้ยืนยันไปแล้ว หรือถูกยกเลิกแล้ว');
+    }
+    case 'pkg_terms': {
+      if (!(await packages(t.id)).some((p) => p.id === d.id)) return err('ไม่พบแพ็กเกจนี้');
+      if (new Set(d.terms.map((x) => x.months)).size !== d.terms.length) return err('จำนวนเดือนซ้ำกัน');
+      return (await saveTerms(t.id, d.id, d.terms)) ? NextResponse.json({ ok: true }) : err('บันทึกไม่สำเร็จ', 500);
+    }
+    case 'renew_from': {
+      return (await saveRenewFrom(t.id, d.value)) ? NextResponse.json({ ok: true }) : err('บันทึกไม่สำเร็จ', 500);
+    }
     case 'pay_confirm': {
-      const r = await confirmPayment(ctx, d.id);
+      if (d.until && Object.values(d.until).some((v) => isNaN(Date.parse(v + 'T00:00:00Z')))) return err('วันที่ไม่ถูกต้อง');
+      const r = await confirmPayment(ctx, d.id, d.until);
       return r.ok ? NextResponse.json({ ok: true, until: r.until }) : err(r.error);
     }
     case 'pay_reject': {

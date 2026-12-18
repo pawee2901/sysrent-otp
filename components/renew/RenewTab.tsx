@@ -11,9 +11,11 @@ type Cust = {
   kind?: 'fam' | 'main';   // fam = อยู่ในเมลร้าน · main = แอคหลัก (0044)
   tier?: 'customer' | 'agent';   // ตัวแทนได้ราคาตัวแทน (0050)
 };
+type Term = { months: number; price: number; agent_price: number | null };
+const NO_TERMS: Term[] = [];   // ค่าคงที่ (กัน useEffect รีเซ็ตช่องที่กำลังแก้ทุกครั้งที่ render)
 type Fam = { id: string; email: string; label: string; size: number; note: string };   // size 0 = ค่า "1 fam ใส่ได้กี่เมล" ของร้าน
 type Pay = { id: string; customer_id: string; package_id: string | null; amount: number; fee: number; readd: boolean; status: 'pending' | 'slip'; created_at: string; expires_at: string; last_error: string | null;
-  items?: { customer_id: string; package_id: string | null; price: number }[] | null };   // ใบแจ้งยอดรวมหลายเมล (0044)
+  items?: { customer_id: string; package_id: string | null; price: number; months?: number }[] | null };   // months = ต่อหลายเดือน   // ใบแจ้งยอดรวมหลายเมล (0044)
 type Settings = {
   has_token: boolean; has_secret: boolean; has_slip2go: boolean; line_oa_id: string; forward_webhook: string; slip_mode: 'chat' | 'sysrent'; slip2go_url: string;
   promptpay_id: string; pay_name: string; pay_note: string; receiver_account: string; amount_extra: number;
@@ -22,6 +24,7 @@ type Settings = {
 };
 type Data = {
   ready: boolean; owned: boolean; expires_at: string | null; buyUrl: string; error?: string; today?: string; webhookUrl?: string;
+  terms?: Record<string, Term[]>; renew_from?: 'auto' | 'expiry';   // ราคาต่อหลายเดือนของแต่ละแพ็ก · วิธีนับวันหมดอายุ
   messages?: Record<string, string>; line_add_friend?: string; card_buttons?: CardButton[];   // ข้อความที่ร้านแก้เอง · ลิงก์แอดไลน์ร้าน (ใช้ในตัวอย่าง)
   settings?: Settings; admins?: string[]; packages?: Pkg[]; fams?: Fam[]; customers?: Cust[]; payments?: Pay[]; logs?: { id: number; created_at: string; title: string; body: string }[];
 };
@@ -39,6 +42,15 @@ const baht = (n: number) => '฿' + n.toLocaleString('en-US', { maximumFractionD
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
 const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 /** ราคาที่รายการนี้จ่าย: ตัวแทนใช้ราคาตัวแทน (ถ้าตั้งไว้) */
+const addMonths = (ymd: string, n: number) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const f = new Date(Date.UTC(y, m - 1 + n, 1));
+  f.setUTCDate(Math.min(d, new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + 1, 0)).getUTCDate()));
+  return f.toISOString().slice(0, 10);
+};
+/** วันหมดอายุใหม่ (ตรงกับ nextExpiry ใน lib/renew.ts) — expiry = นับจากวันหมดอายุเดิมเสมอ (วันที่เดิม) */
+const nextExp = (mode: Data['renew_from'], expires: string, today: string, days: number) =>
+  mode === 'expiry' ? (days % 30 === 0 ? addMonths(expires, days / 30) : addDays(expires, days)) : addDays(expires > today ? expires : today, days);
 const priceFor = (tier: Cust['tier'], p: Pkg) => (tier === 'agent' && p.agent_price !== null ? p.agent_price : p.price);
 
 async function call(body: Record<string, unknown>) {
@@ -107,7 +119,7 @@ export function RenewTab({ toast }: { toast: (t: string) => void }) {
         {subs.map((x) => <button key={x.id} type="button" onClick={() => setSub(x.id)} className={`tab-btn ${sub === x.id ? 'active' : 'inactive'} border rounded-xl px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 flex-shrink-0`}><i className={x.icon} />{x.label}</button>)}
       </div>
       {sub === 'customers' && <Customers data={data} reload={load} toast={toast} />}
-      {sub === 'packages' && <Packages pkgs={data.packages!} reload={load} toast={toast} />}
+      {sub === 'packages' && <Packages pkgs={data.packages!} terms={data.terms ?? {}} renewFrom={data.renew_from ?? 'auto'} reload={load} toast={toast} />}
       {sub === 'settings' && <SettingsCard data={data} reload={load} toast={toast} />}
       {sub === 'messages' && <MessagesCard data={data} reload={load} toast={toast} />}
       {sub === 'log' && <div className={card}>
@@ -163,11 +175,24 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
     toast(r.ok ? 'เรียบร้อย' : r.error ?? 'ไม่สำเร็จ');
     if (r.ok) reload();
   }
-  async function pay(p: Pay, ok: boolean) {
+  // กด "ยืนยันรับเงิน" → ดูวันหมดอายุใหม่ของแต่ละเมลก่อน แก้วันได้ (ต่อช้า / ต่อล่วงหน้า แต่อยากได้วันที่เดิม)
+  const [confirming, setConfirming] = useState<{ p: Pay; items: { customer_id: string; email: string; package: string; expires_on: string; until: string }[]; until: Record<string, string> } | null>(null);
+  async function pay(p: Pay, ok: boolean, until?: Record<string, string>) {
     if (!ok && !confirm('ยืนยันว่าสลิปไม่ผ่าน? ระบบจะแจ้งลูกค้าทาง LINE')) return;
     setBusy(p.id);
-    const r = await call({ action: ok ? 'pay_confirm' : 'pay_reject', id: p.id });
+    if (ok && !until) {
+      const pv = await call({ action: 'pay_preview', id: p.id });
+      setBusy('');
+      if (!pv.ok) { toast(pv.error ?? 'ไม่สำเร็จ'); reload(); return; }
+      const items = pv.items as NonNullable<typeof confirming>['items'];
+      setConfirming({ p, items, until: Object.fromEntries(items.map((it) => [it.customer_id, it.until])) });
+      return;
+    }
+    // ส่งเฉพาะวันที่แก้ไป — ที่ไม่ได้แก้ให้ระบบคำนวณตามการตั้งค่า
+    const changed = until && confirming ? Object.fromEntries(Object.entries(until).filter(([id, v]) => v && v !== confirming.items.find((x) => x.customer_id === id)?.until)) : {};
+    const r = await call({ action: ok ? 'pay_confirm' : 'pay_reject', id: p.id, ...(ok && Object.keys(changed).length ? { until: changed } : {}) });
     setBusy('');
+    if (ok) setConfirming(null);
     toast(r.ok ? (ok ? `ต่ออายุแล้ว ใช้ได้ถึง ${dTh(String(r.until))} — แจ้งลูกค้าแล้ว` : 'แจ้งลูกค้าแล้ว') : r.error ?? 'ไม่สำเร็จ');
     if (r.ok) reload();
   }
@@ -240,7 +265,7 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
           <p className="text-[11px] text-sky-800">ตรวจสลิปในแชท LINE หรือเช็กยอดในบัญชี แล้วกดยืนยัน — ระบบต่อวันและแจ้งลูกค้าให้เอง</p>
           {slips.map((p) => { const c = byId.get(p.customer_id); const many = p.items && p.items.length > 1 ? p.items : null; return (
             <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-sky-100 p-3">
-              <div className="text-xs"><b>{many ? `${many.length} รายการ (ชำระรวม)` : c?.customer_email ?? '—'}</b> <span className="text-gray-500">· {many ? 'ใบแจ้งยอดรวม' : pkgName(p.package_id)} · {baht(p.amount)}{p.fee > 0 ? ` (รวมค่าธรรมเนียม ${baht(p.fee)})` : ''}{p.readd ? ' · ต้องเชิญเมลกลับ' : ''} · {tTh(p.created_at)}</span>
+              <div className="text-xs"><b>{many ? `${many.length} รายการ (ชำระรวม)` : c?.customer_email ?? '—'}</b> <span className="text-gray-500">· {many ? 'ใบแจ้งยอดรวม' : pkgName(p.package_id) + ((p.items?.[0]?.months ?? 1) > 1 ? ` × ${p.items![0].months} เดือน` : '')} · {baht(p.amount)}{p.fee > 0 ? ` (รวมค่าธรรมเนียม ${baht(p.fee)})` : ''}{p.readd ? ' · ต้องเชิญเมลกลับ' : ''} · {tTh(p.created_at)}</span>
                 {many && <div className="text-[11px] text-gray-600 mt-0.5">{many.map((it) => `${byId.get(it.customer_id)?.customer_email ?? '—'} (${pkgName(it.package_id)} ${baht(Number(it.price))})`).join(' · ')}</div>}
                 {p.last_error && <div className="text-[10px] text-red-500">{p.last_error}</div>}</div>
               <div className="flex gap-1.5">
@@ -328,7 +353,26 @@ function Customers({ data, reload, toast }: { data: Data; reload: () => Promise<
         <textarea readOnly className={inp + ' h-28'} value={share} />
         <button type="button" className={btn + ' w-full'} onClick={async () => { await navigator.clipboard.writeText(share).catch(() => {}); toast('คัดลอกแล้ว'); setShare(null); }}><i className="fa-solid fa-copy" />คัดลอกข้อความ</button>
       </Modal>}
-      {renewing && <RenewModal c={renewing} pkgs={pkgs} today={today} onClose={() => setRenewing(null)} onDone={(until) => { setRenewing(null); toast(`ต่อแล้ว ใช้ได้ถึง ${dTh(until)}`); reload(); }} toast={toast} />}
+      {confirming && <Modal title="ยืนยันรับเงิน — วันหมดอายุใหม่" onClose={() => setConfirming(null)}>
+        <p className="text-[11px] text-gray-500">{data.renew_from === 'expiry' ? 'นับจากวันหมดอายุเดิม (วันที่เดิมทุกรอบ)' : 'นับต่อจากวันหมดอายุ (หมดไปแล้ว = นับจากวันนี้)'} · แก้วันได้ถ้าลูกค้าต่อช้า / ต่อล่วงหน้า แล้วอยากได้วันที่เดิม · ตั้งวิธีนับได้ในแท็บแพ็กเกจ</p>
+        <div className="space-y-2.5">
+          {confirming.items.map((it) => {
+            const v = confirming.until[it.customer_id] ?? it.until;
+            return (
+              <div key={it.customer_id} className="rounded-2xl border border-gray-200 p-3 space-y-1.5">
+                <div className="text-xs"><b className="break-all">{it.email}</b> <span className="text-gray-500">· {it.package} · เดิมหมด {dTh(it.expires_on)}</span></div>
+                <label className={lbl}>ใช้ได้ถึงวันที่ (วัน / เดือน / ปี)</label>
+                <input type="date" className={inp} value={v} onChange={(e) => setConfirming({ ...confirming, until: { ...confirming.until, [it.customer_id]: e.target.value } })} />
+                <p className="text-xs text-gray-700">ใช้ได้ถึง <b>{v ? dTh(v) : '-'}</b>
+                  {v !== it.until && <> · <button type="button" className="text-violet-600 underline" onClick={() => setConfirming({ ...confirming, until: { ...confirming.until, [it.customer_id]: it.until } })}>ใช้วันตามแพ็กเกจ ({dTh(it.until)})</button></>}</p>
+              </div>
+            );
+          })}
+        </div>
+        <button type="button" disabled={busy === confirming.p.id || Object.values(confirming.until).some((v) => !v)} className={btn + ' w-full'}
+          onClick={() => pay(confirming.p, true, confirming.until)}>{busy === confirming.p.id ? 'กำลังยืนยัน…' : 'ยืนยันรับเงิน + แจ้งลูกค้า'}</button>
+      </Modal>}
+      {renewing && <RenewModal c={renewing} pkgs={pkgs} today={today} renewFrom={data.renew_from} onClose={() => setRenewing(null)} onDone={(until) => { setRenewing(null); toast(`ต่อแล้ว ใช้ได้ถึง ${dTh(until)}`); reload(); }} toast={toast} />}
     </>
   );
 }
@@ -453,19 +497,18 @@ function FamModal({ fam, labels, defSize, used, onClose, onSaved, toast }: {
   );
 }
 
-function RenewModal({ c, pkgs, today, onClose, onDone, toast }: { c: Cust; pkgs: Pkg[]; today: string; onClose: () => void; onDone: (until: string) => void; toast: (t: string) => void }) {
+function RenewModal({ c, pkgs, today, renewFrom, onClose, onDone, toast }: { c: Cust; pkgs: Pkg[]; today: string; renewFrom?: Data['renew_from']; onClose: () => void; onDone: (until: string) => void; toast: (t: string) => void }) {
   const [pid, setPid] = useState(c.package_id ?? pkgs[0]?.id ?? '');
   const [notify, setNotify] = useState(true);
   const [busy, setBusy] = useState(false);
   const p = pkgs.find((x) => x.id === pid);
-  const base = c.expires_on > today ? c.expires_on : today;
-  const auto = p ? addDays(base, p.days) : '';
+  const auto = p ? nextExp(renewFrom, c.expires_on, today, p.days) : '';
   const [until, setUntil] = useState(auto);
   useEffect(() => setUntil(auto), [auto]);   // เปลี่ยนแพ็กเกจ = คำนวณวันใหม่
   const custom = !!until && until !== auto;
   return (
     <Modal title={`ต่อเอง — ${c.customer_email}`} onClose={onClose}>
-      <p className="text-[11px] text-gray-500">ใช้เมื่อลูกค้าโอนนอกระบบ หรือแอดมินตรวจสลิปเอง · นับต่อจากวันหมดอายุ หรือนับจากวันนี้ถ้าหมดไปแล้ว</p>
+      <p className="text-[11px] text-gray-500">ใช้เมื่อลูกค้าโอนนอกระบบ หรือแอดมินตรวจสลิปเอง · {renewFrom === 'expiry' ? 'นับจากวันหมดอายุเดิม (วันที่เดิม)' : 'นับต่อจากวันหมดอายุ หรือนับจากวันนี้ถ้าหมดไปแล้ว'} · แก้วันได้</p>
       <select className={inp} value={pid} onChange={(e) => setPid(e.target.value)}>{pkgs.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.days} วัน · {baht(priceFor(c.tier, x))}{c.tier === 'agent' ? ' (ตัวแทน)' : ''}</option>)}</select>
       {p && <div className="space-y-1.5">
         <label className={lbl}>ใช้ได้ถึงวันที่ (วัน / เดือน / ปี)</label>
@@ -485,7 +528,7 @@ function RenewModal({ c, pkgs, today, onClose, onDone, toast }: { c: Cust; pkgs:
 }
 
 // ---------------------------------------------------------------- แพ็กเกจ
-function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<void>; toast: (t: string) => void }) {
+function Packages({ pkgs, terms, renewFrom, reload, toast }: { pkgs: Pkg[]; terms: Record<string, Term[]>; renewFrom: 'auto' | 'expiry'; reload: () => Promise<void>; toast: (t: string) => void }) {
   const blank = { name: '', price: 59, agent_price: null as number | null, days: 30, active: true, sort: 100 };
   const [nw, setNw] = useState(blank);
   const [rows, setRows] = useState(pkgs);
@@ -515,8 +558,59 @@ function Packages({ pkgs, reload, toast }: { pkgs: Pkg[]; reload: () => Promise<
     <div className={card}>
       <h3 className="text-sm font-extrabold text-gray-900">แพ็กเกจต่อเมล</h3>
       <p className="text-[11px] text-gray-500">การ์ดเตือนแสดงแพ็กเดิมของลูกค้าก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม · ปิดการเปลี่ยนแพ็กได้ในแท็บ &quot;ตั้งค่า LINE / รับเงิน&quot;) · ตั้งชื่อสั้น ๆ เพราะขึ้นบนปุ่มใน LINE · <b className="text-indigo-600">ราคาตัวแทน</b> = ราคาที่ลูกค้าประเภท &quot;ตัวแทน&quot; จ่าย (เว้นว่าง = ราคาเดียวกับลูกค้า)</p>
-      <div className="space-y-3">{rows.map((p, i) => <div key={p.id} className="border-b border-gray-100 pb-3">{row(p, (v) => setRows(rows.map((x, j) => j === i ? { ...x, ...v } : x)))}</div>)}</div>
+      <div className="space-y-3">{rows.map((p, i) => <div key={p.id} className="border-b border-gray-100 pb-3 space-y-2">{row(p, (v) => setRows(rows.map((x, j) => j === i ? { ...x, ...v } : x)))}
+        <TermsEditor pkg={p} initial={terms[p.id] ?? NO_TERMS} reload={reload} toast={toast} /></div>)}</div>
       <div className="rounded-2xl bg-gray-50 p-3">{row(nw, setNw)}</div>
+
+      {/* วิธีนับวันหมดอายุตอนต่อ (ใช้ทั้งลูกค้าจ่ายเอง / ยืนยันรับเงิน / ต่อเอง) */}
+      <div className="rounded-2xl border border-gray-200 p-3 space-y-2">
+        <p className="text-xs font-extrabold text-gray-800">นับวันหมดอายุใหม่จาก</p>
+        {([['auto', 'วันหมดอายุ — หมดไปแล้วนับจากวันที่จ่าย', 'เช่น หมด 15 ม.ค. จ่าย 20 ม.ค. (แพ็ก 30 วัน) → ใช้ได้ถึง 19 ก.พ.'],
+          ['expiry', 'วันหมดอายุเดิมเสมอ (วันที่เดิมทุกรอบ)', 'เช่น หมด 15 ม.ค. จ่าย 20 ม.ค. หรือจ่ายล่วงหน้า → ใช้ได้ถึง 15 ก.พ. · แพ็ก 30 วัน นับเป็น 1 เดือนตามปฏิทิน วันที่ไม่เลื่อน']] as const).map(([v, t, ex]) => (
+          <label key={v} className="flex items-start gap-2 text-xs text-gray-700 cursor-pointer">
+            <input type="radio" name="renew_from" className="mt-0.5 accent-purple-600" checked={renewFrom === v}
+              onChange={async () => { const r = await call({ action: 'renew_from', value: v }); toast(r.ok ? 'บันทึกแล้ว' : r.error ?? 'ไม่สำเร็จ'); if (r.ok) reload(); }} />
+            <span><b>{t}</b><span className="block text-[10px] text-gray-400">{ex}</span></span>
+          </label>
+        ))}
+        <p className="text-[10px] text-gray-400">ตอนกด &quot;ยืนยันรับเงิน&quot; / &quot;ต่อเอง&quot; แก้วันหมดอายุเองได้ทุกครั้ง</p>
+      </div>
+    </div>
+  );
+}
+
+/** ต่อหลายเดือน: ปุ่ม "ต่อ N เดือน ฿…" ใต้ปุ่มแพ็กเดิมในการ์ด LINE — ราคาร้านตั้งเอง (ตัวแทนตั้งแยกได้) */
+function TermsEditor({ pkg, initial, reload, toast }: { pkg: Pkg; initial: Term[]; reload: () => Promise<void>; toast: (t: string) => void }) {
+  const [list, setList] = useState<Term[]>(initial);
+  const [open, setOpen] = useState(initial.length > 0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setList(initial), [initial]);
+  const set = (i: number, v: Partial<Term>) => setList(list.map((t, j) => (j === i ? { ...t, ...v } : t)));
+  const nextMonths = [3, 6, 12, 2, 4, 5, 9].find((m) => !list.some((t) => t.months === m)) ?? 2;
+  const fl = 'block text-[10px] text-gray-400 truncate';
+  if (!open) return <button type="button" className="text-[11px] font-bold text-purple-700 hover:underline" onClick={() => { setOpen(true); if (!list.length) setList([{ months: 3, price: pkg.price * 3, agent_price: null }]); }}><i className="fa-solid fa-plus mr-1" />ต่อหลายเดือน (เช่น 3 เดือน ราคาพิเศษ)</button>;
+  return (
+    <div className="rounded-xl bg-purple-50/50 border border-purple-100 p-2.5 space-y-2 ml-0 sm:ml-4">
+      <p className="text-[11px] font-bold text-purple-900">ต่อหลายเดือน — {pkg.name} <span className="font-normal text-purple-700">(ขึ้นเป็นปุ่ม &quot;ต่อ N เดือน&quot; ใต้ปุ่มแพ็กเดิมในการ์ด LINE · 1 รอบ = {pkg.days} วัน)</span></p>
+      {list.map((t, i) => (
+        <div key={i} className="grid grid-cols-12 gap-2 items-end">
+          <label className="col-span-3 sm:col-span-2 space-y-1"><span className={fl}>จำนวนเดือน</span><input className={inp} inputMode="numeric" value={t.months} onChange={(e) => set(i, { months: Number(e.target.value) || 0 })} /></label>
+          <label className="col-span-4 sm:col-span-3 space-y-1"><span className={fl}>ราคาลูกค้า ฿ (ปกติ {baht(pkg.price * t.months)})</span><input className={inp} inputMode="decimal" value={t.price} onChange={(e) => set(i, { price: Number(e.target.value) || 0 })} /></label>
+          <label className="col-span-4 sm:col-span-3 space-y-1"><span className={fl + ' !text-indigo-500'}>ราคาตัวแทน ฿</span><input className={inp} inputMode="decimal" placeholder="= ลูกค้า" value={t.agent_price ?? ''} onChange={(e) => set(i, { agent_price: e.target.value.trim() === '' ? null : Number(e.target.value) || 0 })} /></label>
+          <div className="col-span-1 h-[38px] flex items-center"><button type="button" aria-label="ลบตัวเลือกนี้" className={btnSm + ' text-red-600'} onClick={() => setList(list.filter((_, j) => j !== i))}><i className="fa-solid fa-xmark" /></button></div>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        {list.length < 6 && <button type="button" className={btnSm} onClick={() => setList([...list, { months: nextMonths, price: pkg.price * nextMonths, agent_price: null }])}><i className="fa-solid fa-plus" />เพิ่มตัวเลือก</button>}
+        <button type="button" disabled={busy} className={btnSm + ' !bg-purple-600 !text-white !border-purple-600'} onClick={async () => {
+          if (list.some((t) => t.months < 2 || t.months > 24)) { toast('จำนวนเดือนต้องอยู่ระหว่าง 2–24'); return; }
+          setBusy(true);
+          const r = await call({ action: 'pkg_terms', id: pkg.id, terms: list });
+          setBusy(false);
+          toast(r.ok ? (list.length ? 'บันทึกราคาต่อหลายเดือนแล้ว' : 'ปิดต่อหลายเดือนของแพ็กนี้แล้ว') : r.error ?? 'ไม่สำเร็จ');
+          if (r.ok) { if (!list.length) setOpen(false); reload(); }
+        }}>{busy ? 'กำลังบันทึก…' : 'บันทึกราคาหลายเดือน'}</button>
+      </div>
     </div>
   );
 }

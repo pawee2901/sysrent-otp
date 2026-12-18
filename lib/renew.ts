@@ -37,7 +37,12 @@ export type RenewSettings = {
   messages: Record<string, string>;   // ข้อความที่ร้านแก้เอง (0046) · ว่าง = ข้อความตั้งต้น
   change_customer: boolean; change_agent: boolean;   // การ์ดเตือนมีปุ่ม "เปลี่ยนเป็น…" ให้ลูกค้า / ตัวแทนไหม (0050 · ยังไม่รัน = เปิด)
   card_buttons: CardButton[];   // ปุ่มเพิ่มเติมบนการ์ดเตือน (ร้านตั้งเอง · otp_tenants.texts.renew_buttons)
+  terms: Record<string, Term[]>;   // ราคาต่อหลายเดือนของแต่ละแพ็กเกจ (otp_tenants.texts.renew_terms · key = id แพ็กเกจ)
+  renew_from: 'auto' | 'expiry';   // auto = นับต่อจากวันหมดอายุ (หมดแล้ว = นับจากวันนี้) · expiry = นับจากวันหมดอายุเดิมเสมอ (วันที่เดิมทุกรอบ)
 };
+/** ต่อหลายเดือนในครั้งเดียว: months = จำนวนรอบของแพ็กเกจ (เช่น แพ็ก 30 วัน × 3) · ราคาที่ร้านตั้งเอง */
+export type Term = { months: number; price: number; agent_price: number | null };
+export const TERM_MAX = 6;
 /** agent_price = ราคาตัวแทน (0050) · null = ราคาเดียวกับลูกค้า */
 export type Pkg = { id: string; name: string; price: number; agent_price: number | null; days: number; active: boolean; sort: number };
 export type Customer = {
@@ -49,7 +54,7 @@ export type Customer = {
   tier?: 'customer' | 'agent';   // ตัวแทนได้ราคาตัวแทน (0050) · ยังไม่รัน = ลูกค้า
 };
 /** รายการต่อในใบแจ้งยอดรวม (renew_payments.items · 0044) */
-export type PayItem = { customer_id: string; package_id: string | null; price: number; fee: number; readd: boolean };
+export type PayItem = { customer_id: string; package_id: string | null; price: number; fee: number; readd: boolean; months?: number };   // months = ต่อกี่รอบ (ไม่มี = 1)
 export type Payment = {
   id: string; tenant_id: string; customer_id: string; package_id: string | null; line_user_id: string;
   amount: number; fee: number; readd: boolean; status: 'pending' | 'slip' | 'paid' | 'cancelled' | 'expired' | 'rejected';
@@ -101,8 +106,45 @@ export async function loadSettings(tenantId: string): Promise<RenewSettings | nu
     messages: await loadMessages(tenantId),
     ...(await loadChangeFlags(tenantId)),
     card_buttons: await loadCardButtons(tenantId),
+    ...(await loadRenewExtras(tenantId)),
   };
 }
+
+export function cleanTerms(v: unknown): Record<string, Term[]> {
+  const out: Record<string, Term[]> = {};
+  for (const [id, list] of Object.entries((v && typeof v === 'object' ? v : {}) as Record<string, unknown>)) {
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !Array.isArray(list)) continue;
+    const terms = list.map((t) => t as Record<string, unknown>)
+      .map((t) => ({ months: Math.round(Number(t.months)), price: Number(t.price), agent_price: t.agent_price === null || t.agent_price === undefined || t.agent_price === '' ? null : Number(t.agent_price) }))
+      .filter((t) => t.months >= 2 && t.months <= 24 && Number.isFinite(t.price) && t.price >= 0 && (t.agent_price === null || (Number.isFinite(t.agent_price) && t.agent_price >= 0)))
+      .filter((t, i, a) => a.findIndex((x) => x.months === t.months) === i)
+      .sort((a, b) => a.months - b.months).slice(0, TERM_MAX);
+    if (terms.length) out[id] = terms;
+  }
+  return out;
+}
+
+/** ราคาต่อหลายเดือน + วิธีนับวัน — เก็บใน otp_tenants.texts (ใช้ได้ทันที ไม่ต้องรัน SQL) */
+async function loadRenewExtras(tenantId: string): Promise<Pick<RenewSettings, 'terms' | 'renew_from'>> {
+  const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  const t = (data?.texts as Record<string, unknown> | null) ?? {};
+  return { terms: cleanTerms(t.renew_terms), renew_from: t.renew_from === 'expiry' ? 'expiry' : 'auto' };
+}
+
+async function patchTexts(tenantId: string, patch: Record<string, unknown>): Promise<boolean> {
+  const db = admin();
+  const { data, error } = await db.from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
+  if (error) return false;
+  const texts = { ...((data?.texts as Record<string, unknown> | null) ?? {}), ...patch };
+  return !(await db.from('otp_tenants').update({ texts }).eq('id', tenantId)).error;
+}
+export async function saveTerms(tenantId: string, pkgId: string, terms: Term[]): Promise<boolean> {
+  const cur = (await loadRenewExtras(tenantId)).terms;
+  const next = cleanTerms({ ...cur, [pkgId]: terms });
+  if (!terms.length) delete next[pkgId];
+  return patchTexts(tenantId, { renew_terms: next });
+}
+export const saveRenewFrom = (tenantId: string, v: 'auto' | 'expiry') => patchTexts(tenantId, { renew_from: v });
 
 export async function loadCardButtons(tenantId: string): Promise<CardButton[]> {
   const { data } = await admin().from('otp_tenants').select('texts').eq('id', tenantId).maybeSingle();
@@ -173,6 +215,14 @@ export function addDays(ymd: string, days: number): string {
   const d = new Date(ymd + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+/** บวกเดือนแบบปฏิทิน (วันที่เดิม · วันที่เกินเดือนนั้น = วันสุดท้ายของเดือน เช่น 31 ม.ค. + 1 = 28/29 ก.พ.) */
+export function addMonths(ymd: string, months: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(d, last));
+  return first.toISOString().slice(0, 10);
 }
 export const daysLeft = (ymd: string) => Math.round((Date.parse(ymd + 'T00:00:00Z') - Date.parse(todayTh() + 'T00:00:00Z')) / 86_400_000);
 const TH_MONTHS = ['', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -370,6 +420,12 @@ export const priceOf = (c: Pick<Customer, 'tier'>, p: Pkg) => (isAgent(c) && p.a
 /** กลุ่มของลูกค้าคนนี้เปลี่ยนแพ็กเกจเองในแชทได้ไหม */
 export const canChange = (ctx: Ctx, c: Pick<Customer, 'tier'>) => (isAgent(c) ? ctx.s.change_agent : ctx.s.change_customer);
 
+/** ราคาต่อหลายเดือนของแพ็กนี้ (ราคาของกลุ่มลูกค้า / ตัวแทนแล้ว) */
+export const termsOf = (ctx: Ctx, c: Pick<Customer, 'tier'>, pkgId: string) =>
+  (ctx.s.terms[pkgId] ?? []).map((t) => ({ months: t.months, price: isAgent(c) && t.agent_price !== null ? t.agent_price : t.price }));
+/** ชื่อแพ็กพร้อมจำนวนเดือน เช่น "Netflix × 3 เดือน" */
+export const pkgLabel = (name: string, months = 1) => (months > 1 ? `${name} × ${months} เดือน` : name);
+
 /**
  * แพ็กเกจที่ลูกค้าเลือกต่อได้: แพ็กเดิมก่อน + แพ็กอื่นที่เปิดอยู่ (สูงสุด 4 ปุ่ม) · price = ราคาของกลุ่มนี้แล้ว
  * ร้านปิด "เปลี่ยนแพ็กเกจ" ของกลุ่มนี้ = ต่อแพ็กเดิมได้อย่างเดียว (ยังไม่มีแพ็ก / แพ็กเดิมปิดขาย = ให้เลือกแพ็กที่เปิดอยู่)
@@ -382,9 +438,17 @@ export function choices(ctx: Ctx, c: Customer, pkgs: Pkg[]): (Pkg & { current: b
 }
 
 /** เลื่อนวันหมดอายุ (จ่ายผ่าน LINE / แอดมินกด "ต่อเอง") — นับต่อจากวันหมดอายุ หรือจากวันนี้ถ้าหมดไปแล้ว */
+/**
+ * วันหมดอายุใหม่ถ้าต่อ days วัน
+ * auto: นับต่อจากวันหมดอายุ (หมดไปแล้ว = นับจากวันนี้)
+ * expiry: นับจากวันหมดอายุเดิมเสมอ — ต่อช้า/ต่อล่วงหน้าก็ได้วันที่เดิม · แพ็กเป็นเดือน (30 วัน × n) = บวกเดือนแบบปฏิทิน วันที่ไม่เลื่อน
+ */
+export function nextExpiry(ctx: Ctx, c: Pick<Customer, 'expires_on'>, days: number): string {
+  if (ctx.s.renew_from === 'expiry') return days % 30 === 0 ? addMonths(c.expires_on, days / 30) : addDays(c.expires_on, days);
+  return addDays(c.expires_on > todayTh() ? c.expires_on : todayTh(), days);
+}
 export async function extend(ctx: Ctx, c: Customer, packageId: string | null, days: number, until?: string): Promise<string> {
-  const base = c.expires_on > todayTh() ? c.expires_on : todayTh();
-  const exp = until ?? addDays(base, days);   // until = แอดมินกำหนดวันหมดอายุเอง (YYYY-MM-DD)
+  const exp = until ?? nextExpiry(ctx, c, days);   // until = แอดมินกำหนดวันหมดอายุเอง (YYYY-MM-DD)
   await admin().from('renew_customers').update({
     expires_on: exp, package_id: packageId ?? c.package_id, renewed_count: c.renewed_count + 1,
     reminded_for: null, lapsed_for: null, removed_at: null, status: 'active', updated_at: new Date().toISOString(),
@@ -448,15 +512,23 @@ function flexCard(ctx: Ctx, c: Customer, pkgs: Pkg[], title?: 'list'): LineMsg {
         ...(late > 0 ? [line(`หากแจ้งต่อหลังจากนี้ +${baht(late)}`, { size: 'xs', color: '#8a8a8a' })] : []),
         ...(removed > 0 ? [line(`แจ้งหลังจาก${w.remove}แล้ว +${baht(removed)}`, { size: 'xs', color: '#8a8a8a' })] : [])];
 
-  const buttons: Record<string, unknown>[] = choices(ctx, c, pkgs).map((p) => {
+  const opts = choices(ctx, c, pkgs);
+  const buttons: Record<string, unknown>[] = opts.flatMap((p) => {
     const total = p.price + f.fee;
-    return {
+    const main = {
       type: 'button', height: 'sm', style: p.current ? 'primary' : 'secondary', ...(p.current ? { color: '#ec4899' } : {}),
       action: {
         type: 'postback', label: msg(ctx, p.current ? 'btn_current' : 'btn_change', { package: p.name, price: baht(total) }).replace(/\s+/g, ' ').trim().slice(0, 40) || p.name.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}`,
         displayText: `ต่ออายุ ${p.name} ${baht(total)}${f.fee ? ` (รวม${f.why} ${baht(f.fee)})` : ''}`,
       },
     };
+    // ต่อหลายเดือน: ใต้ปุ่มแพ็กเดิม (หรือแพ็กเดียวที่มีให้เลือก) — ราคาตามที่ร้านตั้ง
+    const multi = p.current || opts.length === 1 ? termsOf(ctx, c, p.id).map((t) => ({
+      type: 'button', height: 'sm', style: 'secondary',
+      action: { type: 'postback', label: `ต่อ ${t.months} เดือน ${baht(t.price + f.fee)}`.slice(0, 40), data: `a=rn&r=${c.id}&p=${p.id}&m=${t.months}`,
+        displayText: `ต่ออายุ ${pkgLabel(p.name, t.months)} ${baht(t.price + f.fee)}${f.fee ? ` (รวม${f.why} ${baht(f.fee)})` : ''}` },
+    })) : [];
+    return [main, ...multi];
   });
   if (!buttons.length) buttons.push({ type: 'text', text: 'ยังไม่มีแพ็กเกจให้เลือก กรุณาทักแอดมินค่ะ', size: 'sm', wrap: true, color: '#8a8a8a' });
   // ปุ่มที่ร้านเพิ่มเอง (เปิดลิงก์ / ส่งข้อความเข้าแชท) — ก่อนปุ่ม "ไม่ต่ออายุ"
@@ -566,28 +638,36 @@ export function qrSig(paymentId: string): string {
 }
 
 // ---------------------------------------------------------------- การจ่ายเงิน
-type NewPay = { id: string; amount: number; pkg: Pkg; fee: { fee: number; why: string } };
+type NewPay = { id: string; amount: number; pkg: Pkg; fee: { fee: number; why: string }; months?: number };
 
 /** ลูกค้ากดปุ่มแพ็กเกจ → สร้างรายการรอจ่าย (ยกเลิกรายการรอจ่ายเดิมของรายการนี้) */
-export async function createPayment(ctx: Ctx, c: Customer, pkg: Pkg, uid: string): Promise<NewPay | { error: string }> {
+export async function createPayment(ctx: Ctx, c: Customer, pkg: Pkg, uid: string, months = 1): Promise<NewPay | { error: string }> {
   if (!pkg.active) return { error: 'แพ็กเกจนี้ปิดไปแล้ว กรุณาเลือกแพ็กเกจอื่น หรือติดต่อแอดมิน' };
+  // ต่อหลายเดือน: ราคาตามที่ร้านตั้ง (ร้านลบตัวเลือกนี้ไปแล้ว = ทำรายการไม่ได้)
+  const term = months > 1 ? termsOf(ctx, c, pkg.id).find((t) => t.months === months) : null;
+  if (months > 1 && !term) return { error: 'ตัวเลือกต่อหลายเดือนนี้ปิดไปแล้ว กรุณาพิมพ์ "ต่อเมล" แล้วเลือกใหม่ค่ะ' };
   const f = feeOf(ctx, c);
-  const amount = Math.round((pkg.price + f.fee) * 100) / 100;
+  const amount = Math.round(((term?.price ?? pkg.price) + f.fee) * 100) / 100;
   const db = admin();
   await db.from('renew_payments').update({ status: 'cancelled' }).eq('customer_id', c.id).eq('status', 'pending');
   const ttl = hasPromptpay(ctx.s) ? QR_TTL_MS : NOQR_TTL_MS;
   const { data, error } = await db.from('renew_payments').insert({
     tenant_id: ctx.shop.id, customer_id: c.id, package_id: pkg.id, line_user_id: uid, amount, fee: f.fee, readd: f.readd,
     expires_at: new Date(Date.now() + ttl).toISOString(),
+    // จำนวนเดือนเก็บใน items (0044) — รายการเดือนเดียวไม่ต้องมี
+    ...(term ? { items: [{ customer_id: c.id, package_id: pkg.id, price: amount, fee: f.fee, readd: f.readd, months }] satisfies PayItem[] } : {}),
   }).select('id').single();
-  if (error || !data) return { error: 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้งค่ะ' };
-  return { id: data.id as string, amount, pkg, fee: f };
+  if (error || !data) {
+    if (term && error && /items/.test(error.message)) return { error: 'ยังต่อหลายเดือนไม่ได้ กรุณาเลือกต่อทีละเดือนค่ะ' };   // ยังไม่รัน 0044
+    return { error: 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้งค่ะ' };
+  }
+  return { id: data.id as string, amount, pkg, fee: f, months };
 }
 
 /** ข้อความชำระเงิน: QR ยอดพอดี (มีพร้อมเพย์) หรือข้อความบอกช่องทางโอนของร้าน */
 export function paymentMessages(ctx: Ctx, pay: NewPay, c: Customer): LineMsg[] {
   return payBlock(ctx, pay.id, {
-    email: c.customer_email, items: `แพ็กเกจ: ${pay.pkg.name} (${pay.pkg.days} วัน)`,
+    email: c.customer_email, items: `แพ็กเกจ: ${pkgLabel(pay.pkg.name, pay.months)} (${pay.pkg.days * (pay.months ?? 1)} วัน)`,
     fee_line: pay.fee.fee > 0 ? `ค่า${pay.fee.why}: ${baht(pay.fee.fee)}\n` : '', amount: baht(pay.amount),
   });
 }
@@ -634,15 +714,15 @@ const liveSince = () => new Date(Date.now() - SLIP_GRACE_MS).toISOString();
  * ลูกค้ากดต่ออายุซ้ำ: ส่งสลิปแล้ว / เพิ่งต่อเสร็จ = ตอบตามสถานะ (กันโอนซ้ำ) · ยังรอจ่ายแพ็กเดิม = ส่งช่องทางเดิมอีกครั้ง
  * null = ทำรายการใหม่ได้
  */
-export async function busyReply(ctx: Ctx, c: Customer, packageId: string, pkgs: Pkg[]): Promise<LineMsg[] | null> {
+export async function busyReply(ctx: Ctx, c: Customer, packageId: string, pkgs: Pkg[], months = 1): Promise<LineMsg[] | null> {
   const db = admin();
   const { data: p } = await db.from('renew_payments').select('*').eq('customer_id', c.id)
     .or(`status.eq.slip,and(status.eq.pending,expires_at.gt.${liveSince()})`).order('created_at', { ascending: false }).limit(1).maybeSingle();
   const pay = p as Payment | null;
   if (pay?.status === 'slip') return [lineText(msg(ctx, 'wait_approve', { email: c.customer_email }))];
-  if (pay && pay.package_id === packageId) {
+  if (pay && pay.package_id === packageId && (itemsOf(pay)[0]?.months ?? 1) === months) {
     const pkg = pkgs.find((x) => x.id === pay.package_id);
-    if (pkg) return paymentMessages(ctx, { id: pay.id, amount: Number(pay.amount), pkg, fee: { fee: Number(pay.fee), why: feeOf(ctx, c).why || 'ค่าธรรมเนียม' } }, c);
+    if (pkg) return paymentMessages(ctx, { id: pay.id, amount: Number(pay.amount), pkg, fee: { fee: Number(pay.fee), why: feeOf(ctx, c).why || 'ค่าธรรมเนียม' }, months }, c);
   }
   const { data: done } = await db.from('renew_payments').select('id').eq('customer_id', c.id).eq('status', 'paid')
     .gt('paid_at', new Date(Date.now() - 86_400_000).toISOString()).limit(1);
@@ -664,14 +744,17 @@ export const itemsOf = (pay: Pick<Payment, 'items' | 'customer_id' | 'package_id
   : [{ customer_id: pay.customer_id, package_id: pay.package_id, price: Number(pay.amount), fee: Number(pay.fee), readd: pay.readd }];
 
 /** จ่ายแล้ว → ต่อวันทุกเมลในรายการ + แจ้งแอดมิน · คืนข้อความหาลูกค้า */
-async function applyPaid(ctx: Ctx, pay: Payment, via: string): Promise<{ text: string; until: string | null }> {
+async function applyPaid(ctx: Ctx, pay: Payment, via: string, untils: Record<string, string> = {}): Promise<{ text: string; until: string | null }> {
   const pkgs = await packages(ctx.shop.id);
   const done: { c: Customer; until: string; readd: boolean; pkg?: Pkg }[] = [];
   for (const it of itemsOf(pay)) {
     const c = await getCustomer(ctx.shop.id, it.customer_id);
     if (!c) continue;
-    const pkg = pkgs.find((p) => p.id === it.package_id);
-    done.push({ c, pkg, readd: it.readd, until: await extend(ctx, c, it.package_id, pkg?.days ?? 30) });
+    const p = pkgs.find((x) => x.id === it.package_id);
+    const months = it.months ?? 1;
+    const pkg = p && months > 1 ? { ...p, name: pkgLabel(p.name, months) } : p;
+    // untils = แอดมินแก้วันหมดอายุเองตอนกดยืนยันรับเงิน (ต่อช้า / ต่อล่วงหน้า แต่อยากได้วันที่เดิม)
+    done.push({ c, pkg, readd: it.readd, until: await extend(ctx, c, it.package_id, (p?.days ?? 30) * months, untils[c.id]) });
   }
   if (!done.length) return { text: 'ชำระเรียบร้อยแล้วค่ะ แอดมินจะตรวจสอบรายการให้นะคะ', until: null };
   const info = done.flatMap((d) => [`${wordsOf(d.c).acct}ลูกค้า: ${d.c.customer_email} · ${famLine(d.c)}`, `  แพ็กเกจ ${d.pkg?.name ?? '-'} · ใช้ได้ถึง ${dateTh(d.until)}`]);
@@ -691,23 +774,40 @@ export async function markSlipReceived(ctx: Ctx, pay: Payment): Promise<boolean>
   const pkgs = await packages(ctx.shop.id);
   const rows = await Promise.all(itemsOf(pay).map(async (it) => ({ it, c: await getCustomer(ctx.shop.id, it.customer_id) })));
   await notifyAdmin(ctx, '📩 ลูกค้าส่งสลิปค่าต่อเมล — ตรวจสลิปแล้วกดยืนยัน', [
-    ...rows.map(({ it, c }) => `${c?.customer_email ?? '-'} · ${c ? famLine(c) : '-'} · ${pkgName(pkgs, it.package_id)}`), `ยอดรวม ${baht(Number(pay.amount))}`,
+    ...rows.map(({ it, c }) => `${c?.customer_email ?? '-'} · ${c ? famLine(c) : '-'} · ${pkgLabel(pkgName(pkgs, it.package_id), it.months)}`), `ยอดรวม ${baht(Number(pay.amount))}`,
     'ถ้าสลิปผ่าน → หลังบ้าน → แจ้งต่อเมล → กด "ยืนยันรับเงิน" ระบบจะต่อวันและแจ้งลูกค้าให้เอง',
   ]);
   return true;
 }
 
 /** แอดมินยืนยันว่าได้เงินแล้ว → ปิดรายการ + ต่อวัน + แจ้งลูกค้า */
-export async function confirmPayment(ctx: Ctx, paymentId: string): Promise<{ ok: true; until: string } | { ok: false; error: string }> {
+export async function confirmPayment(ctx: Ctx, paymentId: string, untils: Record<string, string> = {}): Promise<{ ok: true; until: string } | { ok: false; error: string }> {
   const db = admin();
   const { data } = await db.from('renew_payments').update({ status: 'paid', paid_at: new Date().toISOString() })
     .eq('id', paymentId).eq('tenant_id', ctx.shop.id).in('status', ['slip', 'pending']).select('*');
   const pay = (data?.[0] as Payment | undefined);
   if (!pay) return { ok: false, error: 'รายการนี้ยืนยันไปแล้ว หรือถูกยกเลิกแล้ว' };
-  const r = await applyPaid(ctx, pay, 'แอดมินยืนยันรับเงิน');
+  const r = await applyPaid(ctx, pay, 'แอดมินยืนยันรับเงิน', untils);
   if (!r.until) return { ok: false, error: 'ไม่พบลูกค้าของรายการนี้' };
   if (pay.line_user_id) await linePush(ctx, pay.line_user_id, [lineText(r.text)]);
   return { ok: true, until: r.until };
+}
+
+/** ก่อนกด "ยืนยันรับเงิน": แต่ละเมลจะได้วันหมดอายุใหม่วันไหน (แอดมินแก้ได้ก่อนยืนยัน) */
+export async function previewPayment(ctx: Ctx, paymentId: string) {
+  const { data } = await admin().from('renew_payments').select('*').eq('id', paymentId).eq('tenant_id', ctx.shop.id).in('status', ['slip', 'pending']).maybeSingle();
+  const pay = data as Payment | null;
+  if (!pay) return null;
+  const pkgs = await packages(ctx.shop.id);
+  const out: { customer_id: string; email: string; package: string; expires_on: string; until: string }[] = [];
+  for (const it of itemsOf(pay)) {
+    const c = await getCustomer(ctx.shop.id, it.customer_id);
+    if (!c) continue;
+    const p = pkgs.find((x) => x.id === it.package_id);
+    const months = it.months ?? 1;
+    out.push({ customer_id: c.id, email: c.customer_email, package: p ? pkgLabel(p.name, months) : '-', expires_on: c.expires_on, until: nextExpiry(ctx, c, (p?.days ?? 30) * months) });
+  }
+  return out;
 }
 
 export async function rejectPayment(ctx: Ctx, paymentId: string): Promise<boolean> {
