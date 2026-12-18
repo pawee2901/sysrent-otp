@@ -14,7 +14,7 @@ export type FilterState = { custom: MailFilter[]; apps: Record<string, string> }
 
 export const FILTER_LIMITS = { custom: 30, words: 40, word: 80, name: 60, desc: 160 };
 
-const NETFLIX_LOGIN = ['sign-in code', 'sign in code', 'login code', 'รหัสลงชื่อเข้าใช้', 'รหัสสำหรับลงชื่อเข้าใช้', 'รหัสเข้าสู่ระบบ', 'enter this code to sign in', 'ป้อนรหัสนี้'];
+const NETFLIX_LOGIN = ['sign-in code', 'sign in code', 'login code', 'รหัสลงชื่อเข้าใช้', 'รหัสสำหรับลงชื่อเข้าใช้', 'รหัสเข้าสู่ระบบ', 'enter this code', 'ป้อนรหัสนี้', 'verification code', 'รหัสยืนยัน'];
 const NETFLIX_TEMP = ['temporary access', 'temporary code', 'รหัสเข้าใช้งานชั่วคราว', 'เข้าใช้งานชั่วคราว', 'รหัสชั่วคราว', 'travel', 'traveling', 'เดินทาง', 'นอกครัวเรือน', 'get code', 'รับรหัส'];
 const NETFLIX_PROMO = ['new on netflix', 'มาใหม่บน netflix', 'top 10', 'coming soon', 'เร็ว ๆ นี้', 'reset your password', 'password reset', 'รีเซ็ตรหัสผ่าน', 'ตั้งรหัสผ่านใหม่'];
 

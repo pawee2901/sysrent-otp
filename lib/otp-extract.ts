@@ -44,10 +44,13 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
       const hit = part.match(labeled)?.[1]?.replace(/\D/g, '');
       if (hit && (hit.length === 6 || !/^(19|20)\d\d$/.test(hit))) return { code: hit, link };
     }
+    // ลูกค้าเลือกการ์ด 6 หลัก → เลข 6 หลักที่อยู่เดี่ยว ๆ ในบรรทัด/ช่องของตัวเอง มาก่อนเลขอื่นในเมล
+    const alone = isolatedSix(subject, text, html, !opts.digits?.includes(6));
+    if (alone && opts.digits?.includes(6)) return { code: alone, link };
     // ไม่เจอป้ายกำกับ → รหัส 4 หรือ 6 หลักชุดแรกที่ตามหลังคำว่า รหัส/code (เดิมหาแค่ 4 หลัก → เมลรหัส 6 หลักไม่ขึ้นเลย)
     const legacy = grab(4, 6);
     const ok = legacy && legacy.length !== 5 && !/^(19|20)\d\d$/.test(legacy);
-    return { code: ok ? legacy : null, link };
+    return { code: ok ? legacy : alone, link };
   }
   code = grab(4, 8);
   // เลขที่เจอเป็นปี (เช่น "© 2026" ท้ายเมล) แต่ในเมลมีรหัส 6 หลักเดี่ยว ๆ → ใช้รหัส 6 หลักแทน
@@ -62,6 +65,24 @@ export function extractOtp(subject: string, text: string, html: string, opts: { 
   }
 
   return { code, link };
+}
+
+/** รหัส 6 หลักที่อยู่เดี่ยว ๆ ในบรรทัดหรือช่อง HTML ของตัวเอง (482193 · 482 193 · แยกช่องละตัว)
+ *  ใช้เฉพาะเมลที่มีคำว่ารหัส/code — เลขอ้างอิงที่มีข้อความนำหน้า เช่น "SRC: 123456" ไม่เข้าเงื่อนไข */
+function isolatedSix(subject: string, text: string, html: string, strict: boolean): string | null {
+  const lines = cleanText(html
+    .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+    .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<[^>]+>/g, '\n'));
+  if (!new RegExp(CODE_WORDS, 'i').test(`${subject}\n${lines}\n${text}`)) return null;
+  // strict (ไม่ได้เลือกการ์ด 6 หลัก): มีเลข 4 หลักเดี่ยว ๆ อยู่ด้วย = บอกไม่ได้ว่าชุดไหนคือรหัส → ไม่เดา
+  if (strict && /(?:^|\n)[ \t]*\d{4}[ \t\r]*(?=\n|$)/.test(`${lines}\n${text}`)) return null;
+  for (const part of [lines, text]) {
+    const m = part.match(/(?:^|\n)[ \t]*(?<!(?:^|\s)\d\s+)(\d{6}|\d{3}[ -]\d{3}|\d(?:\s+\d){5})[ \t\r]*(?=\n|$)(?!\s+\d(?:\s|$))/);
+    if (m) return m[1].replace(/\D/g, '');
+  }
+  return null;
 }
 
 const NAMED: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '', zwj: '', shy: '', ensp: ' ', emsp: ' ', thinsp: ' ' };
